@@ -48,7 +48,7 @@ export function ChatView({ models: configured, canApprove = false, firstName = n
       <div className={s.stage}>
         {fresh
           ? <Greeting name={firstName} />
-          : <Conversation messages={c.messages} approvals={c.approvals} live={c.live} busy={c.busy} canApprove={canApprove} logRef={c.log} onRun={c.runApproved} />}
+          : <Conversation messages={c.messages} approvals={c.approvals} live={c.live} busy={c.busy} canApprove={canApprove} logRef={c.log} capabilities={c.capabilities ?? []} onRun={c.runApproved} />}
 
         {c.agentNotice && <p className={s.error} role="status">{c.agentNotice}</p>}
         {c.toolsUnavailable && <p role="status">{t('workspace.agent.toolsUnavailable')}</p>}

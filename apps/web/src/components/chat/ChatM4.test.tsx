@@ -87,9 +87,10 @@ describe('Chat @ picker', () => {
 
 describe('Stored tool results', () => {
   it('parses exactly what the server writes', () => {
-    expect(parseStoredToolResult('Google Calendar responded', 'complete')).toEqual({ provider: 'Google Calendar', ok: true, code: null });
-    expect(parseStoredToolResult('Outlook failed: SCOPE_MISSING', 'error')).toEqual({ provider: 'Outlook', ok: false, code: 'SCOPE_MISSING' });
-    expect(parseStoredToolResult('Integration failed: ERROR', 'error')).toEqual({ provider: null, ok: false, code: 'ERROR' });
+    expect(parseStoredToolResult('Google Calendar responded', 'complete')).toEqual({ provider: 'Google Calendar', ok: true, code: null, approved: false });
+    expect(parseStoredToolResult('Outlook failed: SCOPE_MISSING', 'error')).toEqual({ provider: 'Outlook', ok: false, code: 'SCOPE_MISSING', approved: false });
+    expect(parseStoredToolResult('Integration failed: ERROR', 'error')).toEqual({ provider: null, ok: false, code: 'ERROR', approved: false });
+    expect(parseStoredToolResult('Acme Docs responded (approved call)', 'complete')).toEqual({ provider: 'Acme Docs', ok: true, code: null, approved: true });
     expect(parseStoredToolResult('something else', 'error').ok).toBe(false);
   });
 
@@ -103,6 +104,13 @@ describe('Stored tool results', () => {
     expect(within(block).getByRole('link', { name: 'Open Connect' }).getAttribute('href')).toBe('/dashboard/connect');
     expect(block.querySelector('details')?.textContent).toContain('SCOPE_MISSING');
     expect(block.querySelector('details')?.textContent).toContain('No output was used');
+  });
+
+  it('an approved call says it was approved before it ran', () => {
+    render(<ToolResult content="Acme Docs responded (approved call)" status="complete" capabilityKey={null} />);
+    const block = screen.getByRole('region', { name: 'Tool result: Acme Docs' });
+    expect(block.getAttribute('data-tool-state')).toBe('completed');
+    expect(block.querySelector('details')?.textContent).toContain('Approved before it ran');
   });
 
   it('a success never claims to show output it does not have', () => {

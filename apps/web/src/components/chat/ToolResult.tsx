@@ -40,6 +40,7 @@ export function ToolResult({ content, status, capabilityKey, capability = null }
         <dl>
           <dt>{t('chat.result.tool')}</dt>
           <dd>{capability ? capability.description : capabilityKey ? <code>{capabilityKey}</code> : t('chat.result.customTool')}</dd>
+          {r.approved && <><dt>{t('chat.result.approval')}</dt><dd>{t('chat.result.approvedCall')}</dd></>}
           <dt>{t('chat.result.output')}</dt>
           <dd>{r.ok ? t('chat.result.outputNote') : t('chat.result.outputNone')}</dd>
           {r.code && <><dt>{t('chat.result.code')}</dt><dd><code lang="en">{r.code}</code></dd></>}

@@ -90,6 +90,8 @@ export const chatEs = {
   'chat.result.outputNote': 'TuGPT no guarda la salida original de la herramienta. La respuesta de TuGPT se basa en ella.',
   'chat.result.outputNone': 'No se usó ninguna salida: la llamada no se completó.',
   'chat.result.code': 'Código técnico',
+  'chat.result.approval': 'Aprobación',
+  'chat.result.approvedCall': 'Aprobada antes de ejecutarse',
   // Tool problems
   'chat.tool.NOT_GRANTED': 'No tiene acceso a esta conexión. Pida a un administrador que la comparta con usted.',
   'chat.tool.POLICY_DISABLED': 'Su organización ha desactivado esta app.',
@@ -283,6 +285,8 @@ export const chatEn: Record<keyof typeof chatEs, string> = {
   'chat.result.outputNote': 'TuGPT does not keep the raw tool output. TuGPT’s answer is based on it.',
   'chat.result.outputNone': 'No output was used: the call did not complete.',
   'chat.result.code': 'Technical code',
+  'chat.result.approval': 'Approval',
+  'chat.result.approvedCall': 'Approved before it ran',
   'chat.tool.NOT_GRANTED': 'You do not have access to this connection. Ask an admin to share it with you.',
   'chat.tool.POLICY_DISABLED': 'Your organization has turned this app off.',
   'chat.tool.SCOPE_MISSING': 'The connection is missing a permission this needs. Reconnect the account.',

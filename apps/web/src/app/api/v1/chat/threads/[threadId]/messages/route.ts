@@ -1,6 +1,8 @@
 /**
  * POST a user message and stream the assistant turn as NDJSON events:
  *   {type:'user',message} {type:'tool_start'|'tool_result',callId,...,provider} {type:'delta',text}
+ *   {type:'tool_message',message}         (the tool row the server just saved; the client
+ *                                          files it as the turn's persistent tool card)
  *   {type:'approval_required',approval}   (an MCP call that changes something was refused
  *                                          with APPROVAL_REQUIRED; see lib/chat/approval.ts)
  *   {type:'done',message} | {type:'error',code}
@@ -199,9 +201,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
           if (n.done) break;
           const ev: TurnEvent = n.value;
           if (ev.type === 'delta') answer += ev.text;
+          let savedTool: Awaited<ReturnType<typeof appendServerMessage>> | undefined;
           if (ev.type === 'tool_result') {
             const cap = toolset.describe(ev.tool);
-            await appendServerMessage(control, {
+            savedTool = await appendServerMessage(control, {
               // chat_messages.capability_key references the built-in catalogue; MCP tools are not in it.
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool', capabilityKey: cap?.providerKey === MCP_PROVIDER ? undefined : cap?.capabilityKey,
               content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
@@ -217,6 +220,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
             const target = toolset.approvalTarget(ev.tool);
             if (call && target) send({ type: 'approval_required', approval: pendingApproval(target, { callId: call.id, threadId, arguments: call.arguments }) });
           }
+          // The client files the saved row as the turn's persistent tool card, so the live view
+          // and a reloaded chat render the same block from the same stored data. Sent last so the
+          // tool_result and approval_required events keep their adjacency.
+          if (savedTool) send({ type: 'tool_message', message: savedTool });
         }
       } catch (e) {
         if (signal.aborted) status = 'stopped';

@@ -73,13 +73,15 @@ export function toolLabel(tool: string, provider?: string | null, t: Translator 
 /**
  * A stored tool message is written by the server as "<Provider> responded" or
  * "<Provider> failed: <CODE>" (messages and approved-call routes). The raw tool
- * output is not stored, so this is all a reloaded chat can know about the call.
+ * output is not stored, so this is all a reloaded chat can know about the call. The
+ * approved-call route adds an approved-call marker to a success it ran after
+ * approval; the parser reports it so the card can say the call was approved.
  */
-export interface StoredToolResult { readonly provider: string | null; readonly ok: boolean; readonly code: string | null }
+export interface StoredToolResult { readonly provider: string | null; readonly ok: boolean; readonly code: string | null; readonly approved: boolean }
 export function parseStoredToolResult(content: string, status: 'complete' | 'error' | 'stopped'): StoredToolResult {
   const failed = /^(.+?) failed: ([A-Z0-9_]+)$/.exec(content);
-  if (failed) return { provider: failed[1] === 'Integration' ? null : failed[1], ok: false, code: failed[2] };
-  const ok = /^(.+?) responded$/.exec(content);
-  if (ok) return { provider: ok[1] === 'Integration' ? null : ok[1], ok: status !== 'error', code: null };
-  return { provider: null, ok: status === 'complete', code: null };
+  if (failed) return { provider: failed[1] === 'Integration' ? null : failed[1], ok: false, code: failed[2], approved: false };
+  const ok = /^(.+?) responded( \(approved call\))?$/.exec(content);
+  if (ok) return { provider: ok[1] === 'Integration' ? null : ok[1], ok: status !== 'error', code: null, approved: ok[2] !== undefined };
+  return { provider: null, ok: status === 'complete', code: null, approved: false };
 }
