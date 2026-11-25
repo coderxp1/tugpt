@@ -74,6 +74,7 @@ export function buildPlatformToolset(scope: TurnScope, entitled: EntitledCapabil
         });
         return {
           ok: true,
+          mediaJobId: jobId,
           content: JSON.stringify({
             jobId, status: 'queued', alreadyExists,
             note: 'The video is being generated. It will appear in the media library when ready; tell the user it has been queued.',

@@ -76,12 +76,23 @@ export function toolLabel(tool: string, provider?: string | null, t: Translator 
  * output is not stored, so this is all a reloaded chat can know about the call. The
  * approved-call route adds an approved-call marker to a success it ran after
  * approval; the parser reports it so the card can say the call was approved.
+ * A platform video submission's success line also carries the media job it
+ * created (" (video job <uuid>)"); the parser reports it so the conversation
+ * can render the job's card instead of the generic result block.
  */
-export interface StoredToolResult { readonly provider: string | null; readonly ok: boolean; readonly code: string | null; readonly approved: boolean }
+export interface StoredToolResult { readonly provider: string | null; readonly ok: boolean; readonly code: string | null; readonly approved: boolean; readonly videoJobId: string | null }
+
+/** A platform video submission's stored line ends with the media job it created: " (video job <uuid>)". */
+const VIDEO_JOB_SUFFIX = / \(video job ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)$/i;
+
 export function parseStoredToolResult(content: string, status: 'complete' | 'error' | 'stopped'): StoredToolResult {
-  const failed = /^(.+?) failed: ([A-Z0-9_]+)$/.exec(content);
-  if (failed) return { provider: failed[1] === 'Integration' ? null : failed[1], ok: false, code: failed[2], approved: false };
-  const ok = /^(.+?) responded( \(approved call\))?$/.exec(content);
-  if (ok) return { provider: ok[1] === 'Integration' ? null : ok[1], ok: status !== 'error', code: null, approved: ok[2] !== undefined };
-  return { provider: null, ok: status === 'complete', code: null, approved: false };
+  let videoJobId: string | null = null;
+  let line = content;
+  const suffix = VIDEO_JOB_SUFFIX.exec(content);
+  if (suffix) { videoJobId = suffix[1]; line = content.slice(0, suffix.index); }
+  const failed = /^(.+?) failed: ([A-Z0-9_]+)$/.exec(line);
+  if (failed) return { provider: failed[1] === 'Integration' ? null : failed[1], ok: false, code: failed[2], approved: false, videoJobId };
+  const ok = /^(.+?) responded( \(approved call\))?$/.exec(line);
+  if (ok) return { provider: ok[1] === 'Integration' ? null : ok[1], ok: status !== 'error', code: null, approved: ok[2] !== undefined, videoJobId };
+  return { provider: null, ok: status === 'complete', code: null, approved: false, videoJobId };
 }

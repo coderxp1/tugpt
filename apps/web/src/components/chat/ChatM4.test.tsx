@@ -87,10 +87,12 @@ describe('Chat @ picker', () => {
 
 describe('Stored tool results', () => {
   it('parses exactly what the server writes', () => {
-    expect(parseStoredToolResult('Google Calendar responded', 'complete')).toEqual({ provider: 'Google Calendar', ok: true, code: null, approved: false });
-    expect(parseStoredToolResult('Outlook failed: SCOPE_MISSING', 'error')).toEqual({ provider: 'Outlook', ok: false, code: 'SCOPE_MISSING', approved: false });
-    expect(parseStoredToolResult('Integration failed: ERROR', 'error')).toEqual({ provider: null, ok: false, code: 'ERROR', approved: false });
-    expect(parseStoredToolResult('Acme Docs responded (approved call)', 'complete')).toEqual({ provider: 'Acme Docs', ok: true, code: null, approved: true });
+    expect(parseStoredToolResult('Google Calendar responded', 'complete')).toEqual({ provider: 'Google Calendar', ok: true, code: null, approved: false, videoJobId: null });
+    expect(parseStoredToolResult('Outlook failed: SCOPE_MISSING', 'error')).toEqual({ provider: 'Outlook', ok: false, code: 'SCOPE_MISSING', approved: false, videoJobId: null });
+    expect(parseStoredToolResult('Integration failed: ERROR', 'error')).toEqual({ provider: null, ok: false, code: 'ERROR', approved: false, videoJobId: null });
+    expect(parseStoredToolResult('Acme Docs responded (approved call)', 'complete')).toEqual({ provider: 'Acme Docs', ok: true, code: null, approved: true, videoJobId: null });
+    expect(parseStoredToolResult('TuGPT responded (video job c1111111-1111-4111-8111-111111111111)', 'complete')).toEqual({ provider: 'TuGPT', ok: true, code: null, approved: false, videoJobId: 'c1111111-1111-4111-8111-111111111111' });
+    expect(parseStoredToolResult('TuGPT responded (video job soon)', 'complete').videoJobId).toBeNull();
     expect(parseStoredToolResult('something else', 'error').ok).toBe(false);
   });
 

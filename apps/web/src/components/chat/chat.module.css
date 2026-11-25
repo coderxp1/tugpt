@@ -217,3 +217,10 @@
 .toolBlock details summary:focus-visible{outline:3px solid #8c4bce;outline-offset:2px}
 .toolBlock dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:6px 0 0;font-size:12px}
 .toolBlock dt{color:#686963;font-weight:600}.toolBlock dd{margin:0;overflow-wrap:anywhere}
+
+/* Video generation card in a conversation */
+.videoBlock p{margin:0}
+.videoPrompt{color:#4e4f49;overflow-wrap:anywhere}
+.videoFrame{display:block;width:100%;max-width:480px;max-height:320px;border-radius:8px;background:#000}
+.videoRetry{justify-self:start;border:1px solid #c9c9bf;border-radius:8px;background:#fff;padding:4px 10px;font-size:12px;cursor:pointer}
+.videoRetry:hover{background:#f2f0e6}

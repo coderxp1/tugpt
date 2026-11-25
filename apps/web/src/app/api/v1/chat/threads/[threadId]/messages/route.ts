@@ -207,7 +207,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
             savedTool = await appendServerMessage(control, {
               // chat_messages.capability_key references the built-in catalogue; MCP tools are not in it.
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool', capabilityKey: cap?.providerKey === MCP_PROVIDER ? undefined : cap?.capabilityKey,
-              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              // A platform video submission also persists its media job id in the line, so
+              // the conversation renders the job's card live and after a reload.
+              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded${ev.mediaJobId ? ` (video job ${ev.mediaJobId})` : ''}` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
               status: ev.ok ? 'complete' : 'error', turnId,
             }, ctx.db).catch(() => undefined);
           }
