@@ -63,6 +63,44 @@ describe('ChatView in the Workspace', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('This chat could not be opened.');
   });
 
+  it('shows a loading state while a chat opens, then the conversation', async () => {
+    nav.path = `/workspace/c/${thread.id}`;
+    let release: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((res) => { release = res; });
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [] });
+      if (u === `/api/v1/chat/threads/${thread.id}`) return pending;
+      return ok({ threads: [thread] });
+    });
+    renderChat({ models }, [thread]);
+    expect(await screen.findByText(/Loading your chats/)).toBeTruthy();
+    release(new Response(JSON.stringify({ thread, messages: [{ id: 'm1', role: 'user', content: 'Earlier question', status: 'complete', mentions: [], capabilityKey: null }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await screen.findByText('Earlier question');
+    expect(screen.queryByText(/Loading your chats/)).toBeNull();
+  });
+
+  it('a chat that fails to open offers Try again and re-reads it', async () => {
+    nav.path = `/workspace/c/${thread.id}`;
+    let attempts = 0;
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [] });
+      if (u === `/api/v1/chat/threads/${thread.id}`) {
+        attempts += 1;
+        return attempts === 1
+          ? Promise.resolve(new Response('{}', { status: 404 }))
+          : ok({ thread, messages: [{ id: 'm1', role: 'user', content: 'Earlier question', status: 'complete', mentions: [], capabilityKey: null }] });
+      }
+      return ok({ threads: [thread] });
+    });
+    renderChat({ models }, [thread]);
+    expect((await screen.findByRole('alert')).textContent).toContain('This chat could not be opened.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Earlier question');
+    expect(attempts).toBe(2);
+  });
+
   it('starting a chat moves the address to /workspace/c/<id> without a navigation, while the answer streams', async () => {
     const replace = vi.spyOn(window.history, 'replaceState');
     let end!: () => void;

@@ -60,7 +60,10 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
       </header>
       {banner && <OAuthBanner {...banner} />}
       {rows === null
-        ? <p className={s.error} role="alert">{t('connect.loadFailed')}</p>
+        ? <>
+          <StatusFreshness checkedAt={checkedAt} />
+          <p className={s.error} role="alert">{t('connect.loadFailed')}</p>
+        </>
         : <>
           <StatusFreshness checkedAt={checkedAt} />
           <p className={s.lead} data-testid="connect-summary" role="status">

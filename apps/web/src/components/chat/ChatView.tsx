@@ -48,11 +48,13 @@ export function ChatView({ models: configured, canApprove = false, firstName = n
       <div className={s.stage}>
         {fresh
           ? <Greeting name={firstName} />
-          : <Conversation messages={c.messages} approvals={c.approvals} live={c.live} busy={c.busy} canApprove={canApprove} logRef={c.log} capabilities={c.capabilities ?? []} onRun={c.runApproved} />}
+          : c.threadLoading && c.messages.length === 0
+            ? <p role="status">{t('workspace.loadingChats')}…</p>
+            : <Conversation messages={c.messages} approvals={c.approvals} live={c.live} busy={c.busy} canApprove={canApprove} logRef={c.log} capabilities={c.capabilities ?? []} onRun={c.runApproved} />}
 
         {c.agentNotice && <p className={s.error} role="status">{c.agentNotice}</p>}
         {c.toolsUnavailable && <p role="status">{t('workspace.agent.toolsUnavailable')}</p>}
-        {c.error && <p className={s.error} role="alert">{c.error.text}{!c.recovery && c.draft.trim() && <>{' '}<button type="button" className={s.tool} disabled={c.busy || c.uploading || c.overLimit || c.agentBlocked || !c.model} onClick={() => void c.send()}>{t('workspace.chat.resendDraft')}</button></>}{c.error.connect && <> <Link href="/dashboard/connect">Open Connect</Link></>}</p>}
+        {c.error && <p className={s.error} role="alert">{c.error.text}{!c.recovery && c.draft.trim() && <>{' '}<button type="button" className={s.tool} disabled={c.busy || c.uploading || c.overLimit || c.agentBlocked || !c.model} onClick={() => void c.send()}>{t('workspace.chat.resendDraft')}</button></>}{c.error.connect && <> <Link href="/dashboard/connect">Open Connect</Link></>}{c.threadOpenFailed && <> <button type="button" className={s.tool} onClick={c.retryThread}>{t('workspace.tryAgain')}</button></>}</p>}
         {c.recovery && <section className={`${s.error} ${s.recovery}`} aria-label={t('workspace.chat.recoveryTitle')}>
           <p role="status">{t('workspace.chat.recoveryNote')}</p><p>{t('workspace.chat.recoveryDurable')}</p>
           {c.recovery.metadataOnly ? <p>{t('workspace.chat.metadataOnly')}</p> : <details><summary>{t('workspace.chat.original')}</summary><p>{c.recovery.original}</p></details>}

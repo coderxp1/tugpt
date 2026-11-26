@@ -100,6 +100,9 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
   const [recovery, setRecovery] = useState<ChatRecovery | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [error, setError] = useState<ChatProblem | null>(null);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [threadOpenFailed, setThreadOpenFailed] = useState(false);
+  const [threadAttempt, setThreadAttempt] = useState(0);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const pendingApprovals = useRef<PendingApproval[]>([]);
   /** Tool rows the server saved during this turn; filed into the log with the answer they belong to. */
@@ -121,6 +124,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     setSeenRoute(routeThread);
     if (routeThread !== activeId) {
       setRecovery(null); setActiveId(routeThread); setTurnAgent(null); setToolsUnavailable(false); setMessages([]); setApprovals([]); setError(null);
+      setThreadOpenFailed(false); setThreadLoading(routeThread !== null);
       setUploads([]);
       if (routeThread === null) { setAttached([]); setFiles([]); setFileNotice(null); setUploads([]); }
     }
@@ -159,6 +163,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
   useEffect(() => {
     if (!activeId || created.current === activeId) return;
     let current = true;
+    setThreadLoading(true);
     fetch(`/api/v1/chat/threads/${encodeURIComponent(activeId)}`, { cache: 'no-store' })
       .then((r) => json<{ thread: Thread; messages: Message[] }>(r))
       .then(async (d) => {
@@ -166,6 +171,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
         if (d.thread.id !== activeId || !Array.isArray(d.messages)) throw new Error('Invalid conversation');
         setRecovery(loadChatRecovery(uploadScope, activeId));
         setMessages(d.messages.map((m) => ({ ...m, citations: parseAgentCitations(m.citations), knowledgeUnavailable: m.knowledgeUnavailable === true })));
+        setThreadLoading(false); setThreadOpenFailed(false);
         const agentId = typeof d.thread.agentId === 'string' ? d.thread.agentId : d.thread.agentId === null ? null : undefined;
         setSavedAgent({ threadId: activeId, agentId });
         if (typeof agentId === 'string') {
@@ -177,9 +183,12 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
         }
         setModelKey(d.thread.modelKey);
       })
-      .catch(() => { if (current) setError({ text: 'This chat could not be opened.', connect: false }); });
+      .catch(() => { if (current) { setThreadLoading(false); setThreadOpenFailed(true); setError({ text: 'This chat could not be opened.', connect: false }); } });
     return () => { current = false; };
-  }, [activeId, models, uploadScope]);
+  }, [activeId, models, uploadScope, threadAttempt]);
+
+  /** Re-run the thread-open load after it failed (the error line's Try again). */
+  const retryThread = () => { setThreadOpenFailed(false); setError(null); setThreadAttempt((n) => n + 1); };
 
   // Leaving the chat while an answer streams (e.g. Back) stops that answer; it is not shown elsewhere.
   useEffect(() => {
@@ -505,6 +514,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
   return {
     recovery, reconcile, reconciling, agentBlocked, agentNotice, agentLabel, toolsUnavailable,
     activeId, messages, approvals, capabilities, live, error, busy, models, model, modelKey, setModelKey,
+    threadLoading, threadOpenFailed, retryThread,
     draft, setDraft, attached, matches, picker, showPicker, activeOption, listId, input, log,
     files, fileNotice, length, overLimit: length > MESSAGE_LIMIT,
     uploads, retryUpload, uploadCap, uploading: uploads.some((u) => u.status === 'uploading'), filesVersion,
