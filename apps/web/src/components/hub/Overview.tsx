@@ -9,7 +9,7 @@
  * reports a state a real gate returned. This component adds no claims.
  */
 import Link from 'next/link';
-import { useTransition } from 'react';
+import { useTransition, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/i18n/provider';
 import type { ProductView } from '@/lib/hub/products';
@@ -21,13 +21,15 @@ export interface OverviewProps {
   readonly statuses: readonly FeatureStatus[];
   readonly products: readonly ProductView[];
   readonly hasOrganization: boolean;
+  /** Server-rendered panels (e.g. TuGPT capabilities, MCP activity) shown at the head of the sections. */
+  readonly extras?: ReactNode;
   readonly organizationName?: string | null;
   readonly firstName?: string | null;
 }
 
 const TONE: Record<OverviewSection, string> = { ready: s.ready, setup: s.setup, disabled: s.off, review: s.review, unknown: s.unknown, later: s.off };
 
-export function Overview({ statuses, products, hasOrganization, organizationName = null, firstName = null }: OverviewProps) {
+export function Overview({ statuses, products, hasOrganization, organizationName = null, firstName = null, extras = null }: OverviewProps) {
   const t = useT();
   const [pending, startTransition] = useTransition();
   const router = useRouter();
@@ -98,6 +100,7 @@ export function Overview({ statuses, products, hasOrganization, organizationName
     </div>}
 
     <div className={s.sections}>
+      {extras}
       <section aria-labelledby="cc-ready" data-section="ready">
         {head('ready', ready.length)}
         {ready.length === 0 ? <p className={s.empty}>{t('cc.readyEmpty')}</p> : <ul className={s.grid}>

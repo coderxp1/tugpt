@@ -18,6 +18,8 @@ import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { loadHubSignals, UNAVAILABLE_SIGNALS, type HubSignals } from '@/lib/hub/signals';
 import { resolveProducts } from '@/lib/hub/products';
 import { ProductHub } from '@/components/hub/ProductHub';
+import { HubCapabilities } from '@/components/hub/HubCapabilities';
+import { HubMcpActivity } from '@/components/hub/HubMcpActivity';
 import { loadOrgFeatures } from '@/lib/hub/features.server';
 import { featureMap } from '@/lib/hub/features';
 
@@ -45,6 +47,16 @@ export default async function DashboardHubPage() {
   const role = session?.tenant?.role ?? null;
   const statuses = await loadOrgFeatures();
 
+  // The MCP + video story on the first screen: platform capabilities and the
+  // org's recent MCP activity, server-rendered from the same data paths the
+  // Integrations page uses. Only for a resolved organization.
+  const extras = session?.tenant ? (
+    <>
+      <HubCapabilities organizationId={session.tenant.organizationId} locale={locale} />
+      <HubMcpActivity organizationId={session.tenant.organizationId} locale={locale} />
+    </>
+  ) : null;
+
   return (
     <ProductHub
       organizationName={session?.tenant?.organizationName ?? null}
@@ -55,6 +67,7 @@ export default async function DashboardHubPage() {
       features={featureMap(statuses)}
       statuses={statuses}
       products={resolveProducts(signals)}
+      extras={extras}
       t={t}
     />
   );
