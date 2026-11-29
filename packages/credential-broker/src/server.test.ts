@@ -57,6 +57,18 @@ describe('broker HTTP surface', () => {
     expect(r.text).toContain('AT-SECRET');
     expect(r.text).not.toContain('RT-SECRET');
   });
+  it('does not release an access token when durable audit recording fails', async () => {
+    const original = audit.record.bind(audit);
+    audit.record = async () => { throw new Error('audit database unavailable'); };
+    try {
+      const r = await call('/v1/access-token', ids, worker);
+      expect(r.status).toBe(503);
+      expect(r.text).toBe(JSON.stringify({ error: 'AUDIT_UNAVAILABLE' }));
+      expect(r.text).not.toContain('AT-SECRET');
+    } finally {
+      audit.record = original;
+    }
+  });
   it('web may read status, which contains no token', async () => {
     const r = await call('/v1/status', ids, web);
     expect(r.status).toBe(200);
