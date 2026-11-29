@@ -1,6 +1,8 @@
 /**
  * POST a user message and stream the assistant turn as NDJSON events:
  *   {type:'user',message} {type:'tool_start'|'tool_result',callId,...,provider} {type:'delta',text}
+ *   {type:'tool_message',message}         (the tool row the server just saved; the client
+ *                                          files it as the turn's persistent tool card)
  *   {type:'approval_required',approval}   (an MCP call that changes something was refused
  *                                          with APPROVAL_REQUIRED; see lib/chat/approval.ts)
  *   {type:'done',message} | {type:'error',code}
@@ -39,7 +41,8 @@ import { createUsageMeter } from '@/lib/chat/usage-meter';
 import { completeWithTools, ModelCallError, streamCompletion, type ParsedToolCall, type WireMessage, turnDeadline } from '@/lib/chat/openai-compatible';
 import { pendingApproval } from '@/lib/chat/approval.server';
 import { runTurn, systemPrompt, type TurnEvent } from '@/lib/chat/turn';
-import { buildChatToolset, conflictingAttachments, toolAvailable } from '@/lib/chat/connect';
+import { autoOfferedReadTools, buildChatToolset, conflictingAttachments, toolAvailable } from '@/lib/chat/connect';
+import { platformToolsetForTurn, unionToolsets } from '@/lib/chat/platform-tools';
 import { builtinRegistry, loadChatToolRegistry, MCP_PROVIDER, type ChatToolRegistry } from '@/lib/chat/mcp';
 import {
   appendServerMessage, asChatDb, countTurnAnswers, getThread, listCapabilities, listMessages, parseMentions, titleFrom, touchThread, type CapabilityRow,
@@ -90,6 +93,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
   }
 
   let attached: CapabilityRow[];
+  let autoOffered: CapabilityRow[] = [];
   let registry: ChatToolRegistry = builtinRegistry();
   let history: Awaited<ReturnType<typeof listMessages>>;
   // Assistant/tool messages are server-authored through sso_control (Q-9c F-3); created before the stream starts.
@@ -97,14 +101,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
   try {
     await getThread(ctx.db, orgId, threadId);
     control = asChatDb(await createSsoControlClient());
-    const caps = requested.length ? await listCapabilities(ctx.db, orgId) : [];
+    // The capability list is also needed with no @-mentions when the model can
+    // call tools: A4 auto-offers approved read tools from it.
+    const caps = requested.length || model.toolCalling ? await listCapabilities(ctx.db, orgId) : [];
     attached = requested.map((m) => caps.find((c) => c.capabilityKey === m.capability && c.providerKey === m.provider))
       .filter((c): c is CapabilityRow => c !== undefined);
     if (attached.some((c) => c.state !== 'connected')) return jsonError(409, 'An attached integration is not connected');
     // Per organization: built-in tools plus runnable customer MCP tools (behind the MCP gate in lib/chat/mcp.ts).
-    if (attached.length) registry = await loadChatToolRegistry(ctx.db, orgId, { serviceDb: await createSsoControlClient() });
+    const hasAutoCandidates = model.toolCalling && caps.some((c) => c.providerKey === MCP_PROVIDER && c.state === 'connected' && c.permissionClass === 'read');
+    if (attached.length || hasAutoCandidates) registry = await loadChatToolRegistry(ctx.db, orgId, { serviceDb: await createSsoControlClient() });
     if (attached.some((c) => !toolAvailable(c, registry))) return jsonError(409, 'This integration is not available in chat yet');
     if (attached.length && !model.toolCalling) return jsonError(409, 'This model cannot use integrations');
+    // A4 (decision D3): approved read tools are offered without an @-attachment.
+    // Auto-offered rows never fail the turn: anything not runnable is skipped,
+    // and they are not recorded as the user's mentions (see openTurn below).
+    autoOffered = model.toolCalling ? autoOfferedReadTools(caps, attached, registry) : [];
     const conflict = conflictingAttachments(attached, registry);
     if (conflict) {
       return jsonError(409, conflict.toolName === 'calendar_find_availability'
@@ -156,7 +167,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
     provider: model.provider, model: model.upstreamModel, signal: request.signal,
   });
 
-  const toolset = buildChatToolset(ctx.db, { organizationId: orgId, userId: ctx.userId, threadId }, attached, { registry });
+  const connectToolset = buildChatToolset(ctx.db, { organizationId: orgId, userId: ctx.userId, threadId }, [...attached, ...autoOffered], { registry });
+  // Platform capabilities (ADR-022): offered only when the organization is
+  // entitled right now; any failure degrades to "no platform tools".
+  const platformToolset = await platformToolsetForTurn({ organizationId: orgId, userId: ctx.userId, threadId }).catch(() => null);
+  const toolset = platformToolset ? unionToolsets(connectToolset, platformToolset) : connectToolset;
   const wire: WireMessage[] = [
     { role: 'system', content: knowledgeSystemPrompt(systemPrompt({ organizationName: ctx.tenant.organizationName, now: new Date(), timeZone: validTimeZone(body.timeZone), attached: toolset.labels }), hits) },
     ...modelHistory(history, HISTORY),
@@ -186,12 +201,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
           if (n.done) break;
           const ev: TurnEvent = n.value;
           if (ev.type === 'delta') answer += ev.text;
+          let savedTool: Awaited<ReturnType<typeof appendServerMessage>> | undefined;
           if (ev.type === 'tool_result') {
             const cap = toolset.describe(ev.tool);
-            await appendServerMessage(control, {
+            savedTool = await appendServerMessage(control, {
               // chat_messages.capability_key references the built-in catalogue; MCP tools are not in it.
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool', capabilityKey: cap?.providerKey === MCP_PROVIDER ? undefined : cap?.capabilityKey,
-              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              // A platform video submission also persists its media job id in the line, so
+              // the conversation renders the job's card live and after a reload.
+              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded${ev.mediaJobId ? ` (video job ${ev.mediaJobId})` : ''}` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
               status: ev.ok ? 'complete' : 'error', turnId,
             }, ctx.db).catch(() => undefined);
           }
@@ -204,6 +222,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
             const target = toolset.approvalTarget(ev.tool);
             if (call && target) send({ type: 'approval_required', approval: pendingApproval(target, { callId: call.id, threadId, arguments: call.arguments }) });
           }
+          // The client files the saved row as the turn's persistent tool card, so the live view
+          // and a reloaded chat render the same block from the same stored data. Sent last so the
+          // tool_result and approval_required events keep their adjacency.
+          if (savedTool) send({ type: 'tool_message', message: savedTool });
         }
       } catch (e) {
         if (signal.aborted) status = 'stopped';
