@@ -5,10 +5,13 @@ import Link from 'next/link';
 import { Fragment, type RefObject } from 'react';
 import { ApprovalCard } from './ApprovalCard';
 import { Markdown } from './Markdown';
+import { ToolResult } from './ToolResult';
+import { VideoJobCard } from './VideoJobCard';
 import { Icon } from '@/components/workspace/icons';
 import { splitAttachments } from '@/lib/workspace/attachments';
-import { toolLabel, toolProblem } from '@/lib/connect-ui/chat-errors';
+import { parseStoredToolResult, toolLabel, toolProblem } from '@/lib/connect-ui/chat-errors';
 import type { PendingApproval } from '@/lib/chat/approval';
+import type { Capability } from './MentionPicker';
 import type { ApprovalItem, Live, Message, RunResult } from './types';
 import s from './chat.module.css';
 
@@ -19,6 +22,8 @@ export interface ConversationProps {
   readonly busy: boolean;
   readonly canApprove: boolean;
   readonly logRef: RefObject<HTMLDivElement | null>;
+  /** The apps this chat can use; names a saved tool call's app in its card when the row is still listed. */
+  readonly capabilities?: readonly Capability[];
   onRun(approval: PendingApproval): Promise<RunResult>;
 }
 
@@ -35,8 +40,33 @@ function UserText({ content, stopped }: { content: string; stopped: boolean }) {
   );
 }
 
+/**
+ * The catalogue row a saved tool message belongs to, when it is still listed. MCP tool
+ * messages store no capability key (their tools are not in the built-in catalogue), so
+ * they resolve to no row and the card names the app from the stored line itself.
+ */
+function capabilityFor(m: Message, capabilities: readonly Capability[]): Capability | null {
+  if (!m.capabilityKey) return null;
+  const rows = capabilities.filter((c) => c.capabilityKey === m.capabilityKey);
+  if (rows.length <= 1) return rows[0] ?? null;
+  const provider = parseStoredToolResult(m.content, m.status).provider;
+  return rows.find((c) => c.providerName === provider) ?? rows[0];
+}
+
+/**
+ * One saved tool message. A platform video submission carries its media job
+ * id in the stored line; those render the video card, which follows the job
+ * (queued, generating, ready, failed) instead of the generic result block.
+ * Live turns file the same stored row, so both render the identical card.
+ */
+function ToolMessage({ m, capabilities }: { m: Message; capabilities: readonly Capability[] }) {
+  const videoJobId = parseStoredToolResult(m.content, m.status).videoJobId;
+  if (videoJobId) return <VideoJobCard jobId={videoJobId} />;
+  return <ToolResult content={m.content} status={m.status} capabilityKey={m.capabilityKey} capability={capabilityFor(m, capabilities)} />;
+}
+
 /** The message log of one chat: messages, tool steps, approval cards and the answer that is streaming. */
-export function Conversation({ messages, approvals, live, busy, canApprove, logRef, onRun }: ConversationProps) {
+export function Conversation({ messages, approvals, live, busy, canApprove, logRef, capabilities = [], onRun }: ConversationProps) {
   const t = useT();
   const card = (it: ApprovalItem) => (
     <ApprovalCard key={`${it.approval.threadId}:${it.approval.callId}`} approval={it.approval} canApprove={canApprove} busy={busy} onRun={onRun} />
@@ -45,7 +75,7 @@ export function Conversation({ messages, approvals, live, busy, canApprove, logR
   return (
     <div ref={logRef} className={s.log} role="log" aria-live="polite" aria-relevant="additions" aria-busy={busy}>
       {messages.map((m) => <Fragment key={m.id}>{m.role === 'tool'
-        ? <p className={m.status === 'error' ? s.toolFail : s.toolOk}>{m.content}</p>
+        ? <ToolMessage m={m} capabilities={capabilities} />
         : <article className={m.role === 'user' ? s.user : s.assistant} aria-label={m.role === 'user' ? 'You' : 'TuGPT'}>
             {m.mentions.length > 0 && <div className={s.mentions}>{m.mentions.map((x) => <span key={x.capability + x.provider} className={s.chip}>@{x.provider} {x.capability}</span>)}</div>}
             {m.role === 'assistant' && m.content ? <Markdown text={m.content} /> : <UserText content={m.content} stopped={m.status === 'stopped'} />}

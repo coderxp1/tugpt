@@ -76,6 +76,16 @@ export class AuthAlreadyAttachedError extends Error {
 export const ACTIVATION_DENIED_SQLSTATE = 'PT409';
 export const ACTIVATION_DENIED_MESSAGE = 'SNAPSHOT_NOT_APPROVED';
 
+/** One row of the organization's recent MCP tool activity (public.mcp_tool_calls,
+ * 20261115000006): the customer-safe projection — app label, tool name, outcome and
+ * time. Call arguments exist only as a SHA-256 in the audit row and are never read here. */
+export interface McpToolCallActivity {
+  readonly appLabel: string | null;
+  readonly toolName: string;
+  readonly outcome: string;
+  readonly createdAt: string;
+}
+
 export interface ExternalMcpRepository {
   createEndpoint(orgId: string, userId: string, url: string, displayName: string): Promise<{ id: string }>;
   /** null ONLY when no such endpoint exists in this org (F-M9-1). Throws DatabaseTimeoutError when the lookup
@@ -87,6 +97,10 @@ export interface ExternalMcpRepository {
    * or DatabaseTimeoutError when the read fails (never reports a failed read as false). */
   hasApprovedSnapshot(orgId: string, endpointId: string): Promise<boolean>;
   listEndpoints(orgId: string): Promise<ExternalToolEndpoint[]>;
+  /** Recent MCP tool activity for the org, newest first. Read-only; member-visible under the
+   * mcp_tool_calls RLS policy (private.is_org_member). Throws on any read failure — a failed
+   * read is never reported as an empty feed. */
+  listRecentToolCalls(orgId: string, limit: number): Promise<McpToolCallActivity[]>;
   getLatestSnapshotVersion(orgId: string, endpointId: string): Promise<number>;
   /** M9: idempotent create keyed by (endpoint, Idempotency-Key); version assigned by the database. */
   createSnapshotIdempotent(orgId: string, endpointId: string, idempotencyKey: string, contentSha256: string, tools: readonly ExternalToolListEntry[], deadlineIso: string): Promise<IdempotentSnapshotResult>;
@@ -296,6 +310,50 @@ export function createExternalMcpRepository(db: SupabaseClient | TypedSupabaseCl
       const { data, error } = await u.rpc('list_endpoints_admin', { p_organization_id: orgId });
       if (error || !Array.isArray(data)) throw new Error('failed to list MCP endpoints');
       return data as ExternalToolEndpoint[];
+    },
+
+    async listRecentToolCalls(orgId, limit) {
+      if (!isPositiveInt(limit)) throw new Error('invalid tool activity limit');
+      // RLS is the authority (mcp_tool_calls_read: org members only); the explicit
+      // organization filter scopes the feed to the caller's active organization.
+      const { data, error } = await u
+        .from('mcp_tool_calls')
+        .select('capability,outcome,endpoint_id,created_at')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      // Fail closed: a failed read throws, it never becomes an empty feed.
+      if (error) throw new Error('failed to read recent tool activity');
+      if (!Array.isArray(data)) throw new Error('invalid tool activity result');
+      const rows = data as { capability?: unknown; outcome?: unknown; endpoint_id?: unknown; created_at?: unknown }[];
+      // App labels come from the endpoint registry, which members may also read
+      // (ext_read on external_tool_endpoints). A call whose endpoint was deleted
+      // keeps its audit row and simply renders without an app label.
+      const endpointIds = [...new Set(rows.map((r) => r.endpoint_id).filter(isUuid))];
+      const labels = new Map<string, string>();
+      if (endpointIds.length > 0) {
+        const { data: endpoints, error: endpointsError } = await u
+          .from('external_tool_endpoints')
+          .select('id,display_name')
+          .eq('organization_id', orgId)
+          .in('id', endpointIds);
+        if (endpointsError) throw new Error('failed to read recent tool activity');
+        if (!Array.isArray(endpoints)) throw new Error('invalid tool activity result');
+        for (const e of endpoints as { id?: unknown; display_name?: unknown }[]) {
+          if (typeof e.id === 'string' && typeof e.display_name === 'string') labels.set(e.id, e.display_name);
+        }
+      }
+      return rows.map((r) => {
+        if (typeof r.capability !== 'string' || typeof r.outcome !== 'string' || typeof r.created_at !== 'string') {
+          throw new Error('invalid tool activity result');
+        }
+        return {
+          appLabel: typeof r.endpoint_id === 'string' ? labels.get(r.endpoint_id) ?? null : null,
+          toolName: r.capability.startsWith('external.') ? r.capability.slice('external.'.length) : r.capability,
+          outcome: r.outcome,
+          createdAt: r.created_at,
+        };
+      });
     },
 
     async getLatestSnapshotVersion(orgId, endpointId) {

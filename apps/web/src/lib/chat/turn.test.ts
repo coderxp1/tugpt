@@ -52,6 +52,16 @@ describe('runTurn', () => {
     expect(answer).toBe('Tuesday is free.');
   });
 
+  it('carries a submitted media job id on the tool result event', async () => {
+    let round = 0;
+    const p = ports({
+      async completeWithTools() { round++; return round === 1 ? { text: null, toolCalls: [call('a', {})] } : { text: null, toolCalls: [] }; },
+      async executeTool() { return { ok: true, content: '{"jobId":"job-1"}', mediaJobId: 'job-1' }; },
+    });
+    const { events } = await collect(runTurn({ messages: [{ role: 'user', content: 'make a video' }], tools: [tool] }, p));
+    expect(events).toContainEqual({ type: 'tool_result', tool: tool.name, callId: 'a', ok: true, mediaJobId: 'job-1' });
+  });
+
   it('stops offering tools after the round budget', async () => {
     let rounds = 0;
     const p = ports({ async completeWithTools() { rounds++; return { text: null, toolCalls: [call(`c${rounds}`, { n: rounds })] }; } });
