@@ -6,6 +6,7 @@
  * forwarded to /dashboard/connect, where status is read fresh. Only
  * whitelisted values are forwarded (oauthReturnQuery).
  */
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createTranslator } from '@/i18n';
 import { getRequestLocale } from '@/i18n/server';
@@ -23,6 +24,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       <section className="flex flex-col gap-4 rounded border border-zinc-200 p-6">
         <h2 className="text-lg font-medium text-zinc-800">{t('hub.state.held')}</h2>
         <p className="text-zinc-600">{t('integrations.reconciliationHold')}</p>
+        <p>
+          <Link href="/dashboard/connect" className="font-medium text-zinc-900 underline">
+            {t('chat.openConnect')}
+          </Link>
+        </p>
       </section>
     </div>
   );
