@@ -44,6 +44,47 @@ interface RouteExpectation {
 }
 
 const ROUTES: RouteExpectation[] = [
+  { path: '/control-center', kind: 'page', type: 'operator', why: 'Product Control Center (ported from the mainline in C2): not a tenant surface; the proxy gates it with CONTROL_CENTER_TOKEN, never a tenant session.' },
+  { path: '/api/v1/control-center/health', kind: 'api', type: 'operator', why: 'Control Center health probe: reports environment presence/reachability; operator-token gated by the proxy, no tenant session.' },
+  { path: '/api/v1/control-center/lab', kind: 'api', type: 'operator', why: 'Control Center lab: executes product code on demand; operator-token gated by the proxy, no tenant session.' },
+  { path: '/api/v1/control-center/platform/endpoints', kind: 'api', type: 'operator', why: 'B3 platform registry: operator-token gated by the proxy; service-side platform tables only, no tenant session or org scope.' },
+  { path: '/api/v1/control-center/platform/endpoints/[endpointId]', kind: 'api', type: 'operator', why: 'B3 platform endpoint removal: operator-token gated by the proxy.' },
+  { path: '/api/v1/control-center/platform/endpoints/[endpointId]/snapshot', kind: 'api', type: 'operator', why: 'B3 platform discovery: operator-token gated; token resolved via the broker platform namespace, discovery through the egress proxy only.' },
+  { path: '/api/v1/control-center/platform/endpoints/[endpointId]/activate', kind: 'api', type: 'operator', why: 'B3 platform activation: operator-token gated; requires an approved unrevoked newest snapshot.' },
+  { path: '/api/v1/control-center/platform/endpoints/[endpointId]/deactivate', kind: 'api', type: 'operator', why: 'B3 platform deactivation: operator-token gated by the proxy.' },
+  { path: '/api/v1/control-center/platform/snapshots/[snapshotId]/approve', kind: 'api', type: 'operator', why: 'B3 platform snapshot approval: operator-token gated; classification is written before the approval timestamp.' },
+  { path: '/api/v1/control-center/platform/endpoints/[endpointId]/oauth/start', kind: 'api', type: 'operator', why: 'B4 platform OAuth start: operator-token gated; discovery and registration run through the egress proxy only.' },
+  { path: '/api/v1/connect/oauth/callback/platform', kind: 'api', type: 'protected', why: 'B4 platform OAuth callback: session-gated like the other OAuth callbacks (proxy.ts is byte-frozen by the SSO boundary, so no new public route); the flow security is the single-use hashed state (10-minute TTL) plus the server-held PKCE verifier, and tokens go only to the broker platform namespace.' },
+  { path: '/api/v1/connect/mcp/policy', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/oauth/start', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/oauth/callback/mcp', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/google/start', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/google/disconnect', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/microsoft/start', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/microsoft/disconnect', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/oauth/callback/google', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/oauth/callback/microsoft', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/endpoints', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/approvals', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/approvals/revoke', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/approvals/requests', kind: 'api', type: 'protected', why: 'A5 approval requests: session + tenant resolution; any member may file, listing is role-scoped by the RPC.' },
+  { path: '/api/v1/connect/mcp/approvals/requests/[requestId]/decide', kind: 'api', type: 'protected', why: 'A5 request decision: session + owner/admin role enforced in the handler and re-checked in the RPC.' },
+  { path: '/api/v1/connect/mcp/endpoints/[endpointId]', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/endpoints/[endpointId]/snapshot', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/endpoints/[endpointId]/activate', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/endpoints/[endpointId]/deactivate', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/snapshots/[snapshotId]/approve', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/v1/connect/mcp/snapshots/[snapshotId]/tools', kind: 'api', type: 'protected', why: 'Connect v2 handler authenticates via the session and enforces owner/admin role plus organization scoping.' },
+  { path: '/api/auth/handoff', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
+  { path: '/api/auth/revoke', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
+  { path: '/api/auth/logout', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
+  { path: '/api/auth/session', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
+  { path: '/auth/complete', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
+  { path: '/api/v1/organizations/active', kind: 'api', type: 'public', why: 'Handler checks current membership; explicit selection requires configured-origin JSON and CSRF.' },
+
+  { path: '/auth/website/start', kind: 'api', type: 'auth', why: 'Retired route: fixed410, no PKCE state or authentication side effects.' },
+  { path: '/auth/website/callback', kind: 'api', type: 'auth', why: 'Retired route: fixed410, no code exchange or authentication side effects.' },
+  { path: '/auth/website/error', kind: 'page', type: 'auth', why: 'Safe OAuth failure and membership guidance without sensitive provider error or account details.' },
   {
     path: '/',
     kind: 'page',
@@ -52,7 +93,7 @@ const ROUTES: RouteExpectation[] = [
     // and useless: `/` was create-next-app boilerplate the entire time, and a
     // reason written about tenant data could never catch that. It now
     // redirects to the conversation inbox and renders nothing at all.
-    why: 'Redirects to /dashboard/inbox. Renders nothing and reads nothing; the proxy gates the destination.',
+    why: 'Redirects to /workspace, the landing page after login. Renders nothing and reads nothing; the proxy gates the destination.',
   },
   {
     path: '/auth/login',
@@ -84,9 +125,21 @@ const ROUTES: RouteExpectation[] = [
     type: 'protected',
     why: 'Draft list. The proxy is the only gate on the page shell.',
   },
-  // No entry for /dashboard itself: `dashboard/layout.tsx` wraps the pages
-  // below it and has no URL of its own. If a `dashboard/page.tsx` is ever
-  // added, the discovery test below fails until it is classified here.
+  {
+    path: '/dashboard',
+    kind: 'page',
+    type: 'protected',
+    why: 'Product hub. Shows organization-scoped counts read through the signed-in user, so it must never be served without a session.',
+  },
+  {
+    path: '/dashboard/settings/accounts',
+    kind: 'page',
+    type: 'protected',
+    why:
+      'Linked provider identities and the canonical user id. The page reads the user from ' +
+      'the session cookie rather than from the URL, so another person’s identities are ' +
+      'not addressable; the proxy is the only gate on the page shell.',
+  },
   {
     path: '/dashboard/drafts/[draftId]',
     kind: 'page',
@@ -112,6 +165,12 @@ const ROUTES: RouteExpectation[] = [
     why: 'Media job detail with private result preview. The proxy is the only gate on the page shell.',
   },
   {
+    path: '/invite',
+    kind: 'page',
+    type: 'protected',
+    why: 'Invitee side of a team invitation. Accepting requires a signed-in, freshly verified account, so the shell stays behind the session gate; the one-time token travels only in the URL fragment and is never sent to the server by the browser.',
+  },
+  {
     path: '/settings/integrations',
     kind: 'page',
     type: 'protected',
@@ -122,6 +181,66 @@ const ROUTES: RouteExpectation[] = [
     kind: 'page',
     type: 'protected',
     why: 'Usage & cost report. The proxy is the only gate on the page shell; the data itself comes from a membership-checked RPC.',
+  },
+  {
+    path: '/dashboard/chat',
+    kind: 'page',
+    type: 'protected',
+    why: 'Retired address kept for bookmarks: a server redirect (307) to /workspace. Renders and reads nothing; protected so it never answers a signed-out visitor differently.',
+  },
+  {
+    path: '/workspace',
+    kind: 'page',
+    type: 'protected',
+    why: 'Workspace chat shell. Threads and messages are loaded by the /api/v1/chat handlers through the user\'s RLS-bound client; owner-only per 20261115000001.',
+  },
+  {
+    path: '/workspace/agents',
+    kind: 'page',
+    type: 'protected',
+    why: 'Workspace agents page. Built-in assistant plus the public model catalogue (labels only); custom agents load client-side from /api/v1/agents (C-1) once it exists. Protected like the rest of /workspace.',
+  },
+  {
+    path: '/workspace/library',
+    kind: 'page',
+    type: 'protected',
+    why: 'Workspace library. Knowledge (GET /api/v1/knowledge) and collections (/api/v1/library/*) are fetched client-side (session, tenant, RLS to the active organization); the page itself only reads the session role.',
+  },
+  {
+    path: '/workspace/approvals',
+    kind: 'page',
+    type: 'protected',
+    why: 'Workspace approvals. History and decisions are fetched client-side from /api/v1/approvals (session, tenant, RLS; org scope and decisions re-checked for owner/admin); the page itself only reads the session role and user id.',
+  },
+  {
+    path: '/workspace/images',
+    kind: 'page',
+    type: 'protected',
+    why: 'Workspace image studio. Reuses ImageStudio, which calls /api/v1/create/images (session-gated, tenant-scoped). Renders no tenant data itself.',
+  },
+  {
+    path: '/workspace/c/[threadId]',
+    kind: 'page',
+    type: 'protected',
+    why: 'One Workspace chat. The thread is fetched by GET /api/v1/chat/threads/[id] through the user\'s RLS-bound client, so another person\'s id yields not-found.',
+  },
+  {
+    path: '/dashboard/connect',
+    kind: 'page',
+    type: 'protected',
+    why: 'Connect: integration catalogue and the caller\'s connection states from list_chat_capabilities(); metadata only, never credentials.',
+  },
+  {
+    path: '/dashboard/create',
+    kind: 'page',
+    type: 'protected',
+    why: 'Create: media generation entry point. Shows availability only; generation itself is not exposed by this page.',
+  },
+  {
+    path: '/dashboard/settings',
+    kind: 'page',
+    type: 'protected',
+    why: 'Profile and organization settings. Reads the session user and active membership only.',
   },
 
   // Every /api/v1 route below is 'public' to the proxy on purpose: the proxy
@@ -134,6 +253,12 @@ const ROUTES: RouteExpectation[] = [
     kind: 'api',
     type: 'auth',
     why: 'Session probe. Answers "am I signed in", so it must run signed out.',
+  },
+  {
+    path: '/api/v1/auth/identities/link',
+    kind: 'api',
+    type: 'auth',
+    why: 'Identity-link start for the account screen. The handler requires the server-side session (401 without one), a same-origin JSON mutation, and an allowlisted provider and return path before any Supabase call; it returns only the provider URL.',
   },
   {
     path: '/api/v1/health',
@@ -216,6 +341,84 @@ const ROUTES: RouteExpectation[] = [
       'at all, asserted in conversations-route.test.ts.',
   },
   {
+    path: '/api/v1/chat/threads',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler authenticates and resolves the tenant strictly (stale hint = 403); RLS limits threads to their owner while an active member. Same-origin check on POST.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler authenticates and resolves the tenant; RLS returns the thread and messages only to their owner (pgTAP workspace_chat 18-23).',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/approved-call',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Same-origin POST; handler authenticates, loads the thread through RLS (owner only), re-validates capability, MCP gate, tool, model and argument hash (409 on mismatch), and the runtime claims the single-use approval and audits the call.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/rejected-call',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Same-origin POST; handler authenticates, loads the thread through RLS (owner only), and reject_tool_call() (requester or owner/admin) records rejected_by_user and revokes open approvals for exactly this call. Nothing runs.',
+  },
+  {
+    path: '/api/v1/chat/approvals/status',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler authenticates and resolves the tenant; is_tool_approved() runs on the caller RLS client and only answers for the caller organization (503 on error, never true).',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/messages',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Same-origin POST; handler authenticates, re-validates @-mentions against list_chat_capabilities() and audits each tool call through record_connect_tool_call().',
+  },
+  {
+    path: '/api/v1/chat/capabilities',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler authenticates and resolves the tenant; invoker-rights RPC returns catalogue states for the caller only, without connection ids.',
+  },
+  {
+    path: '/api/v1/chat/capabilities/models',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler authenticates and resolves the tenant (chatContext); read-only list of opaque assistant capability ids and neutral labels (CONF-1). No provider, model, host or key; private no-store.',
+  },
+  {
+    path: '/api/v1/chat/features',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler authenticates; read-only, row-less (limit 0) schema probes under the caller RLS report which backend contracts are available (Q-14). No rows, no secrets; private no-store.',
+  },
+  {
+    path: '/api/v1/create/images',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler resolves the tenant strictly; organization comes from the session only (body fields are allow-listed); same-origin + CSRF header on POST; history is RLS-scoped to the owner while a member (pgTAP create_images 4-16).',
+  },
+  {
+    path: '/api/v1/create/images/[imageId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Handler reads the row through RLS before any GPU call, so a colleague or another tenant gets 404 and the GPU is never asked (route.test.ts).',
+  },
+  {
+    path: '/api/v1/create/images/[imageId]/cancel',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Same-origin + CSRF POST; ownership checked through RLS before the GPU cancel call.',
+  },
+  {
+    path: '/api/v1/create/images/[imageId]/file',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: Owner-only via RLS; only magic-checked PNG bytes are returned, with nosniff, a sandbox CSP and private no-store.',
+  },
+  {
     path: '/api/v1/analytics/usage',
     kind: 'api',
     type: 'public',
@@ -281,6 +484,43 @@ const ROUTES: RouteExpectation[] = [
       'drafting for one customer, so the proxy classification being deliberate matters ' +
       'more here than anywhere else: it is public to the proxy and authenticated twice ' +
       'behind it. Asserted in assignment-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/organizations/me',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates (401 without a user) and reads/writes only the caller\'s own ' +
+      'profile row through the own-row RLS policy and column grant; email is not writable.',
+  },
+  {
+    path: '/api/v1/organizations/current',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates and resolves tenant (403 on a foreign x-tenant-id); writes go ' +
+      'only through update_organization_settings, which enforces owner/admin and audits. ' +
+      'Asserted in dashboard-team-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/organizations/current/transfer-ownership',
+    kind: 'api',
+    type: 'public',
+    why: 'Handler authenticates and resolves tenant; transfer_organization_ownership requires owner and audits.',
+  },
+  {
+    path: '/api/v1/organizations/current/members',
+    kind: 'api',
+    type: 'public',
+    why: 'Handler authenticates and resolves tenant; member and profile visibility is RLS on the caller\'s client.',
+  },
+  {
+    path: '/api/v1/organizations/current/members/[userId]',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates and resolves tenant; manage_organization_member owns role, rank, ' +
+      'last-owner and cross-tenant rules and audits every change.',
   },
   {
     path: '/api/v1/invitations',
@@ -359,6 +599,139 @@ const ROUTES: RouteExpectation[] = [
     type: 'public',
     why: 'Handler authenticates and requires the owner/admin role; the organization comes from the session, and the outcome redirects only to the fixed settings path.',
   },
+  // ---- Workspace backend (Agent 4) ----
+  {
+    path: '/api/v1/chat/folders',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); RLS limits folders to their owner while an active member. Same-origin check on POST.',
+  },
+  {
+    path: '/api/v1/chat/folders/[folderId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); owner-only RLS; same-origin check on PATCH/DELETE; deleting un-files threads.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/attachments',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); thread must be the caller\'s; files RLS decides readability; same-origin check on POST.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/attachments/[fileId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); owner-only attachment RLS; same-origin check on DELETE.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/collections',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); thread must be the caller\'s; collection must be readable (can_read_collection); same-origin on POST.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/collections/[collectionId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); owner-only link RLS; same-origin check on DELETE.',
+  },
+  {
+    path: '/api/v1/chat/threads/[threadId]/turns/[turnId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: GET only; handler resolves the tenant strictly via chatContext (stale hint = 403); thread must be the caller\'s open thread (getThread under RLS, else 404); messages read under the caller RLS, citations re-authorised (Q-12).',
+  },
+  {
+    path: '/api/v1/approvals',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); history via list_approval_history (members: own; org scope owner/admin only); create via create_approval_request. Same-origin on POST.',
+  },
+  {
+    path: '/api/v1/approvals/[requestId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); decide/revoke owner/admin and cancel requester-only, enforced in SQL; delegates to Agent 2 record/revoke_tool_approval.',
+  },
+  {
+    path: '/api/v1/files',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); files RLS (owner, or ready org-visible); raw-body upload with origin + x-tugpt-csrf check, size cap and type allowlist.',
+  },
+  {
+    path: '/api/v1/files/[fileId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); RLS: read own/org-visible, delete own or owner/admin for org-visible; same-origin on PATCH/DELETE.',
+  },
+  {
+    path: '/api/v1/files/[fileId]/content',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); download only if the metadata row is readable under RLS; served as attachment with nosniff and sandbox CSP.',
+  },
+  {
+    path: '/api/v1/library/collections',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); collections RLS (own or organization-visible); publishing to the organization requires owner/admin. Same-origin on POST.',
+  },
+  {
+    path: '/api/v1/library/collections/[collectionId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); read via can_read_collection, write via can_write_collection; same-origin on PATCH/DELETE.',
+  },
+  {
+    path: '/api/v1/library/collections/[collectionId]/documents',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); collection must be writable and the file readable (RLS); same-origin on POST.',
+  },
+  {
+    path: '/api/v1/library/collections/[collectionId]/documents/[documentId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); writable collection only (RLS; request_document_reindex re-checks can_write_collection); same-origin on POST/DELETE; reindex rate limited per user.',
+  },
+  {
+    path: '/api/v1/library/search',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); search_knowledge_hybrid is SECURITY INVOKER: chunk and embedding RLS (can_read_collection) apply at query time; rate limited per user.',
+  },
+  {
+    path: '/api/v1/agents',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); custom_agents RLS (own private, org-visible readable by members; org agents need owner/admin to create); same-origin JSON on POST; agent.write rate limit.',
+  },
+  {
+    path: '/api/v1/agents/[agentId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); can_read_agent/can_write_agent in RLS (403 readers, 404 others); instructions only returned to editors; same-origin on PATCH/DELETE.',
+  },
+  {
+    path: '/api/v1/agents/[agentId]/collections',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); links need can_write_agent AND can_read_collection (RLS); unreadable collections are omitted on read; same-origin JSON on POST.',
+  },
+  {
+    path: '/api/v1/agents/[agentId]/collections/[collectionId]',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); unlink needs can_write_agent (RLS); same-origin check on DELETE.',
+  },
+  {
+    path: '/api/v1/agents/[agentId]/run',
+    kind: 'api',
+    type: 'protected',
+    why: 'Proxy requires a session first (401 JSON). Then: handler resolves the tenant strictly via chatContext (stale hint = 403); agent must be readable (RLS); tools are the agent config intersected with the caller\'s own connected capabilities; knowledge searched under the caller\'s RLS; thread insert checked by RLS; same-origin JSON; agent.run rate limit.',
+  },
 ];
 
 describe('proxy route classification coverage', () => {
@@ -406,4 +779,16 @@ describe('proxy route classification coverage', () => {
       expect(discovered.get(route.path), `${route.path} kind`).toBe(route.kind);
     }
   });
+});
+
+it('records held runtime prefixes separately from public handler classification', async () => {
+  const { proxy } = await import('./proxy'); const { NextRequest } = await import('next/server');
+  for (const prefix of ['/api/v1/media', '/api/v1/integrations', '/api/v1/workspace', '/api/v1/webhooks']) {
+    for (const suffix of ['', '/x']) {
+      const response = await proxy(new NextRequest('https://dashboard.example' + prefix + suffix));
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: 'privileged_bridge_pending_review' });
+    }
+    expect(classifyRoute(prefix + 'other')).toBe('protected');
+  }
 });
