@@ -83,9 +83,9 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
   return createServer(async (req, res) => {
     const requestId = randomUUID();
     const path = (req.url ?? '').split('?')[0] ?? '';
-    const audit = (outcome: AuditOutcome, extra: { caller?: Caller | null; operation?: Operation | null; organizationId?: string | null; connectionId?: string | null; detail?: string } = {}) =>
-      opts.audit
-        .record({
+    const audit = async (outcome: AuditOutcome, extra: { caller?: Caller | null; operation?: Operation | null; organizationId?: string | null; connectionId?: string | null; detail?: string } = {}): Promise<boolean> => {
+      try {
+        await opts.audit.record({
           at: new Date(now()).toISOString(),
           requestId,
           caller: extra.caller ?? null,
@@ -94,8 +94,17 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
           connectionId: extra.connectionId ?? null,
           outcome,
           ...(extra.detail ? { detail: extra.detail } : {}),
-        })
-        .catch(() => undefined);
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const audited = async (outcome: AuditOutcome, extra: { caller?: Caller | null; operation?: Operation | null; organizationId?: string | null; connectionId?: string | null; detail?: string } = {}): Promise<boolean> => {
+      if (await audit(outcome, extra)) return true;
+      send(res, 503, { error: 'AUDIT_UNAVAILABLE' });
+      return false;
+    };
 
     if (req.method === 'GET' && path === '/healthz') return send(res, 200, { ok: true });
 
@@ -106,13 +115,13 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
 
     const body = await readBody(req);
     if (body === null) {
-      await audit('bad_request', { operation, detail: 'BODY_TOO_LARGE' });
+      if (!(await audited('bad_request', { operation, detail: 'BODY_TOO_LARGE' }))) return;
       return send(res, 413, { error: 'BAD_REQUEST' });
     }
 
     const verified = verifyRequest({ headers: req.headers, method: 'POST', path, body, callerKeys: opts.callerKeys, nonces, now: now(), maxSkewSeconds: skew });
     if (!verified.ok) {
-      await audit('unauthenticated', { operation, detail: verified.reason });
+      if (!(await audited('unauthenticated', { operation, detail: verified.reason }))) return;
       return send(res, 401, { error: 'UNAUTHENTICATED' });
     }
     const caller = verified.caller;
@@ -121,11 +130,11 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
     // capability matrix alone would let e.g. 'worker' ask for a platform
     // access token, so the boundary is enforced here as well.
     if (platformPath !== (caller === 'platform')) {
-      await audit('forbidden', { caller, operation });
+      if (!(await audited('forbidden', { caller, operation }))) return;
       return send(res, 403, { error: 'FORBIDDEN' });
     }
     if (!isAllowed(caller, operation)) {
-      await audit('forbidden', { caller, operation });
+      if (!(await audited('forbidden', { caller, operation }))) return;
       return send(res, 403, { error: 'FORBIDDEN' });
     }
 
@@ -133,7 +142,7 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
     try {
       parsed = JSON.parse(body) as typeof parsed;
     } catch {
-      await audit('bad_request', { caller, operation, detail: 'JSON' });
+      if (!(await audited('bad_request', { caller, operation, detail: 'JSON' }))) return;
       return send(res, 400, { error: 'BAD_REQUEST' });
     }
     const connectionId = typeof parsed.connectionId === 'string' && UUID_RE.test(parsed.connectionId) ? parsed.connectionId : null;
@@ -143,7 +152,7 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
       ? null
       : typeof parsed.organizationId === 'string' && UUID_RE.test(parsed.organizationId) ? parsed.organizationId : null;
     if (!connectionId || (!platformPath && !organizationId)) {
-      await audit('bad_request', { caller, operation, detail: 'IDS' });
+      if (!(await audited('bad_request', { caller, operation, detail: 'IDS' }))) return;
       return send(res, 400, { error: 'BAD_REQUEST' });
     }
     const service = platformPath ? opts.platformService! : opts.service;
@@ -173,15 +182,15 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
           result = { revoked: true };
           break;
       }
-      await audit('ok', scope);
+      if (!(await audited('ok', scope))) return;
       return send(res, 200, result);
     } catch (err) {
       if (err instanceof BrokerError) {
         const [status, outcome] = STATUS_FOR[err.code] ?? [500, 'error'];
-        await audit(outcome, { ...scope, detail: err.code });
+        if (!(await audited(outcome, { ...scope, detail: err.code }))) return;
         return send(res, status, { error: err.code, ...(err.status ? { connectionStatus: err.status } : {}) });
       }
-      await audit('error', { ...scope, detail: 'INTERNAL' });
+      if (!(await audited('error', { ...scope, detail: 'INTERNAL' }))) return;
       return send(res, 500, { error: 'INTERNAL' });
     }
   });
