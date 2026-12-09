@@ -22,7 +22,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "dev:platform-media": "tsx src/platform-media-index.ts",
-    "start:platform-media": "node dist/platform-media-index.js"
+    "start:platform-media": "node dist/platform-media-index.js",
+    "dev:broker": "tsx src/broker-index.ts",
+    "start:broker": "node dist/broker-index.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.3",
@@ -36,10 +38,13 @@
     "@tugpt/security": "workspace:*",
     "@tugpt/workspace-core": "workspace:*",
     "@tugpt/connect-runtime": "workspace:*",
-    "@tugpt/credential-broker": "workspace:*"
+    "@tugpt/credential-broker": "workspace:*",
+    "pg": "8.23.1",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "@types/node": "^20",
+    "@types/pg": "8.23.1",
     "tsx": "^4",
     "typescript": "^5",
     "vitest": "^4.1.10"
