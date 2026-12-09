@@ -7,16 +7,24 @@
     "dev": "tsx src/index.ts",
     "dev:appointments": "tsx src/appointments-index.ts",
     "dev:draft": "tsx src/draft-index.ts",
+    "dev:knowledge": "tsx src/knowledge-index.ts",
     "dev:transcription": "tsx src/transcription-index.ts",
+    "dev:workspace-maintenance": "tsx src/workspace-maintenance-index.ts",
     "e2e:milestone1": "tsx src/e2e/milestone1.ts",
     "secrets": "node dist/secrets-cli.js",
     "start": "node dist/index.js",
     "start:appointments": "node dist/appointments-index.js",
     "start:draft": "node dist/draft-index.js",
+    "start:knowledge": "node dist/knowledge-index.js",
     "start:transcription": "node dist/transcription-index.js",
+    "start:workspace-maintenance": "node dist/workspace-maintenance-index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "dev:platform-media": "tsx src/platform-media-index.ts",
+    "start:platform-media": "node dist/platform-media-index.js",
+    "dev:broker": "tsx src/broker-index.ts",
+    "start:broker": "node dist/broker-index.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.3",
@@ -27,10 +35,16 @@
     "@tugpt/feature-flags": "workspace:*",
     "@tugpt/jobs": "workspace:*",
     "@tugpt/observability": "workspace:*",
-    "@tugpt/security": "workspace:*"
+    "@tugpt/security": "workspace:*",
+    "@tugpt/workspace-core": "workspace:*",
+    "@tugpt/connect-runtime": "workspace:*",
+    "@tugpt/credential-broker": "workspace:*",
+    "pg": "8.23.1",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "@types/node": "^20",
+    "@types/pg": "8.23.1",
     "tsx": "^4",
     "typescript": "^5",
     "vitest": "^4.1.10"
