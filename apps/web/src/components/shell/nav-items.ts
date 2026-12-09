@@ -22,6 +22,8 @@ export interface NavItem {
  * "what did the AI write" about the subset that already has a draft.
  */
 export const NAV_ITEMS: readonly NavItem[] = [
+  // Chat is the Workspace's front door; since Phase 1 it lives at /workspace (2026-11-16).
+  { href: '/workspace', labelKey: 'nav.chat' },
   { href: '/dashboard/inbox', labelKey: 'nav.inbox' },
   { href: '/dashboard/drafts', labelKey: 'nav.drafts' },
   // Knowledge sits with the reviewer's tools: it is what the drafts
@@ -35,6 +37,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // answers "what is this costing", which is the owner's question, and it is
   // the one a reviewer opens least.
   { href: '/dashboard/analytics', labelKey: 'nav.analytics' },
+  // Last, and named for both halves: this is where a person checks which
+  // provider identities are one account. Not "settings" — there are no
+  // settings there yet, and a link that promises more than the page has is
+  // how a nav stops being trustworthy.
+  { href: '/dashboard/settings/accounts', labelKey: 'nav.accounts' },
 ];
 
 /**
