@@ -132,15 +132,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
           if (n.done) break;
           const ev: TurnEvent = n.value;
           if (ev.type === 'delta') answer += ev.text;
+          send(ev.type === 'tool_start' || ev.type === 'tool_result' ? { ...ev, provider: toolset.describe(ev.tool)?.providerName ?? null } : ev);
           if (ev.type === 'tool_result') {
             const cap = toolset.describe(ev.tool);
-            await appendServerMessage(control, {
+            const savedTool = await appendServerMessage(control, {
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool',
               content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded (approved call)` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
               status: ev.ok ? 'complete' : 'error',
             }, ctx.db).catch(() => undefined);
+            // The saved row, so the live view files the same persistent tool card a reload shows.
+            if (savedTool) send({ type: 'tool_message', message: savedTool });
           }
-          send(ev.type === 'tool_start' || ev.type === 'tool_result' ? { ...ev, provider: toolset.describe(ev.tool)?.providerName ?? null } : ev);
         }
       } catch (e) {
         if (signal.aborted) status = 'stopped';

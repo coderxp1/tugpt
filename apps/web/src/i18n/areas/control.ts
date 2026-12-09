@@ -1,5 +1,11 @@
 /** Overview control center, sidebar sections and the status vocabulary it shares with Settings. */
 export const controlEs = {
+  'hub.capabilities.title': 'Capacidades de TuGPT',
+  'hub.capabilities.lead': 'Lo que TuGPT incluye con el servicio para su organización. No hay ninguna cuenta que conectar: TuGPT lo activa y está disponible en el chat del Espacio de trabajo.',
+  'hub.capabilities.viewAll': 'Ver en Integraciones',
+  'hub.activity.title': 'Actividad MCP',
+  'hub.activity.lead': 'Las herramientas MCP más recientes que su organización ha usado en el chat. Aquí se muestran las últimas; el registro completo está en Integraciones.',
+  'hub.activity.viewAll': 'Ver en Integraciones',
   'feature.state.setup_required': 'Requiere configuración',
   'feature.state.under_review': 'En revisión',
   'feature.state.unknown': 'No se pudo comprobar',
@@ -80,6 +86,7 @@ export const controlEs = {
   'shell.item.images': 'Imágenes',
   'shell.item.customAgents': 'Agentes',
   'shell.item.apps': 'Apps y herramientas',
+  'shell.item.integrations': 'Integraciones',
   'shell.item.team': 'Equipo y configuración',
   'shell.nav.workspaceAria': 'Secciones del Workspace',
   'shell.nav.orgAria': 'Su organización',
@@ -87,6 +94,12 @@ export const controlEs = {
 } as const;
 
 export const controlEn: Record<keyof typeof controlEs, string> = {
+  'hub.capabilities.title': 'TuGPT capabilities',
+  'hub.capabilities.lead': 'What TuGPT includes with the service for your organization. There is no account to connect: TuGPT switches it on and it is available in Workspace chat.',
+  'hub.capabilities.viewAll': 'View in Integrations',
+  'hub.activity.title': 'MCP activity',
+  'hub.activity.lead': 'The most recent MCP tools your organization has used in chat. The latest are shown here; the full record is in Integrations.',
+  'hub.activity.viewAll': 'View in Integrations',
   'feature.state.setup_required': 'Needs setup',
   'feature.state.under_review': 'Under review',
   'feature.state.unknown': 'Couldn’t check',
@@ -167,6 +180,7 @@ export const controlEn: Record<keyof typeof controlEs, string> = {
   'shell.item.images': 'Images',
   'shell.item.customAgents': 'Agents',
   'shell.item.apps': 'Apps & tools',
+  'shell.item.integrations': 'Integrations',
   'shell.item.team': 'Team & settings',
   'shell.nav.workspaceAria': 'Workspace sections',
   'shell.nav.orgAria': 'Your organization',

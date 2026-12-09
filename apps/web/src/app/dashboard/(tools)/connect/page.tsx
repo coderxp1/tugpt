@@ -10,6 +10,8 @@ import { customerMcpEnabled } from '@/lib/connect-ui/flags.server';
 import { CHAT_MCP_EXECUTION_ENV } from '@/lib/chat/mcp';
 import { routeAvailability } from '@/lib/connect-ui/routes.server';
 import { McpPanel } from '@/components/connect/McpPanel';
+import { PlatformCapabilities } from '@/components/connect/PlatformCapabilities';
+import { RecentActivity } from '@/components/connect/RecentActivity';
 import { OAuthBanner } from '@/components/connect/OAuthBanner';
 import { ProviderActions } from '@/components/connect/ProviderActions';
 import { StatusFreshness } from '@/components/connect/StatusFreshness';
@@ -58,7 +60,10 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
       </header>
       {banner && <OAuthBanner {...banner} />}
       {rows === null
-        ? <p className={s.error} role="alert">{t('connect.loadFailed')}</p>
+        ? <>
+          <StatusFreshness checkedAt={checkedAt} />
+          <p className={s.error} role="alert">{t('connect.loadFailed')}</p>
+        </>
         : <>
           <StatusFreshness checkedAt={checkedAt} />
           <p className={s.lead} data-testid="connect-summary" role="status">
@@ -120,7 +125,9 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
           );
         })}
       </ul>
+      {session?.tenant && <PlatformCapabilities organizationId={session.tenant.organizationId} locale={locale} />}
       <McpPanel canManage={canManage} routes={routes} enabled={customerMcpEnabled()} chatEnabled={process.env[CHAT_MCP_EXECUTION_ENV]?.trim() === 'true'} />
+      {session?.tenant && <RecentActivity organizationId={session.tenant.organizationId} locale={locale} />}
       <p className={s.foot}>{t('connect.foot')}</p>
     </div>
   );

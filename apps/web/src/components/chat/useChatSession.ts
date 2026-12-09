@@ -100,8 +100,13 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
   const [recovery, setRecovery] = useState<ChatRecovery | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [error, setError] = useState<ChatProblem | null>(null);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [threadOpenFailed, setThreadOpenFailed] = useState(false);
+  const [threadAttempt, setThreadAttempt] = useState(0);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const pendingApprovals = useRef<PendingApproval[]>([]);
+  /** Tool rows the server saved during this turn; filed into the log with the answer they belong to. */
+  const pendingToolMessages = useRef<Message[]>([]);
   const created = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -119,6 +124,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     setSeenRoute(routeThread);
     if (routeThread !== activeId) {
       setRecovery(null); setActiveId(routeThread); setTurnAgent(null); setToolsUnavailable(false); setMessages([]); setApprovals([]); setError(null);
+      setThreadOpenFailed(false); setThreadLoading(routeThread !== null);
       setUploads([]);
       if (routeThread === null) { setAttached([]); setFiles([]); setFileNotice(null); setUploads([]); }
     }
@@ -157,6 +163,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
   useEffect(() => {
     if (!activeId || created.current === activeId) return;
     let current = true;
+    setThreadLoading(true);
     fetch(`/api/v1/chat/threads/${encodeURIComponent(activeId)}`, { cache: 'no-store' })
       .then((r) => json<{ thread: Thread; messages: Message[] }>(r))
       .then(async (d) => {
@@ -164,6 +171,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
         if (d.thread.id !== activeId || !Array.isArray(d.messages)) throw new Error('Invalid conversation');
         setRecovery(loadChatRecovery(uploadScope, activeId));
         setMessages(d.messages.map((m) => ({ ...m, citations: parseAgentCitations(m.citations), knowledgeUnavailable: m.knowledgeUnavailable === true })));
+        setThreadLoading(false); setThreadOpenFailed(false);
         const agentId = typeof d.thread.agentId === 'string' ? d.thread.agentId : d.thread.agentId === null ? null : undefined;
         setSavedAgent({ threadId: activeId, agentId });
         if (typeof agentId === 'string') {
@@ -175,9 +183,12 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
         }
         setModelKey(d.thread.modelKey);
       })
-      .catch(() => { if (current) setError({ text: 'This chat could not be opened.', connect: false }); });
+      .catch(() => { if (current) { setThreadLoading(false); setThreadOpenFailed(true); setError({ text: 'This chat could not be opened.', connect: false }); } });
     return () => { current = false; };
-  }, [activeId, models, uploadScope]);
+  }, [activeId, models, uploadScope, threadAttempt]);
+
+  /** Re-run the thread-open load after it failed (the error line's Try again). */
+  const retryThread = () => { setThreadOpenFailed(false); setError(null); setThreadAttempt((n) => n + 1); };
 
   // Leaving the chat while an answer streams (e.g. Back) stops that answer; it is not shown elsewhere.
   useEffect(() => {
@@ -324,6 +335,14 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
   }
 
+  /** Drains this turn's saved tool rows from the holding ref; callers dedupe against the log. Drained
+   *  outside state updaters on purpose: an updater can run more than once, a ref drain cannot be repeated. */
+  function takeToolMessages(have: readonly Message[]): Message[] {
+    const list = pendingToolMessages.current;
+    pendingToolMessages.current = [];
+    return list.filter((x) => !have.some((m) => m.id === x.id));
+  }
+
   /** Approval cards collected during a turn are placed after the answer they belong to. */
   function flushApprovals(afterId: string | null) {
     const list = pendingApprovals.current;
@@ -346,11 +365,16 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     else if (ev.type === 'delta') setLive((l) => l && { ...l, text: l.text + (ev.text ?? '') });
     else if (ev.type === 'tool_start') setLive((l) => l && { ...l, tools: [...l.tools, { tool: ev.tool ?? '', provider: ev.provider }] });
     else if (ev.type === 'tool_result') setLive((l) => l && { ...l, tools: l.tools.map((t) => (t.tool === ev.tool && t.ok === undefined ? { ...t, ok: ev.ok === true, code: ev.code } : t)) });
+    else if (ev.type === 'tool_message' && message) {
+      // The server saved this tool call as a chat message. Hold the row so the finished turn
+      // shows the same persistent card a reloaded chat shows, in the same place (before the answer).
+      if (message.role === 'tool' && !pendingToolMessages.current.some((x) => x.id === message.id)) pendingToolMessages.current.push(message);
+    }
     else if (ev.type === 'approval_required') {
       // Malformed payloads are dropped: a card is only shown for a well-formed, server-built request.
       const p = parsePendingApproval(ev.approval);
       if (p) pendingApprovals.current.push(p);
-    } else if ((ev.type === 'done' || ev.type === 'error') && message) { setMessages((m) => [...m, { ...message, citations: parseAgentCitations(message.citations ?? citationState.current.citations), knowledgeUnavailable: message.knowledgeUnavailable ?? citationState.current.knowledgeUnavailable }]); flushApprovals(message.id); }
+    } else if ((ev.type === 'done' || ev.type === 'error') && message) { const tools = takeToolMessages([]); setMessages((m) => [...m, ...tools.filter((x) => !m.some((y) => y.id === x.id)), { ...message, citations: parseAgentCitations(message.citations ?? citationState.current.citations), knowledgeUnavailable: message.knowledgeUnavailable ?? citationState.current.knowledgeUnavailable }]); flushApprovals(message.id); }
     if (ev.type === 'error') fail(turnProblem(ev.code));
   }
 
@@ -361,7 +385,13 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     setLive({ text: '', tools: [] }); setBusy(true);
     return controller;
   }
-  function finish() { flushApprovals(null); setLive(null); setBusy(false); abort.current = null; }
+  function finish() {
+    flushApprovals(null);
+    // A cut-off turn can still have saved tool rows; they belong in the log where a reload puts them.
+    const left = takeToolMessages([]);
+    if (left.length) setMessages((m) => [...m, ...left.filter((x) => !m.some((y) => y.id === x.id))]);
+    setLive(null); setBusy(false); abort.current = null;
+  }
   function stop() { abort.current?.abort(); }
 
   /** Runs one approved MCP call through the server (which claims the approval) and streams the answer. */
@@ -483,7 +513,8 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
 
   return {
     recovery, reconcile, reconciling, agentBlocked, agentNotice, agentLabel, toolsUnavailable,
-    activeId, messages, approvals, live, error, busy, models, model, modelKey, setModelKey,
+    activeId, messages, approvals, capabilities, live, error, busy, models, model, modelKey, setModelKey,
+    threadLoading, threadOpenFailed, retryThread,
     draft, setDraft, attached, matches, picker, showPicker, activeOption, listId, input, log,
     files, fileNotice, length, overLimit: length > MESSAGE_LIMIT,
     uploads, retryUpload, uploadCap, uploading: uploads.some((u) => u.status === 'uploading'), filesVersion,

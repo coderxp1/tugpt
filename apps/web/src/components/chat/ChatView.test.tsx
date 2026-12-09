@@ -63,6 +63,44 @@ describe('ChatView in the Workspace', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('This chat could not be opened.');
   });
 
+  it('shows a loading state while a chat opens, then the conversation', async () => {
+    nav.path = `/workspace/c/${thread.id}`;
+    let release: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((res) => { release = res; });
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [] });
+      if (u === `/api/v1/chat/threads/${thread.id}`) return pending;
+      return ok({ threads: [thread] });
+    });
+    renderChat({ models }, [thread]);
+    expect(await screen.findByText(/Loading your chats/)).toBeTruthy();
+    release(new Response(JSON.stringify({ thread, messages: [{ id: 'm1', role: 'user', content: 'Earlier question', status: 'complete', mentions: [], capabilityKey: null }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await screen.findByText('Earlier question');
+    expect(screen.queryByText(/Loading your chats/)).toBeNull();
+  });
+
+  it('a chat that fails to open offers Try again and re-reads it', async () => {
+    nav.path = `/workspace/c/${thread.id}`;
+    let attempts = 0;
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [] });
+      if (u === `/api/v1/chat/threads/${thread.id}`) {
+        attempts += 1;
+        return attempts === 1
+          ? Promise.resolve(new Response('{}', { status: 404 }))
+          : ok({ thread, messages: [{ id: 'm1', role: 'user', content: 'Earlier question', status: 'complete', mentions: [], capabilityKey: null }] });
+      }
+      return ok({ threads: [thread] });
+    });
+    renderChat({ models }, [thread]);
+    expect((await screen.findByRole('alert')).textContent).toContain('This chat could not be opened.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Earlier question');
+    expect(attempts).toBe(2);
+  });
+
   it('starting a chat moves the address to /workspace/c/<id> without a navigation, while the answer streams', async () => {
     const replace = vi.spyOn(window.history, 'replaceState');
     let end!: () => void;
@@ -169,6 +207,55 @@ describe('ChatView integrations', () => {
     expect(await screen.findByText(/Checking calendar availability in Microsoft 365/)).toBeTruthy();
     st.push('garbage line\n{"type":"error","code":"MODEL_BAD_RESPONSE"}\n'); st.end();
     expect((await screen.findByRole('alert')).textContent).toMatch(/could not read/);
+  });
+
+  it('a reloaded chat renders a saved tool call as a persistent card', async () => {
+    nav.path = `/workspace/c/${thread.id}`;
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [cap({})] });
+      if (u === `/api/v1/chat/threads/${thread.id}`) return ok({ thread, messages: [
+        { id: 'm1', role: 'user', content: 'When am I free?', status: 'complete', mentions: [], capabilityKey: null },
+        { id: 'm2', role: 'tool', content: 'Google Calendar failed: PROVIDER_UNAVAILABLE', status: 'error', mentions: [], capabilityKey: 'calendar.find_availability' },
+        { id: 'm3', role: 'assistant', content: 'I could not check your calendar.', status: 'complete', mentions: [], capabilityKey: null },
+      ] });
+      return ok({ threads: [thread] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderChat({ models: verified }, [thread]);
+    const block = await screen.findByRole('region', { name: 'Tool result: Google Calendar' });
+    expect(block.getAttribute('data-tool-state')).toBe('failed');
+    expect(block.textContent).toContain('could not be reached');
+    expect(block.textContent).not.toContain('Google Calendar failed: PROVIDER_UNAVAILABLE');
+    expect(block.querySelector('details')?.textContent).toContain('Find free time');
+    expect(block.querySelector('details')?.textContent).toContain('PROVIDER_UNAVAILABLE');
+  });
+
+  it('a finished live turn files the same persistent tool card before the answer', async () => {
+    const st = streamed();
+    fetchMock = withCaps([cap({})], () => Promise.resolve(new Response(st.body, { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    renderChat({ models: verified });
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'When am I free?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByRole('button', { name: 'Stop' });
+    st.push('{\"type\":\"user\",\"message\":{\"id\":\"u1\",\"role\":\"user\",\"content\":\"When am I free?\",\"status\":\"complete\",\"mentions\":[],\"capabilityKey\":null}}\n');
+    st.push('{\"type\":\"tool_start\",\"tool\":\"calendar_find_availability\",\"provider\":\"Google Calendar\"}\n');
+    st.push('{\"type\":\"tool_result\",\"tool\":\"calendar_find_availability\",\"ok\":true,\"provider\":\"Google Calendar\"}\n');
+    st.push('{\"type\":\"tool_message\",\"message\":{\"id\":\"tl1\",\"role\":\"tool\",\"content\":\"Google Calendar responded\",\"status\":\"complete\",\"mentions\":[],\"capabilityKey\":\"calendar.find_availability\"}}\n');
+    st.push('{\"type\":\"delta\",\"text\":\"You are free at noon.\"}\n');
+    st.push('{\"type\":\"done\",\"message\":{\"id\":\"a1\",\"role\":\"assistant\",\"content\":\"You are free at noon.\",\"status\":\"complete\",\"mentions\":[],\"capabilityKey\":null}}\n');
+    st.end();
+    const block = await screen.findByRole('region', { name: 'Tool result: Google Calendar' });
+    expect(block.getAttribute('data-tool-state')).toBe('completed');
+    expect(block.querySelector('details')?.textContent).toContain('Find free time');
+    expect(screen.getAllByRole('region', { name: 'Tool result: Google Calendar' })).toHaveLength(1);
+    expect(await screen.findByText('You are free at noon.')).toBeTruthy();
+    // The card sits between the question and the answer, as it does after a reload.
+    const log = screen.getByRole('log');
+    const order = Array.from(log.querySelectorAll('article, section')).map((el) => el.getAttribute('aria-label'));
+    expect(order.indexOf('Tool result: Google Calendar')).toBeGreaterThan(order.indexOf('You'));
+    expect(order.indexOf('Tool result: Google Calendar')).toBeLessThan(order.indexOf('TuGPT'));
   });
 
   it('never presents a cut-off stream as a finished answer', async () => {
