@@ -132,6 +132,15 @@ const ROUTES: RouteExpectation[] = [
     why: 'Product hub. Shows organization-scoped counts read through the signed-in user, so it must never be served without a session.',
   },
   {
+    path: '/dashboard/settings/accounts',
+    kind: 'page',
+    type: 'protected',
+    why:
+      'Linked provider identities and the canonical user id. The page reads the user from ' +
+      'the session cookie rather than from the URL, so another person’s identities are ' +
+      'not addressable; the proxy is the only gate on the page shell.',
+  },
+  {
     path: '/dashboard/drafts/[draftId]',
     kind: 'page',
     type: 'protected',
@@ -244,6 +253,12 @@ const ROUTES: RouteExpectation[] = [
     kind: 'api',
     type: 'auth',
     why: 'Session probe. Answers "am I signed in", so it must run signed out.',
+  },
+  {
+    path: '/api/v1/auth/identities/link',
+    kind: 'api',
+    type: 'auth',
+    why: 'Identity-link start for the account screen. The handler requires the server-side session (401 without one), a same-origin JSON mutation, and an allowlisted provider and return path before any Supabase call; it returns only the provider URL.',
   },
   {
     path: '/api/v1/health',
