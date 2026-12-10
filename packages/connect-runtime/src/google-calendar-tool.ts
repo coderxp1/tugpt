@@ -109,6 +109,11 @@ export function createCalendarFindAvailabilityTool(opts: GoogleCalendarToolOptio
         enabled: true, // the org policy gate already ran in the runtime
         getAccessToken: async () => deps.accessToken,
         now: deps.now,
+        // Cancellation propagation: the runtime's combined turn signal
+        // aborts the provider's HTTP request itself, not just the race
+        // around it, so a cancelled turn stops the downstream call. The
+        // provider's own 10s timeout still applies alongside it.
+        ...(deps.signal ? { signal: deps.signal } : {}),
         ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
         ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
       });

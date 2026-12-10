@@ -17,7 +17,7 @@ import { createExternalMcpTool, listExternalMcpTools, type ExternalMcpFetch, typ
 const PUBLIC = async () => ['93.184.216.34'];
 const URL = 'https://customer.example.com/mcp';
 const DEF: ExternalMcpToolDef = { name: 'lookup', description: 'd', inputSchema: { type: 'object' }, permissionClass: 'read' };
-const deps = { accessToken: 'x', now: () => 0 };
+const deps = { accessToken: 'x', now: () => 0, externalAccountId: null };
 
 interface Seen { method: string; hasId: boolean; id: unknown; session: string | undefined; status: number }
 interface Opts {

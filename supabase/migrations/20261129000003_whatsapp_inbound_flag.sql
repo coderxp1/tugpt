@@ -1,0 +1,60 @@
+-- WhatsApp inbound gets its own database flag: `whatsapp_inbound`.
+--
+-- ===========================================================================
+-- WHY THIS MIGRATION EXISTS — THE GATE SEPARATION
+-- ===========================================================================
+--
+-- Until now the inbound webhook route consulted the in-code kill switch
+-- `whatsapp_integration` (@tugpt/feature-flags) and 404'd both its handlers
+-- while the switch was off. That switch's documented purpose is OUTBOUND:
+-- flags.ts describes it as "the second, in-code half of the dual enforcement
+-- on whatsapp_integration, so that enabling outbound WhatsApp takes a
+-- deliberate code change and a database row". Gating inbound on it had two
+-- consequences, both wrong:
+--
+--   * There was no configuration-only path to an inbound proof. Receiving a
+--     customer message required flipping a code constant — a deploy — and
+--     the flip would simultaneously arm the outbound worker's code-side
+--     gate, leaving outbound resting on its database row alone.
+--
+--   * The switch is org-blind by construction (it takes no organization
+--     argument), so it could never express "inbound on for the staging test
+--     org, off for everyone else" — the only shape an inbound proof is
+--     allowed to take.
+--
+-- The separation this migration is one half of:
+--
+--   * INBOUND (the webhook route) is governed from now on by the database
+--     flag `whatsapp_inbound`, resolved per organization through
+--     `public.is_feature_enabled(organization_id, 'whatsapp_inbound')` —
+--     the mechanism flags.ts itself designates as "the only legitimate gate
+--     for a customer-facing capability". The route resolves the organization
+--     from the payload's phone_number_id via `whatsapp_connections`, exactly
+--     as the ingest RPC already does, and ingests only for organizations
+--     where the flag resolves true.
+--
+--   * OUTBOUND is untouched. The outbound worker still consults the in-code
+--     kill switch and nothing else; no database row — including this one —
+--     can open its gate. `KILL_SWITCHES.whatsapp_integration` stays
+--     hardcoded `false`, and `flags.test.ts` still forbids it ever being
+--     `true`. Enabling outbound remains an owner decision made in code.
+--
+-- ===========================================================================
+-- WHAT THIS MIGRATION DOES, AND WHAT IT DELIBERATELY DOES NOT DO
+-- ===========================================================================
+--
+-- It seeds exactly one row: the global flag (`organization_id IS NULL`) at
+-- `false`. `is_feature_enabled` ANDs the global row with the per-org row, so
+-- this flag resolves `false` for every organization until an operator
+-- deliberately enables BOTH the global row AND a specific organization's
+-- row. That is the intended staging-proof shape: global on, test org on,
+-- every other org off — and it is an operator action on the staging
+-- database, not something a migration should pre-authorize.
+--
+-- It does NOT create any per-organization row, does NOT enable anything,
+-- and does NOT touch `is_feature_enabled` or any existing flag row
+-- (`voice_transcription`, `ai_draft_generation`, … keep their values).
+
+INSERT INTO public.feature_flags (organization_id, key, is_enabled, rules)
+VALUES (NULL, 'whatsapp_inbound', false, '{}'::jsonb)
+ON CONFLICT DO NOTHING;

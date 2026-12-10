@@ -9,12 +9,22 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { MediaJobRow, MediaJobsPort } from './media-bridge';
+import {
+  assertMediaPromptAllowed,
+  mediaPromptFilterConfigFromEnv,
+} from '@/lib/media-api/prompt-filter';
 
 interface RpcRow { job_id?: unknown; already_exists?: unknown; pgmq_msg_id?: unknown }
 
 export function createMediaJobsPort(db: SupabaseClient): MediaJobsPort {
   return {
     async enqueue(input) {
+      // The same pre-submission prompt filter the customer media API
+      // applies (media-api/prompt-filter.ts): an agent-submitted video
+      // prompt must not bypass the moderation minimum bar just because
+      // it enters through the platform lane instead of MediaApiService.
+      // Throws MediaPromptBlockedError before any database call.
+      assertMediaPromptAllowed(input.prompt, mediaPromptFilterConfigFromEnv());
       const { data, error } = await db.rpc('enqueue_media_job', {
         p_user_id: input.userId,
         p_organization_id: input.organizationId,

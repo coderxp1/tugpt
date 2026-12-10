@@ -1,19 +1,80 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHmac } from 'node:crypto';
 
-// Mock feature flags
-const mockIsEnabled = vi.fn().mockReturnValue(true);
+/**
+ * GATE SEPARATION (2026-12-09) — what changed in this file and why.
+ *
+ * The route used to be gated by the in-code `whatsapp_integration` kill
+ * switch, and this file mocked `@tugpt/feature-flags` to turn it on. The
+ * kill switch is outbound-only now; the webhook is gated per organization
+ * by the database flag `whatsapp_inbound` via `is_feature_enabled`. So:
+ *
+ *   - The feature-flags mock below exists to prove a negative: its
+ *     `isEnabled` records every call, and the separation tests assert the
+ *     route never consults it — while the kill switch sits in its
+ *     production state (`false`) the whole time.
+ *   - The database mock now answers three RPCs by name
+ *     (`is_feature_enabled`, `ingest_whatsapp_message_event`,
+ *     `record_outbound_delivery_receipt`) and the `whatsapp_connections`
+ *     lookup the gate resolves organizations through. Tests steer each
+ *     through its own knob (mockGateRpc / mockIngestRpc / mockReceiptRpc /
+ *     connectionOrgByPhoneId).
+ *   - The old A8/A9 ("404 when the flag is disabled") are replaced by the
+ *     drop semantics the separation specifies: a disabled or unknown
+ *     connection's events are acknowledged (200) and not ingested.
+ */
+
+// The kill switch, in its production state. If the route ever consults
+// this again, mockKillSwitch records it and the separation test fails.
+const mockKillSwitch = vi.fn().mockReturnValue(false);
 vi.mock('@tugpt/feature-flags', () => ({
   featureFlagService: {
-    isEnabled: mockIsEnabled,
+    isEnabled: mockKillSwitch,
   },
 }));
 
-// Mock database
-const mockRpc = vi.fn().mockResolvedValue({ data: { is_new: true, webhook_event_id: 'test-uuid' }, error: null });
+const ORG_ID = 'aaaaaaaa-0000-0000-0000-000000000001';
+
+// Per-RPC knobs. mockRpc dispatches by name so a test can fail one RPC
+// without touching the others.
+const mockGateRpc = vi.fn().mockResolvedValue({ data: true, error: null });
+const mockIngestRpc = vi
+  .fn()
+  .mockResolvedValue({ data: { is_new: true, webhook_event_id: 'test-uuid' }, error: null });
+const mockReceiptRpc = vi.fn().mockResolvedValue({ data: true, error: null });
+const mockRpc = vi.fn((name: string, args: Record<string, unknown>) => {
+  if (name === 'is_feature_enabled') return mockGateRpc(args);
+  if (name === 'ingest_whatsapp_message_event') return mockIngestRpc(args);
+  if (name === 'record_outbound_delivery_receipt') return mockReceiptRpc(args);
+  return Promise.resolve({ data: null, error: null });
+});
+
+// whatsapp_connections lookup: phone_number_id → organization_id.
+// A missing key means "no active connection carries this number".
+let connectionOrgByPhoneId: Record<string, string> = { '12345': ORG_ID };
+let connectionLookupError: { message: string } | null = null;
+const mockFrom = vi.fn((_table: string) => {
+  const filters: Record<string, unknown> = {};
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const builder: any = {
+    select: () => builder,
+    eq: (column: string, value: unknown) => {
+      filters[column] = value;
+      return builder;
+    },
+    maybeSingle: async () => {
+      if (connectionLookupError) return { data: null, error: connectionLookupError };
+      const org = connectionOrgByPhoneId[String(filters['provider_phone_number_id'])];
+      return { data: org ? { organization_id: org } : null, error: null };
+    },
+  };
+  return builder;
+});
+
 vi.mock('@tugpt/database', () => ({
   createAdminSupabaseClient: vi.fn().mockReturnValue({
     rpc: mockRpc,
+    from: mockFrom,
   }),
 }));
 
@@ -51,6 +112,23 @@ function createSignedRawRequest(bodyStr: string, secret: string = APP_SECRET): R
   });
 }
 
+function messageEnvelope(phoneNumberId: string, messages: object[]): object {
+  return {
+    entry: [
+      {
+        changes: [
+          {
+            value: {
+              metadata: { phone_number_id: phoneNumberId },
+              messages,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
 describe('whatsapp webhook route', () => {
   beforeEach(() => {
     vi.stubEnv('WHATSAPP_APP_SECRET', APP_SECRET);
@@ -58,11 +136,18 @@ describe('whatsapp webhook route', () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost:54321');
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-service-key');
     vi.clearAllMocks();
-    mockIsEnabled.mockReturnValue(true);
-    mockRpc.mockResolvedValue({ data: { is_new: true, webhook_event_id: 'test-uuid' }, error: null });
+    mockKillSwitch.mockReturnValue(false);
+    mockGateRpc.mockReset();
+    mockGateRpc.mockResolvedValue({ data: true, error: null });
+    mockIngestRpc.mockReset();
+    mockIngestRpc.mockResolvedValue({ data: { is_new: true, webhook_event_id: 'test-uuid' }, error: null });
+    mockReceiptRpc.mockReset();
+    mockReceiptRpc.mockResolvedValue({ data: true, error: null });
+    connectionOrgByPhoneId = { '12345': ORG_ID };
+    connectionLookupError = null;
   });
 
-  // A1: GET webhook verification returns hub.challenge when token matches and flag enabled
+  // A1: GET webhook verification returns hub.challenge when token matches
   it('GET returns challenge when token matches', async () => {
     const url = 'http://localhost/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=abc123';
     const request = new Request(url, { method: 'GET' });
@@ -139,24 +224,141 @@ describe('whatsapp webhook route', () => {
     expect(response.status).toBe(400);
   });
 
-  // A8: Feature disabled behavior — POST returns 404 when flag is off
-  it('POST returns 404 when feature flag is disabled', async () => {
-    mockIsEnabled.mockReturnValue(false);
-    const body = { entry: [] };
+  // A8 (separation): with the organization's whatsapp_inbound flag off,
+  // events are acknowledged and dropped — not ingested, and NOT a 404:
+  // the payload is authentic, it is simply not for an enabled org.
+  it('POST drops events when the org inbound flag is disabled', async () => {
+    mockGateRpc.mockResolvedValue({ data: false, error: null });
+    const request = createSignedRequest(
+      messageEnvelope('12345', [
+        { id: 'wamid.gated', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+      ])
+    );
+    const { POST } = await import('./route');
+    const response = await POST(request as unknown as Parameters<typeof POST>[0]);
+    expect(response.status).toBe(200);
+    expect(mockIngestRpc).not.toHaveBeenCalled();
+    expect(mockGateRpc).toHaveBeenCalledWith({
+      p_organization_id: ORG_ID,
+      p_flag_key: 'whatsapp_inbound',
+    });
+  });
+
+  // A9 (separation): a message to a phone_number_id with no active
+  // connection is dropped, not ingested and not retried — this is the
+  // staging proof plan's negative check, at the route layer.
+  it('POST drops events for an unknown phone_number_id', async () => {
+    connectionOrgByPhoneId = {};
+    const request = createSignedRequest(
+      messageEnvelope('99999', [
+        { id: 'wamid.unknown', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+      ])
+    );
+    const { POST } = await import('./route');
+    const response = await POST(request as unknown as Parameters<typeof POST>[0]);
+    expect(response.status).toBe(200);
+    expect(mockIngestRpc).not.toHaveBeenCalled();
+    expect(mockGateRpc).not.toHaveBeenCalled();
+  });
+
+  // A9b (separation): the kill switch is never consulted, in either
+  // handler, while it sits in its production state (false) — and the
+  // webhook still works end to end for a gated-in organization. If a
+  // future edit re-couples the webhook to the switch, this fails twice:
+  // the spy records the call, and the handlers would 404.
+  it('never consults the outbound kill switch', async () => {
+    const { GET, POST } = await import('./route');
+
+    const getResponse = await GET(
+      new Request(
+        'http://localhost/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=abc123',
+        { method: 'GET' }
+      ) as unknown as Parameters<typeof GET>[0]
+    );
+    expect(getResponse.status).toBe(200);
+
+    const postResponse = await POST(
+      createSignedRequest(
+        messageEnvelope('12345', [
+          { id: 'wamid.sep', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+        ])
+      ) as unknown as Parameters<typeof POST>[0]
+    );
+    expect(postResponse.status).toBe(200);
+    expect(mockIngestRpc).toHaveBeenCalledTimes(1);
+    expect(mockKillSwitch).not.toHaveBeenCalled();
+  });
+
+  // A9c (separation): a gate that cannot be EVALUATED is a transient
+  // failure — 500 so Meta retries — never a silent drop.
+  it('POST returns 500 when the inbound gate cannot be evaluated', async () => {
+    mockGateRpc.mockResolvedValue({ data: null, error: { message: 'db down' } });
+    const request = createSignedRequest(
+      messageEnvelope('12345', [
+        { id: 'wamid.gateerr', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+      ])
+    );
+    const { POST } = await import('./route');
+    const response = await POST(request as unknown as Parameters<typeof POST>[0]);
+    expect(response.status).toBe(500);
+    expect(mockIngestRpc).not.toHaveBeenCalled();
+  });
+
+  it('POST returns 500 when the connection lookup fails', async () => {
+    connectionLookupError = { message: 'db down' };
+    const request = createSignedRequest(
+      messageEnvelope('12345', [
+        { id: 'wamid.lookuperr', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+      ])
+    );
+    const { POST } = await import('./route');
+    const response = await POST(request as unknown as Parameters<typeof POST>[0]);
+    expect(response.status).toBe(500);
+    expect(mockIngestRpc).not.toHaveBeenCalled();
+  });
+
+  // A9d (separation): a mixed envelope ingests only the enabled
+  // connection's events. One gate answer per organization, shared by
+  // every connection that org owns.
+  it('POST ingests only the enabled connection in a mixed envelope', async () => {
+    const ORG_B = 'bbbbbbbb-0000-0000-0000-000000000002';
+    connectionOrgByPhoneId = { '11111': ORG_ID, '22222': ORG_B };
+    mockGateRpc.mockImplementation(async (args: Record<string, unknown>) => ({
+      data: args.p_organization_id === ORG_ID,
+      error: null,
+    }));
+    const body = {
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: '11111' },
+                messages: [{ id: 'wamid.on', from: '111', type: 'text', text: { body: 'A' }, timestamp: '1700000000' }],
+              },
+            },
+          ],
+        },
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: '22222' },
+                messages: [{ id: 'wamid.off', from: '222', type: 'text', text: { body: 'B' }, timestamp: '1700000001' }],
+              },
+            },
+          ],
+        },
+      ],
+    };
     const request = createSignedRequest(body);
     const { POST } = await import('./route');
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
-    expect(response.status).toBe(404);
-  });
-
-  // A9: Feature disabled behavior — GET returns 404 when flag is off
-  it('GET returns 404 when feature flag is disabled', async () => {
-    mockIsEnabled.mockReturnValue(false);
-    const url = 'http://localhost/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=abc123';
-    const request = new Request(url, { method: 'GET' });
-    const { GET } = await import('./route');
-    const response = await GET(request as unknown as Parameters<typeof GET>[0]);
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(200);
+    expect(mockIngestRpc).toHaveBeenCalledTimes(1);
+    expect(mockIngestRpc).toHaveBeenCalledWith(
+      expect.objectContaining({ p_provider_message_id: 'wamid.on' })
+    );
   });
 
   // A10: Unsupported content type returns 415
@@ -192,25 +394,15 @@ describe('whatsapp webhook route', () => {
 
   // A12: POST with valid signature and real message events calls ingest RPC
   it('POST with valid message events calls ingest RPC', async () => {
-    const body = {
-      entry: [
-        {
-          changes: [
-            {
-              value: {
-                metadata: { phone_number_id: '12345' },
-                messages: [{ id: 'wamid.test1', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' }],
-              },
-            },
-          ],
-        },
-      ],
-    };
-    const request = createSignedRequest(body);
+    const request = createSignedRequest(
+      messageEnvelope('12345', [
+        { id: 'wamid.test1', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+      ])
+    );
     const { POST } = await import('./route');
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
     expect(response.status).toBe(200);
-    expect(mockRpc).toHaveBeenCalledWith('ingest_whatsapp_message_event', expect.objectContaining({
+    expect(mockIngestRpc).toHaveBeenCalledWith(expect.objectContaining({
       p_provider_connection_identifier: '12345',
       p_provider_event_key: 'wamid.test1',
     }));
@@ -218,22 +410,12 @@ describe('whatsapp webhook route', () => {
 
   // A13: POST with ingest RPC error returns 500
   it('POST with ingest RPC error returns 500', async () => {
-    mockRpc.mockResolvedValue({ data: null, error: { message: 'CONNECTION_NOT_FOUND' } });
-    const body = {
-      entry: [
-        {
-          changes: [
-            {
-              value: {
-                metadata: { phone_number_id: '12345' },
-                messages: [{ id: 'wamid.test2', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' }],
-              },
-            },
-          ],
-        },
-      ],
-    };
-    const request = createSignedRequest(body);
+    mockIngestRpc.mockResolvedValue({ data: null, error: { message: 'CONNECTION_NOT_FOUND' } });
+    const request = createSignedRequest(
+      messageEnvelope('12345', [
+        { id: 'wamid.test2', from: '15551234567', type: 'text', text: { body: 'Hello' }, timestamp: '1700000000' },
+      ])
+    );
     const { POST } = await import('./route');
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
     expect(response.status).toBe(500);
@@ -241,28 +423,16 @@ describe('whatsapp webhook route', () => {
 
   // A14: POST with multiple messages in one envelope ingests each independently
   it('POST with multiple messages ingests each independently', async () => {
-    const body = {
-      entry: [
-        {
-          changes: [
-            {
-              value: {
-                metadata: { phone_number_id: '12345' },
-                messages: [
-                  { id: 'wamid.multi1', from: '111', type: 'text', text: { body: 'A' }, timestamp: '1700000000' },
-                  { id: 'wamid.multi2', from: '222', type: 'text', text: { body: 'B' }, timestamp: '1700000001' },
-                ],
-              },
-            },
-          ],
-        },
-      ],
-    };
-    const request = createSignedRequest(body);
+    const request = createSignedRequest(
+      messageEnvelope('12345', [
+        { id: 'wamid.multi1', from: '111', type: 'text', text: { body: 'A' }, timestamp: '1700000000' },
+        { id: 'wamid.multi2', from: '222', type: 'text', text: { body: 'B' }, timestamp: '1700000001' },
+      ])
+    );
     const { POST } = await import('./route');
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
     expect(response.status).toBe(200);
-    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(mockIngestRpc).toHaveBeenCalledTimes(2);
   });
 
   // A15: POST with duplicate events (same message ID) calls ingest for each (dedup is DB-side)
@@ -295,7 +465,7 @@ describe('whatsapp webhook route', () => {
     const { POST } = await import('./route');
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
     expect(response.status).toBe(200);
-    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(mockIngestRpc).toHaveBeenCalledTimes(2);
   });
 
   // A16: Bounded raw-body reading — oversized body returns 413
@@ -333,10 +503,11 @@ describe('whatsapp webhook route', () => {
  * secrets as `process.env.X || ''`, so an unconfigured server compared an
  * anonymous caller's input against the empty string and agreed with it.
  *
- * None of this was reachable on 2026-08-31: `whatsapp_integration` is false and
- * both handlers 404 first. The flag is a product switch, not a security
- * control, and the whole point is that the day it is flipped must not also be
- * the day anyone checks whether `/etc/tugpt/web.env` has these two lines in it.
+ * Since the 2026-12-09 gate separation these checks are the webhook's
+ * standing authentication whenever an organization enables inbound: there
+ * is no longer a kill switch 404ing the handlers first. The block is
+ * unchanged in substance — which is the point of having written it
+ * against the day the gate moved.
  *
  * These tests can stub the environment per test only because the route now
  * reads `process.env` per request. While the values were module-level
@@ -353,8 +524,14 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost:54321');
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-service-key');
     vi.clearAllMocks();
-    mockIsEnabled.mockReturnValue(true);
-    mockRpc.mockResolvedValue({ data: { is_new: true, webhook_event_id: 'test-uuid' }, error: null });
+    mockGateRpc.mockReset();
+    mockGateRpc.mockResolvedValue({ data: true, error: null });
+    mockIngestRpc.mockReset();
+    mockIngestRpc.mockResolvedValue({ data: { is_new: true, webhook_event_id: 'test-uuid' }, error: null });
+    mockReceiptRpc.mockReset();
+    mockReceiptRpc.mockResolvedValue({ data: true, error: null });
+    connectionOrgByPhoneId = { '12345': ORG_ID };
+    connectionLookupError = null;
     consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -453,7 +630,7 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
       const response = await POST(forged as unknown as Parameters<typeof POST>[0]);
 
       expect(response.status).toBe(401);
-      expect(mockRpc).not.toHaveBeenCalled();
+      expect(mockIngestRpc).not.toHaveBeenCalled();
     });
 
     it('refuses a whitespace-only secret the same way', async () => {
@@ -548,6 +725,10 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
   // record_outbound_delivery_receipt and NEVER fails the webhook
   // for a receipt problem: receipts refine state, messages are the
   // payload that matters, and a 500 would make Meta retry both.
+  //
+  // Receipts are not subject to the inbound gate: they only refine the
+  // record of a send that already happened through the outbound gate,
+  // and the RPC no-ops on unknown provider message ids.
 
   const statusPayload = (statuses: unknown[]) => ({
     entry: [
@@ -565,7 +746,7 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
   });
 
   it('POST with a status-only payload applies the receipt and returns 200', async () => {
-    mockRpc.mockResolvedValue({ data: true, error: null });
+    mockReceiptRpc.mockResolvedValue({ data: true, error: null });
     const request = createSignedRequest(
       statusPayload([{ id: 'wamid.OUT1', status: 'delivered', timestamp: '1729000000' }])
     );
@@ -573,19 +754,16 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
 
     expect(response.status).toBe(200);
-    expect(mockRpc).toHaveBeenCalledWith('record_outbound_delivery_receipt', {
+    expect(mockReceiptRpc).toHaveBeenCalledWith({
       p_provider_message_id: 'wamid.OUT1',
       p_status: 'delivered',
       p_event_at: new Date(1729000000 * 1000).toISOString(),
     });
-    expect(mockRpc).not.toHaveBeenCalledWith(
-      'ingest_whatsapp_message_event',
-      expect.anything()
-    );
+    expect(mockIngestRpc).not.toHaveBeenCalled();
   });
 
   it('POST with a receipt RPC failure still returns 200 and does not retry-storm Meta', async () => {
-    mockRpc.mockResolvedValue({
+    mockReceiptRpc.mockResolvedValue({
       data: null,
       error: { code: 'XX000', message: 'boom' },
     });
@@ -599,7 +777,7 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
   });
 
   it('POST with a mixed payload ingests the message AND applies the receipt', async () => {
-    mockRpc.mockResolvedValue({ data: true, error: null });
+    mockReceiptRpc.mockResolvedValue({ data: true, error: null });
     const body = {
       entry: [
         {
@@ -628,12 +806,10 @@ describe('whatsapp webhook route: missing secrets fail closed', () => {
     const response = await POST(request as unknown as Parameters<typeof POST>[0]);
 
     expect(response.status).toBe(200);
-    expect(mockRpc).toHaveBeenCalledWith(
-      'ingest_whatsapp_message_event',
+    expect(mockIngestRpc).toHaveBeenCalledWith(
       expect.objectContaining({ p_provider_message_id: 'wamid.IN1' })
     );
-    expect(mockRpc).toHaveBeenCalledWith(
-      'record_outbound_delivery_receipt',
+    expect(mockReceiptRpc).toHaveBeenCalledWith(
       expect.objectContaining({ p_provider_message_id: 'wamid.OUT1', p_status: 'read' })
     );
   });

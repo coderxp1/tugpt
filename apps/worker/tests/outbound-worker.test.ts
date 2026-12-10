@@ -64,6 +64,44 @@ function makeWorker(overrides: Partial<Parameters<typeof OutboundWorker>[0]> = {
 }
 
 describe('OutboundWorker', () => {
+  /**
+   * GATE SEPARATION (2026-12-09): the per-organization database flag
+   * `whatsapp_inbound` now governs WhatsApp reception. It must not be
+   * able to enable outbound — not because a test would be nice, but
+   * because "inbound is on for this org" is exactly the configuration a
+   * staging proof runs with an approved draft sitting in the queue.
+   *
+   * The worker constructed here gets NO flags override: it runs against
+   * the real exported singleton, i.e. the production wiring, with a
+   * delivery already claimable. There is no database-flag input to
+   * supply — the constructor takes none — and the source-level half of
+   * this assertion (no `is_feature_enabled` reader anywhere on the
+   * outbound path) lives in outbound-gate.test.ts.
+   */
+  it('claims and sends nothing under production wiring, whatever any database flag says', async () => {
+    const queue = {
+      readDeliveries: vi.fn(async () => [DELIVERY]),
+      completeDelivery: vi.fn(async () => undefined),
+      archiveFailedDelivery: vi.fn(async () => undefined),
+    };
+    const sender = {
+      sendText: vi.fn(async () => ({ providerMessageId: 'wamid.TEST' })),
+    };
+    const worker = new OutboundWorker({
+      queue,
+      sender,
+      resolveAccessToken: async () => 'test-token',
+      // no flags: the real featureFlagService singleton
+    });
+
+    const summary = await worker.processBatch();
+
+    expect(summary.gateOpen).toBe(false);
+    expect(summary.claimed).toBe(0);
+    expect(queue.readDeliveries).not.toHaveBeenCalled();
+    expect(sender.sendText).not.toHaveBeenCalled();
+  });
+
   it('claims and sends nothing while the kill switch is off', async () => {
     const { worker, queue, sender } = makeWorker({
       flags: new FeatureFlagService(), // production state: hardcoded false

@@ -151,6 +151,17 @@ export interface GoogleFreeBusyProviderOptions {
   readonly timeoutMs?: number;
   /** Fixed clock for tests. Defaults to `Date.now`. */
   readonly now?: () => number;
+  /**
+   * Optional caller cancellation (e.g. the chat turn's combined deadline /
+   * abort signal, threaded through by the connect runtime). When it
+   * fires, the in-flight free/busy request is aborted immediately instead
+   * of running to the provider's own timeout; the query resolves
+   * UNAVAILABLE with an "aborted by the caller" detail. The provider's
+   * own `timeoutMs` bound applies unchanged alongside it — whichever
+   * fires first wins. Absent = only the timeout bounds the request, the
+   * pre-existing behaviour for non-chat callers.
+   */
+  readonly signal?: AbortSignal;
 }
 
 interface BusyBlock {
@@ -169,6 +180,7 @@ export class GoogleFreeBusyProvider implements CalendarAvailabilityProvider {
   private readonly fetchFn: FreeBusyFetch;
   private readonly timeoutMs: number;
   private readonly now: () => number;
+  private readonly signal: AbortSignal | undefined;
 
   constructor(options: GoogleFreeBusyProviderOptions) {
     this.enabled = options.enabled === true;
@@ -179,6 +191,7 @@ export class GoogleFreeBusyProvider implements CalendarAvailabilityProvider {
       ((url, init) => globalThis.fetch(url, init) as Promise<FreeBusyFetchResponse>);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.now = options.now ?? (() => Date.now());
+    this.signal = options.signal;
   }
 
   async findAvailability(query: AvailabilityQuery): Promise<AvailabilityResult> {
@@ -280,8 +293,17 @@ export class GoogleFreeBusyProvider implements CalendarAvailabilityProvider {
     token: string,
     calendarId: string
   ): Promise<FreeBusyFetchResponse> {
+    // Caller cancellation (turn deadline / request abort) links into the
+    // same controller as the provider timeout: whichever fires first
+    // aborts the fetch. A caller signal that has already fired aborts
+    // before the request is even attempted.
+    if (this.signal?.aborted) {
+      throw new FreeBusyTransportError('request aborted by the caller', false);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const onCallerAbort = () => controller.abort();
+    this.signal?.addEventListener('abort', onCallerAbort, { once: true });
     try {
       return await this.fetchFn(FREEBUSY_URL, {
         method: 'POST',
@@ -299,7 +321,11 @@ export class GoogleFreeBusyProvider implements CalendarAvailabilityProvider {
       });
     } catch (error) {
       // Re-throw as a tagged error the interpreter can classify without
-      // depending on the concrete fetch implementation.
+      // depending on the concrete fetch implementation. A caller abort is
+      // neither a timeout nor a network fault, and says so.
+      if (this.signal?.aborted) {
+        throw new FreeBusyTransportError('request aborted by the caller', false);
+      }
       const timedOut =
         error instanceof Error &&
         (error.name === 'AbortError' || error.name === 'TimeoutError');
@@ -309,6 +335,7 @@ export class GoogleFreeBusyProvider implements CalendarAvailabilityProvider {
       );
     } finally {
       clearTimeout(timer);
+      this.signal?.removeEventListener('abort', onCallerAbort);
     }
   }
 

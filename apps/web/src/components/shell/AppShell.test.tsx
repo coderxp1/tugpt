@@ -210,8 +210,11 @@ describe('where the server/client boundary sits', () => {
 
 it('keeps organization selection explicit and held modules non-operational', () => {
   const { container } = renderShell();
-  // The switcher lives in Settings → Organization, not in the frame.
-  expect(screen.queryByRole('button', { name: 'Switch organization' })).toBeNull();
+  // 2026-12-09 owner directive supersedes the Settings-only placement: the
+  // frame now mounts the same explicit switcher (F-3), still behind an
+  // explicit click — its trigger is labelled with the active organization,
+  // and nothing is discovered or selected before that gesture.
+  expect(screen.getByRole('button', { name: 'Panadería La Espiga' })).toBeTruthy();
   // Held modules link to their own page, which explains the review and offers no tool (the page gate
   // in lib/hub/gate.server.ts blocks it); the menu says so before anyone clicks.
   expect(container.querySelector('a[href="/dashboard/media"]')?.textContent).toBe('Media Studio, Under review');

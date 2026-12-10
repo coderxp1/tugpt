@@ -16,7 +16,7 @@ const TOOL_CONNECT: Record<string, boolean> = {
   NOT_GRANTED: false, POLICY_DISABLED: false, SCOPE_MISSING: true, APPROVAL_REQUIRED: false,
   PROVIDER_MISMATCH: true, CONNECTION_NOT_FOUND: true, CONNECTION_NOT_ACTIVE: true, REAUTHORIZATION_REQUIRED: true,
   PROVIDER_UNAVAILABLE: false, UNKNOWN_TOOL: false, AUDIT_UNAVAILABLE: false, INVALID_ARGUMENTS: false,
-  TOOL_ERROR: false, OUTPUT_TOO_LARGE: false, CALL_BUDGET_EXCEEDED: false, INTERNAL: false,
+  TOOL_ERROR: false, DEADLINE_EXCEEDED: false, OUTPUT_TOO_LARGE: false, CALL_BUDGET_EXCEEDED: false, INTERNAL: false,
 };
 
 export function toolProblem(code: string | undefined, t: Translator = EN): ChatProblem {

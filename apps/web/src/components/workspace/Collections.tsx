@@ -202,7 +202,7 @@ function CollectionPanel({ collection: initial, role, uploadScope, writable, can
         } catch { /* No automatic replay after a failed verification or upload. */ }
         finally { pendingUploads.current.delete(controller); }
         if (!fileId) {
-          const msg = t.locale === 'es' ? 'Subida no confirmada. Vuelva a seleccionar el mismo archivo para comprobarlo; no se reenviará una subida sin resolver.' : 'Upload not confirmed. Reselect the same file to check it; unresolved uploads will not be resent.';
+          const msg = t('workspace.lib.uploadUnconfirmed');
           setUploads(x => x.map(y => y.id === id ? { ...y, state: 'failed', message: msg } : y));
           return;
         }
@@ -267,7 +267,7 @@ function CollectionPanel({ collection: initial, role, uploadScope, writable, can
               {x.state === 'failed'
                 ? <button type="button" className={u.iconButton} onClick={() => setUploads((l) => l.filter((y) => y.id !== x.id))} aria-label={t('workspace.files.remove', { name: x.name })}><Icon name="close" size={14} /></button>
                 : <small>{formatBytes(x.size, t.locale)}</small>}
-              {x.state === 'uploading' ? <span><progress aria-label={x.name} max={100} value={x.percent ?? undefined} />{x.percent != null && <small>{x.percent}% {x.percent === 100 ? (t.locale === 'es' ? 'Confirmando almacenamiento…' : 'Confirming storage…') : ''}</small>}</span> : <small className={c.failMsg}>{x.message}</small>}
+              {x.state === 'uploading' ? <span><progress aria-label={x.name} max={100} value={x.percent ?? undefined} />{x.percent != null && <small>{x.percent}% {x.percent === 100 ? t('workspace.lib.confirmingStorage') : ''}</small>}</span> : <small className={c.failMsg}>{x.message}</small>}
             </li>
           ))}
         </ul>
@@ -298,7 +298,7 @@ function CollectionPanel({ collection: initial, role, uploadScope, writable, can
                         ...(canMutate ? [
                         { key: 'reindex', label: t('workspace.lib.reindex'), icon: 'refresh' as const, onSelect: () => void reindex(d) },
                         { key: 'remove', label: t('workspace.lib.remove'), icon: 'trash' as const, danger: true, separated: true, onSelect: () => setConfirm({ kind: 'document', doc: d }) },
-                        { key: 'move', label: t.locale === 'es' ? 'Mover documento' : 'Move document', onSelect: () => setMoving(d) },
+                        { key: 'move', label: t('workspace.lib.moveDocument'), onSelect: () => setMoving(d) },
                         ] : []),
                       ]} />
                     </td>

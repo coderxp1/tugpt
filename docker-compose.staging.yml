@@ -8,7 +8,7 @@
 #   set -a; . /etc/tugpt-staging/web.env; set +a     # staging env, never prod's
 #   docker compose -p tugpt-staging \
 #     -f docker-compose.yml -f docker-compose.staging.yml \
-#     up -d web                                     # web ONLY, ever
+#     up -d credential-broker web                   # broker first, then web
 #
 # Hard rules this file exists to keep:
 #   * Staging reads /etc/tugpt-staging/*.env and nothing under /etc/tugpt/.
@@ -26,7 +26,11 @@
 #   * No resident workers. The appointments entry point runs on demand
 #     for the smoke test; the queue workers are profile-gated below so
 #     that even a bare `docker compose up` in this project cannot start
-#     them (or a second Caddy fighting production for 80/443).
+#     them (or a second Caddy fighting production for 80/443). The one
+#     deliberate exception is the credential broker below: it is a
+#     resident service by design (web cannot mint tokens without it),
+#     publishes nothing, and is reachable only on the broker-internal
+#     network.
 #   * restart: "no". If the host reboots, production comes back on its
 #     own and staging does not — staging is started deliberately.
 #   * Resource limits, so a staging build or leak cannot starve
@@ -62,6 +66,46 @@ services:
       staging-edge:
         aliases:
           - staging-web
+      # So web can reach the credential broker (TUGPT_BROKER_URL=
+      # http://credential-broker:8080). The broker is never on
+      # staging-edge: Caddy has no path to it.
+      staging-broker-int:
+
+  # The credential broker (ADR-021): the only staging process that holds
+  # the key ring. Added by the broker staging amendment
+  # (BROKER-DEPLOYMENT.md §6 items 5-7; readiness doc §2.2). It publishes
+  # NO ports, sits ONLY on the broker-internal network, and is started
+  # explicitly, before web.
+  credential-broker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    image: tugpt-worker-staging:latest
+    command: ["node", "dist/broker-index.js"]
+    env_file: !override
+      - /etc/tugpt-staging/broker.env
+    restart: "no"
+    # replicas is pinned at exactly 1: paul's staging condition
+    # (2026-12-09). The process also enforces this itself at startup
+    # via a Postgres advisory lock (a second replica exits instead of
+    # serving), and deploy/staging-preflight.sh's broker-single-instance
+    # check fails the deploy if this pin is changed. Never scale this
+    # service; there is no supported replica configuration other than 1.
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+    read_only: true
+    cap_drop: ["ALL"]
+    secrets:
+      # Lands at /run/secrets/tugpt_keyring, the broker's default
+      # TUGPT_BROKER_KEYRING_FILE path. Caller keys arrive via
+      # broker.env (mode 600, like every staging env file).
+      - tugpt_keyring
+    networks:
+      - staging-broker-int
 
   # Profile-gated so the staging project can never start them. The
   # profile name is deliberately unattractive to enable by accident.
@@ -78,3 +122,14 @@ networks:
   staging-edge:
     external: true
     name: tugpt-staging-edge
+  # Broker-internal: members are web and credential-broker only.
+  # internal: true means the network has no gateway to anywhere else;
+  # it is created by Compose as part of this project (not external),
+  # so it exists only while the staging project does.
+  staging-broker-int:
+    internal: true
+    name: tugpt-staging-broker-int
+
+secrets:
+  tugpt_keyring:
+    file: /etc/tugpt-staging/keyring.json

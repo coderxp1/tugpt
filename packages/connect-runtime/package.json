@@ -14,7 +14,8 @@
   "dependencies": {
     "@tugpt/ai-providers": "workspace:*",
     "@tugpt/appointments": "workspace:*",
-    "@tugpt/credential-broker": "workspace:*"
+    "@tugpt/credential-broker": "workspace:*",
+    "@tugpt/microsoft-graph": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20",

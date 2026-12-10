@@ -167,7 +167,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
     provider: model.provider, model: model.upstreamModel, signal: request.signal,
   });
 
-  const connectToolset = buildChatToolset(ctx.db, { organizationId: orgId, userId: ctx.userId, threadId }, [...attached, ...autoOffered], { registry });
+  const signal = request.signal;
+  const turnDeadlineAt = turnDeadline(); // TIMEOUT-1: whole turn ends before the lease (150 s) can expire
+  // The same deadline + signal bound the model calls AND the tool calls
+  // (R1): the toolset forwards them into every tool execution context.
+  const connectToolset = buildChatToolset(ctx.db, { organizationId: orgId, userId: ctx.userId, threadId }, [...attached, ...autoOffered], { registry, deadlineAt: turnDeadlineAt, signal });
   // Platform capabilities (ADR-022): offered only when the organization is
   // entitled right now; any failure degrades to "no platform tools".
   const platformToolset = await platformToolsetForTurn({ organizationId: orgId, userId: ctx.userId, threadId }).catch(() => null);
@@ -179,8 +183,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
   ];
 
   const encoder = new TextEncoder();
-  const signal = request.signal;
-  const turnDeadlineAt = turnDeadline(); // TIMEOUT-1: whole turn ends before the lease (150 s) can expire
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (e: object) => controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));

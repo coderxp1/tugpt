@@ -29,7 +29,7 @@ const PKG_DIR = join(__dirname, '..');
 const SRC_DIR = join(PKG_DIR, 'src');
 const SELF = 'separation.test.ts';
 
-const ALLOWED_DEPENDENCIES = ['@tugpt/ai-providers', '@tugpt/appointments', '@tugpt/credential-broker'];
+const ALLOWED_DEPENDENCIES = ['@tugpt/ai-providers', '@tugpt/appointments', '@tugpt/credential-broker', '@tugpt/microsoft-graph'];
 const ALLOWED_DEV_DEPENDENCIES = ['@types/node', 'typescript', 'vitest'];
 
 const FORBIDDEN_BUILTINS = [

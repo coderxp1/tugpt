@@ -42,6 +42,7 @@ tugpt-nextjs-recovered/
 │   ├── database/               # Supabase client, migrations, RLS policies
 │   ├── feature-flags/          # Feature flag architecture
 │   ├── jobs/                   # Background job abstraction
+│   ├── microsoft-graph/        # Microsoft Graph client for the M365 Connect tools (mail, files, Excel, Teams, calendar)
 │   ├── observability/          # Structured logger, metrics collector, audit logging
 │   ├── security/               # Config validation, secret sanitization
 │   └── workspace-core/         # Workspace blob storage (fs/S3), document extraction (text/DOCX/XLSX/PDF), embeddings client

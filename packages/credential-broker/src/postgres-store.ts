@@ -46,7 +46,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const isUuid = (v: string): boolean => UUID_RE.test(v);
 
 const LOAD_SQL = `
-SELECT ca.provider_key, ca.status, ca.credential_kind,
+SELECT ca.provider_key, ca.status, ca.credential_kind, ca.last_error_code,
        c.kind, c.credential_version, c.algorithm, c.key_id, c.iv, c.ciphertext, c.auth_tag, c.expires_at
   FROM public.connected_accounts ca
   LEFT JOIN public.connected_account_credentials c
@@ -84,6 +84,7 @@ function mapRow(organizationId: string, connectionId: string, r: Record<string, 
     status: toStatus(r.status),
     encrypted,
     expiresAt: hasCredential ? toIso(r.expires_at) : null,
+    lastErrorCode: typeof r.last_error_code === 'string' ? r.last_error_code : null,
   };
 }
 
@@ -100,12 +101,17 @@ async function compareAndSwapWith(q: PgQueryable, organizationId: string, connec
 
   // Lock the connection row; a revoked or foreign connection is never written.
   const acct = await q.query(
-    `SELECT credential_kind FROM public.connected_accounts
+    `SELECT credential_kind, last_error_code FROM public.connected_accounts
       WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL FOR UPDATE`,
     [organizationId, connectionId],
   );
   const account = acct.rows[0];
   if (!account) return false;
+  // lastErrorCode semantics (store.ts): omitted = keep the stored value.
+  // The broker role's column grant (migration 20261120000012) covers exactly
+  // this column, so every account UPDATE below carries it.
+  const effectiveErrorCode: string | null =
+    next.lastErrorCode !== undefined ? next.lastErrorCode : typeof account.last_error_code === 'string' ? account.last_error_code : null;
 
   const cur = await q.query(
     `SELECT credential_version FROM public.connected_account_credentials
@@ -120,15 +126,15 @@ async function compareAndSwapWith(q: PgQueryable, organizationId: string, connec
       // Revocation: drop the ciphertext, make the connection terminal.
       await q.query('DELETE FROM public.connected_account_credentials WHERE organization_id = $1 AND connection_id = $2 AND credential_version = $3', [organizationId, connectionId, expected]);
       const upd = await q.query(
-        `UPDATE public.connected_accounts SET status = 'disconnected', revoked_at = now(), updated_at = now()
+        `UPDATE public.connected_accounts SET status = 'disconnected', last_error_code = $3, revoked_at = now(), updated_at = now()
           WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL`,
-        [organizationId, connectionId],
+        [organizationId, connectionId, effectiveErrorCode],
       );
       return upd.rowCount === 1;
     }
     // Status change on a connection that has no credential yet.
     if (cur.rows[0] || next.credentialVersion !== 0) return false;
-    const upd = await q.query('UPDATE public.connected_accounts SET status = $3, updated_at = now() WHERE organization_id = $1 AND id = $2', [organizationId, connectionId, next.status]);
+    const upd = await q.query('UPDATE public.connected_accounts SET status = $3, last_error_code = $4, updated_at = now() WHERE organization_id = $1 AND id = $2', [organizationId, connectionId, next.status, effectiveErrorCode]);
     return upd.rowCount === 1;
   }
 
@@ -154,7 +160,7 @@ async function compareAndSwapWith(q: PgQueryable, organizationId: string, connec
     written = upd.rowCount;
   }
   if (written !== 1) return false;
-  const st = await q.query('UPDATE public.connected_accounts SET status = $3, updated_at = now() WHERE organization_id = $1 AND id = $2', [organizationId, connectionId, next.status]);
+  const st = await q.query('UPDATE public.connected_accounts SET status = $3, last_error_code = $4, updated_at = now() WHERE organization_id = $1 AND id = $2', [organizationId, connectionId, next.status, effectiveErrorCode]);
   return st.rowCount === 1;
 }
 

@@ -63,7 +63,10 @@ const PUBLIC_EXACT: ReadonlySet<string> = new Set([
 
 const PUBLIC_PREFIXES: readonly string[] = [
   // Meta calls this unauthenticated; it is gated by HMAC signature and the
-  // hardcoded whatsapp_integration flag (ADR-010 amendment 2).
+  // verify token, and ingestion is authorized per organization by the
+  // database flag whatsapp_inbound via is_feature_enabled (gate
+  // separation, 2026-12-09 — the whatsapp_integration kill switch is
+  // outbound-only and no longer gates this path).
   '/api/v1/webhooks',
   // Handlers authenticate and resolve tenant context; RLS scopes the rows.
   '/api/v1/drafts',
@@ -90,6 +93,11 @@ const PUBLIC_PREFIXES: readonly string[] = [
   // read, owner/admin write — 20261022000004) are the authorization
   // layer. JSON 401/403, never an HTML redirect into a fetch.
   '/api/v1/knowledge',
+  // Same shape: the handler authenticates and resolves the tenant; the
+  // data operations run on the session client, so the CRM RLS policies
+  // (members read, owner/admin write — 20261129000002) are the
+  // authorization layer. JSON 401/403, never an HTML redirect.
+  '/api/v1/crm',
   // Same shape as the others — each handler authenticates for itself and the
   // RPCs enforce membership and role. `/api/v1/invitations/accept` is the one
   // that must be here rather than 'protected': the proxy's protected path

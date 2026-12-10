@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const nav = vi.hoisted(() => ({ path: '/dashboard/connect' }));
 vi.mock('next/navigation', () => ({ usePathname: () => nav.path }));
@@ -79,5 +79,30 @@ describe('DashboardFrame navigation', () => {
   it('falls back to the email when the person has no display name', () => {
     render(<DashboardFrame fullName={null} email="clara@example.test" features={ALL_ON}><p>x</p></DashboardFrame>);
     expect(screen.getByRole('link', { name: 'Your account: clara@example.test' })).toBeTruthy();
+  });
+});
+
+describe('DashboardFrame organization switcher (F-3)', () => {
+  it('mounts the switcher under the identity block, labelled with the active organization and role, lazy until clicked', async () => {
+    const fetcher = vi.fn(async () => ({ ok: true, json: async () => ({ organizations: [
+      { organizationId: 'org-a', organizationName: 'Nordwind Spedition (test)', role: 'owner' },
+      { organizationId: 'org-b', organizationName: 'Zweite GmbH', role: 'admin' },
+    ] }) }));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      render(<DashboardFrame fullName="Ben Kraus" email="ben@nordwind.example" organizationName="Nordwind Spedition (test)" organizationId="org-a" role="owner" features={ALL_ON}><p>x</p></DashboardFrame>);
+      const trigger = screen.getByRole('button', { name: 'Nordwind Spedition (test) · Owner' });
+      expect(fetcher).not.toHaveBeenCalled();
+      fireEvent.click(trigger);
+      expect(await screen.findByText('Current')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Switch to Zweite GmbH' })).toBeTruthy();
+      await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/v1/organizations/active', { cache: 'no-store' }));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('renders no switcher when the session has no organization', () => {
+    render(<DashboardFrame email="anna@example.test" features={ALL_ON}><p>x</p></DashboardFrame>);
+    expect(screen.queryByRole('list', { name: 'Your organizations' })).toBeNull();
+    expect(side().textContent).not.toContain('Switch to');
   });
 });

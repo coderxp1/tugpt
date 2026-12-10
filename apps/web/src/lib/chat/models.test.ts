@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { verifiedToolModels, configuredModels, endpointFor, findModel, parseEndpointUrl, publicModels } from './models';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { verifiedToolModels, configuredModels, endpointFor, findModel, parseEndpointUrl, publicModels, toolGateStatus, resetToolGateWarning } from './models';
 import { parseToolCallList } from './openai-compatible';
 
 describe('parseEndpointUrl', () => {
@@ -43,6 +43,63 @@ describe('configuredModels', () => {
     expect(endpointFor(models[0], env)).toEqual({ baseUrl: 'http://127.0.0.1:12435/v1', apiKey: null });
     expect(findModel(models, 'gpt-evil')).toBeNull();
     expect(findModel(models, 42)).toBeNull();
+  });
+});
+
+describe('toolGateStatus (verified-tool-models gate diagnosis, R2)', () => {
+  const base = { TUGPT_PRIVATE_LLM_URL: 'http://127.0.0.1:12435/v1', LANGDOCK_API_KEY: 'k' };
+
+  it('is unconfigured when the env var is empty (fail-closed default)', () => {
+    expect(toolGateStatus(base, configuredModels(base))).toEqual({ kind: 'unconfigured' });
+  });
+
+  it('is matched when every entry names a configured model key or capability id', () => {
+    const env = { ...base, TUGPT_CHAT_VERIFIED_TOOL_MODELS: 'tugpt-scout' };
+    expect(toolGateStatus(env, configuredModels(env))).toEqual({ kind: 'matched' });
+    const byCapability = { ...base, TUGPT_CHAT_VERIFIED_TOOL_MODELS: 'assistant' };
+    expect(toolGateStatus(byCapability, configuredModels(byCapability))).toEqual({ kind: 'matched' });
+  });
+
+  it('names exactly the entries that match nothing — the typo case that used to fail silently', () => {
+    const env = { ...base, TUGPT_CHAT_VERIFIED_TOOL_MODELS: ' TUGPT-SCOUT , not-a-model ' };
+    expect(toolGateStatus(env, configuredModels(env))).toEqual({ kind: 'unmatched', entries: ['not-a-model'] });
+    const allWrong = { ...base, TUGPT_CHAT_VERIFIED_TOOL_MODELS: 'scout, tugpt-scoutt' };
+    expect(toolGateStatus(allWrong, configuredModels(allWrong))).toEqual({
+      kind: 'unmatched',
+      entries: ['scout', 'tugpt-scoutt'],
+    });
+  });
+
+  it('an entry for a model whose route is not configured is unmatched, not matched', () => {
+    // LANGDOCK_API_KEY absent: no hosted models exist to match against.
+    const env = { TUGPT_PRIVATE_LLM_URL: 'http://127.0.0.1:12435/v1', TUGPT_CHAT_VERIFIED_TOOL_MODELS: 'langdock:gpt-5' };
+    expect(toolGateStatus(env, configuredModels(env))).toEqual({ kind: 'unmatched', entries: ['langdock:gpt-5'] });
+  });
+});
+
+describe('tool-gate warning (once per process, server log only)', () => {
+  const base = { TUGPT_PRIVATE_LLM_URL: 'http://127.0.0.1:12435/v1' };
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetToolGateWarning();
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('warns once, naming the unmatched entry, when configuredModels resolves a typo’d gate', () => {
+    const env = { ...base, TUGPT_CHAT_VERIFIED_TOOL_MODELS: 'tugpt-scoutt' };
+    configuredModels(env);
+    configuredModels(env);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('tugpt-scoutt');
+    expect(String(warn.mock.calls[0]?.[0])).toContain('TUGPT_CHAT_VERIFIED_TOOL_MODELS');
+  });
+
+  it('stays silent for the unconfigured default and for a matched gate', () => {
+    configuredModels(base);
+    configuredModels({ ...base, TUGPT_CHAT_VERIFIED_TOOL_MODELS: 'tugpt-scout' });
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

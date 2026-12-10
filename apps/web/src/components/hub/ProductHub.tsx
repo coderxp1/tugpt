@@ -7,6 +7,8 @@ import { Overview } from './Overview';
 
 export interface ProductHubProps {
   readonly organizationName: string | null;
+  /** The active organization's id, so the frame's switcher can mark it current. */
+  readonly organizationId?: string | null;
   readonly fullName?: string | null;
   readonly email: string | null;
   readonly role: string | null;
@@ -21,9 +23,9 @@ export interface ProductHubProps {
   readonly t: Translator;
 }
 /** Server boundary: passes only session labels and redacted, RLS-scoped metrics. */
-export function ProductHub({ organizationName, fullName = null, email, roleKey = null, features, statuses = [], products, extras = null }: ProductHubProps) {
+export function ProductHub({ organizationName, organizationId = null, fullName = null, email, roleKey = null, features, statuses = [], products, extras = null }: ProductHubProps) {
   const firstName = fullName?.trim().split(/\s+/)[0] || null;
-  return <DashboardFrame fullName={fullName} email={email} organizationName={organizationName} role={roleKey} features={features} overview>
+  return <DashboardFrame fullName={fullName} email={email} organizationName={organizationName} organizationId={organizationId} role={roleKey} features={features} overview>
     <Overview statuses={statuses} products={products} hasOrganization={organizationName !== null} organizationName={organizationName} firstName={firstName} extras={extras} />
   </DashboardFrame>;
 }

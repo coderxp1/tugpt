@@ -22,6 +22,9 @@ export interface ComposerProps {
   readonly matches: Capability[];
   readonly pickerIndex: number;
   readonly showPicker: boolean;
+  /** The typed @ filter and the total apps known before filtering, so the picker can tell "no match" from "none at all". */
+  readonly pickerQuery?: string;
+  readonly pickerTotal?: number;
   readonly activeOption: string | undefined;
   readonly listId: string;
   readonly models: readonly PublicModel[];
@@ -77,9 +80,9 @@ export function Composer({ inputRef, ...p }: ComposerProps) {
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragging(false); p.onFiles(e.dataTransfer.files); } }}>
         {(p.attached.length > 0 || p.files.length > 0 || uploads.length > 0) && (
           <div className={s.attachments}>
-            {p.attached.length > 0 && <div className={s.mentions} aria-label="Attached apps">{p.attached.map((c) => (
+            {p.attached.length > 0 && <div className={s.mentions} aria-label={t('workspace.composer.attachedApps')}>{p.attached.map((c) => (
               <span key={c.providerKey + c.capabilityKey} className={s.chip}>@{c.providerName} · {c.description}
-                <button type="button" aria-label={`Remove ${c.providerName}`} onClick={() => p.onDetach(c)}>×</button></span>
+                <button type="button" aria-label={t('workspace.composer.removeApp', { name: c.providerName })} onClick={() => p.onDetach(c)}>×</button></span>
             ))}</div>}
             {p.files.length > 0 && <ul className={s.fileChips} aria-label={t('workspace.files.attached')}>{p.files.map((f) => (
               <li key={f.id} className={s.fileChip}><Icon name="file" size={15} /><span className={s.fileName} title={f.name}>{f.name}</span><small>{kb(f.size)}</small>
@@ -89,15 +92,15 @@ export function Composer({ inputRef, ...p }: ComposerProps) {
               <li key={f.id} className={`${s.fileChip} ${f.status === 'failed' ? s.fileChipFailed : ''}`}>
                 <Icon name={f.status === 'failed' ? 'alert' : f.status === 'ready' ? 'check' : 'upload'} size={15} />
                 <span className={s.fileName} title={f.message ? `${f.name}: ${f.message}` : f.name}>{f.name}</span>
-                <small>{f.status === 'uploading' ? (f.percent === 100 ? (t.locale === 'es' ? 'Confirmando…' : 'Confirming…') : `${t('workspace.upload.uploading')}${f.percent != null ? ` ${f.percent}%` : ''}`) : f.status === 'failed' ? t('workspace.upload.failed') : formatBytes(f.size, t.locale)}</small>
+                <small>{f.status === 'uploading' ? (f.percent === 100 ? t('workspace.upload.confirming') : `${t('workspace.upload.uploading')}${f.percent != null ? ` ${f.percent}%` : ''}`) : f.status === 'failed' ? t('workspace.upload.failed') : formatBytes(f.size, t.locale)}</small>
                 {f.status === 'uploading' && <progress aria-label={f.name} max={100} value={f.percent ?? undefined} />}
-                {f.status === 'failed' && p.onRetryUpload && <button type="button" onClick={() => p.onRetryUpload?.(f.id)}>{t.locale === 'es' ? 'Comprobar / reintentar' : 'Check / retry'}</button>}
+                {f.status === 'failed' && p.onRetryUpload && <button type="button" onClick={() => p.onRetryUpload?.(f.id)}>{t('workspace.upload.checkRetry')}</button>}
                 {f.status !== 'uploading' && p.onRemoveUpload && <button type="button" aria-label={t('workspace.files.remove', { name: f.name })} onClick={() => p.onRemoveUpload?.(f.id)}><Icon name="close" size={14} /></button>}
               </li>
             ))}</ul>}
           </div>
         )}
-        <label htmlFor="chat-input" className={s.sr}>Message</label>
+        <label htmlFor="chat-input" className={s.sr}>{t('workspace.composer.message')}</label>
         <textarea id="chat-input" ref={inputRef} value={p.draft} rows={p.hero ? 3 : 1} maxLength={MESSAGE_LIMIT} placeholder={t('workspace.composer.placeholder')}
           className={s.input} onChange={(e) => p.onDraft(e.target.value)} onKeyDown={p.onKey} disabled={p.disabled}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); p.onFiles(e.clipboardData.files); } }}
@@ -119,10 +122,10 @@ export function Composer({ inputRef, ...p }: ComposerProps) {
             {t('workspace.composer.count', { used: p.length.toLocaleString(), max: MESSAGE_LIMIT.toLocaleString() })}</span>}
           <ModelMenu models={p.models} value={p.modelKey} disabled={p.busy || p.disabled} onChange={p.onModel} />
           {p.busy
-            ? <button type="button" className={s.stop} onClick={p.onStop} aria-label="Stop" title="Stop"><Icon name="stop" /></button>
-            : <button type="submit" className={s.send} disabled={!canSend} aria-label="Send" title="Send"><Icon name="arrowUp" /></button>}
+            ? <button type="button" className={s.stop} onClick={p.onStop} aria-label={t('workspace.composer.stop')} title={t('workspace.composer.stop')}><Icon name="stop" /></button>
+            : <button type="submit" className={s.send} disabled={!canSend} aria-label={t('workspace.composer.send')} title={t('workspace.composer.send')}><Icon name="arrowUp" /></button>}
         </div>
-        {p.showPicker && <MentionPicker id={p.listId} matches={p.matches} activeIndex={p.pickerIndex} modelCanUseTools={p.model?.toolCalling ?? false} onChoose={p.onChoose} />}
+        {p.showPicker && <MentionPicker id={p.listId} matches={p.matches} activeIndex={p.pickerIndex} modelCanUseTools={p.model?.toolCalling ?? false} query={p.pickerQuery} total={p.pickerTotal} attachedCount={p.attached.length} onChoose={p.onChoose} />}
         {dragging && <div className={s.dropHint} aria-hidden="true">{t('workspace.files.drop')}</div>}
       </div>
       {p.fileNotice && <p className={s.fileNotice} role="status">{p.fileNotice}</p>}

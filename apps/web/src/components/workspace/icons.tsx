@@ -17,6 +17,7 @@ const P: Record<string, React.ReactNode> = {
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" />,
   sidebar: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M9.5 4.5v15" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6" /></>,
+  plug: <><path d="M9 3.5v5M15 3.5v5" /><path d="M6.5 8.5h11V12a5.5 5.5 0 0 1-11 0z" /><path d="M12 17.5V21" /></>,
   logout: <><path d="M14 4.5H6.5v15H14" /><path d="M10.5 12h9M16.5 8.5L20 12l-3.5 3.5" /></>,
   dashboard: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="4.5" rx="1.5" /><rect x="13" y="11" width="7" height="9" rx="1.5" /><rect x="4" y="13.5" width="7" height="6.5" rx="1.5" /></>,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,

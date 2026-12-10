@@ -102,6 +102,7 @@ function provider(
     token?: string | null;
     refreshToken?: string | null;
     timeoutMs?: number;
+    signal?: AbortSignal;
   } = {}
 ): { provider: GoogleFreeBusyProvider; counts: { token: number; refresh: number } } {
   const counts = { token: 0, refresh: 0 };
@@ -118,6 +119,7 @@ function provider(
     fetchFn: stub.fetchFn,
     timeoutMs: options.timeoutMs,
     now: () => NOW,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
   return { provider: p, counts };
 }
@@ -366,6 +368,64 @@ describe('google freebusy — transport and provider faults', () => {
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe(AvailabilityFailureReason.UNAVAILABLE);
     expect(result.detail).toContain('timed out');
+  });
+
+  // Caller cancellation (connect runtime turn signal): the in-flight
+  // request is aborted by the CALLER's signal, long before the
+  // provider's own generous timeout, and resolves UNAVAILABLE — not a
+  // timeout, not a hang.
+  it('aborts the in-flight request when the caller signal fires', async () => {
+    const stub = new StubFetch();
+    stub.hangUntilAbort = true;
+    const caller = new AbortController();
+    const { provider: p } = provider(stub, {
+      enabled: true,
+      timeoutMs: 60_000,
+      signal: caller.signal,
+    });
+
+    const pending = p.findAvailability(gQuery());
+    // Let the request get in flight, then cancel the turn.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(stub.calls).toHaveLength(1);
+    expect(stub.calls[0]?.init.signal?.aborted).toBe(false);
+    caller.abort();
+
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.reason).toBe(AvailabilityFailureReason.UNAVAILABLE);
+    expect(result.detail).toContain('aborted by the caller');
+    expect(result.detail).not.toContain('timed out');
+    // The signal handed to fetch actually fired (linked, not parallel).
+    expect(stub.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('an already-aborted caller signal resolves UNAVAILABLE without any request', async () => {
+    const stub = new StubFetch();
+    const caller = new AbortController();
+    caller.abort();
+    const { provider: p } = provider(stub, { enabled: true, signal: caller.signal });
+
+    const result = await p.findAvailability(gQuery());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.reason).toBe(AvailabilityFailureReason.UNAVAILABLE);
+    expect(result.detail).toContain('aborted by the caller');
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  it('a caller signal that never fires leaves the happy path untouched', async () => {
+    const stub = new StubFetch();
+    stub.behaviors.push({ status: 200, body: freebusyOk([]) });
+    const caller = new AbortController();
+    const { provider: p } = provider(stub, { enabled: true, signal: caller.signal });
+
+    const result = await p.findAvailability(gQuery());
+
+    expect(result.ok).toBe(true);
+    expect(stub.calls).toHaveLength(1);
   });
 
   // G13a — the calendar does not exist: setup, not outage

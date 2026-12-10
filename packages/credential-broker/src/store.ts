@@ -18,6 +18,14 @@ export interface StoredCredential {
   readonly status: ConnectionStatus;
   readonly encrypted: EncryptedCredential | null;
   readonly expiresAt: string | null;
+  /**
+   * Durable record of WHY the connection last degraded (C1-G6): a broker
+   * error code such as REFRESH_REJECTED, written on every degradation path
+   * and cleared on the next successful store/refresh. Optional because the
+   * platform scope has no such column (migration 20261125000007) — its
+   * store accepts the field in writes and does not persist it.
+   */
+  readonly lastErrorCode?: string | null;
 }
 
 export interface CredentialWrite {
@@ -25,6 +33,11 @@ export interface CredentialWrite {
   readonly encrypted: EncryptedCredential | null;
   readonly expiresAt: string | null;
   readonly status: ConnectionStatus;
+  /**
+   * `undefined` leaves the stored lastErrorCode unchanged; a string records
+   * it; `null` clears it. See StoredCredential.lastErrorCode.
+   */
+  readonly lastErrorCode?: string | null;
 }
 
 export interface CredentialTx {
@@ -70,7 +83,9 @@ export class InMemoryCredentialStore implements CredentialStore {
       if (!row || row.credentialVersion !== expected) return false;
       // Revocation is terminal (as in Postgres, where it sets revoked_at).
       if (row.status === 'disconnected' && row.encrypted === null && next.encrypted !== null) return false;
-      this.rows.set(c, { ...row, ...next });
+      // An omitted lastErrorCode leaves the stored value unchanged (as in Postgres).
+      const lastErrorCode = next.lastErrorCode === undefined ? row.lastErrorCode : next.lastErrorCode;
+      this.rows.set(c, { ...row, ...next, lastErrorCode });
       return true;
     },
   };

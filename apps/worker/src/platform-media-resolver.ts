@@ -83,7 +83,7 @@ export function createPlatformCaller(deps: {
       );
       const checked = connectTool.validate(args, Date.now());
       if (!checked.ok) throw new PlatformResolveError('INVALID_ARGUMENTS', checked.detail);
-      return connectTool.execute(checked.value, { accessToken: grant.value.accessToken, now: Date.now });
+      return connectTool.execute(checked.value, { accessToken: grant.value.accessToken, now: Date.now, externalAccountId: null });
     },
   };
 }

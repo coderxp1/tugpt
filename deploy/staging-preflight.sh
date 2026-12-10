@@ -27,9 +27,17 @@
 #   edge-network   the tugpt-staging-edge network exists (created once
 #                  by hand at deploy time; this script never creates it)
 #   compose-render the merged staging config renders, and the web
-#                  service is exactly as designed: staging-edge network
-#                  only (never the production `tugpt` network), one
+#                  service is exactly as designed: attached to exactly
+#                  the staging-edge and staging-broker-int networks
+#                  (never the production `tugpt` network), one
 #                  published port, loopback 3002 only, restart "no"
+#   broker-single-instance
+#                  the credential-broker service exists in the rendered
+#                  config and is pinned exactly as designed: deploy
+#                  replicas exactly 1, no scale key, no published ports,
+#                  restart "no", attached to exactly the
+#                  staging-broker-int network (never staging-edge,
+#                  never the production `tugpt` network)
 #   caddy-validate the checkout's Caddyfile validates under the caddy
 #                  image, with production's TUGPT_DOMAIN
 #
@@ -152,10 +160,11 @@ else
         in_web { print }
     ')
     render_fails=0
-    # The network set must be EXACTLY {staging-edge}: presence of
-    # staging-edge plus absence of tugpt (the first revision's checks)
-    # would still admit any other additional network. Extract the
-    # keys of web's networks mapping and compare the whole set.
+    # The network set must be EXACTLY {staging-edge, staging-broker-int}:
+    # presence of staging-edge plus absence of tugpt (the first
+    # revision's checks) would still admit any other additional
+    # network. Extract the keys of web's networks mapping and compare
+    # the whole set.
     nets=$(printf '%s\n' "$web_block" | awk '
         /^    networks:/ { in_nets = 1; next }
         /^    [a-z]/ { in_nets = 0 }
@@ -166,10 +175,10 @@ else
             print line
         }
     ')
-    nets_joined=$(printf '%s' "$nets" | tr '\n' ' ')
+    nets_joined=$(printf '%s' "$nets" | sort | tr '\n' ' ')
     nets_joined=${nets_joined% }
-    if [ "$nets_joined" != "staging-edge" ]; then
-        fail compose-render "web is attached to networks [$nets_joined]; expected exactly [staging-edge]"
+    if [ "$nets_joined" != "staging-broker-int staging-edge" ]; then
+        fail compose-render "web is attached to networks [$nets_joined]; expected exactly [staging-broker-int staging-edge]"
         render_fails=1
     fi
     published_count=$(printf '%s\n' "$web_block" | grep -c 'published:' || true)
@@ -190,6 +199,66 @@ else
         render_fails=1
     fi
     [ "$render_fails" = "0" ] && pass compose-render
+fi
+
+# --- broker-single-instance ---------------------------------------------------------
+# The broker staging amendment (readiness doc §2.2): the credential
+# broker must exist in the rendered config, pinned to exactly one
+# replica, publishing nothing, on the broker-internal network only.
+# Absence is a failure, not a skip — since the amendment, staging is
+# broker-inclusive by definition, and a render without the broker means
+# the wrong files were merged. The broker process ALSO enforces the
+# pin at startup (Postgres advisory lock); this check exists so a bad
+# configuration is rejected before anything starts, not after.
+if [ -z "$rendered" ]; then
+    fail broker-single-instance "docker compose config did not render, so the credential-broker service cannot be verified"
+else
+    broker_block=$(printf '%s\n' "$rendered" | awk '
+        /^  credential-broker:/ { in_broker = 1; print; next }
+        /^  [a-z]/ { in_broker = 0 }
+        in_broker { print }
+    ')
+    broker_fails=0
+    if [ -z "$broker_block" ]; then
+        fail broker-single-instance "no credential-broker service in the rendered config; staging is broker-inclusive since the broker amendment — the wrong compose files were merged"
+        broker_fails=1
+    else
+        replicas=$(printf '%s\n' "$broker_block" | grep -E '^[[:space:]]+replicas:' | head -n 1 | tr -dc '0-9')
+        if [ "$replicas" != "1" ]; then
+            fail broker-single-instance "credential-broker deploy replicas is [${replicas:-missing}]; expected exactly 1 (paul's staging condition: the broker runs as one replica, pinned)"
+            broker_fails=1
+        fi
+        if printf '%s\n' "$broker_block" | grep -qE '^[[:space:]]+scale:'; then
+            fail broker-single-instance "credential-broker carries a scale key; scaling the broker is not a supported configuration"
+            broker_fails=1
+        fi
+        broker_published=$(printf '%s\n' "$broker_block" | grep -c 'published:' || true)
+        if [ "$broker_published" != "0" ]; then
+            fail broker-single-instance "credential-broker publishes $broker_published port(s) in the rendered config; expected none, ever"
+            broker_fails=1
+        fi
+        if ! printf '%s\n' "$broker_block" | grep -q 'restart: "no"'; then
+            fail broker-single-instance "credential-broker restart policy is not \"no\" in the rendered config"
+            broker_fails=1
+        fi
+        broker_nets=$(printf '%s\n' "$broker_block" | awk '
+            /^    networks:/ { in_nets = 1; next }
+            /^    [a-z]/ { in_nets = 0 }
+            in_nets && /^      [^ ]/ {
+                line = $0
+                sub(/^      /, "", line)
+                sub(/:.*/, "", line)
+                print line
+            }
+        ')
+        broker_nets_joined=$(printf '%s' "$broker_nets" | sort | tr '\n' ' ')
+        broker_nets_joined=${broker_nets_joined% }
+        if [ "$broker_nets_joined" != "staging-broker-int" ]; then
+            fail broker-single-instance "credential-broker is attached to networks [$broker_nets_joined]; expected exactly [staging-broker-int] (never staging-edge, never the production tugpt network)"
+            broker_fails=1
+        fi
+    fi
+    [ "$broker_fails" = "0" ] && pass broker-single-instance
 fi
 
 # --- caddy-validate ---------------------------------------------------------------

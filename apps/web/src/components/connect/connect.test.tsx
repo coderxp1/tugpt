@@ -2,7 +2,10 @@ import { I18nProvider } from '@/i18n/provider';
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { CatalogueEmptyState } from './CatalogueEmptyState';
+import { createTranslator } from '@/i18n';
 import { ProviderActions } from './ProviderActions';
+import { CapabilityActions } from './CapabilityActions';
 import { DisconnectDialog } from './DisconnectDialog';
 import { OAuthBanner } from './OAuthBanner';
 import { McpToolReview } from './McpToolReview';
@@ -107,6 +110,21 @@ describe('OAuthBanner', () => {
     expect(window.location.search).toBe('?keep=1');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('CatalogueEmptyState (zero providers visible)', () => {
+  it('explains that an empty catalogue is expected, in English and Spanish', () => {
+    const en = createTranslator('en');
+    render(<CatalogueEmptyState title={en('connect.empty.title')} body={en('connect.empty.body')} />);
+    const card = screen.getByTestId('connect-empty');
+    expect(card.textContent).toContain('No integrations available yet');
+    expect(card.textContent).toContain('not an error');
+    cleanup();
+    const es = createTranslator('es');
+    render(<CatalogueEmptyState title={es('connect.empty.title')} body={es('connect.empty.body')} />);
+    expect(screen.getByTestId('connect-empty').textContent).toContain('Aún no hay integraciones disponibles');
+    expect(screen.getByTestId('connect-empty').textContent).toContain('no es un error');
   });
 });
 
@@ -403,5 +421,33 @@ describe('McpPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve these tools' }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Docs' }).closest('li')!.getAttribute('data-approved')).toBe('true'));
     expect(screen.queryByRole('button', { name: 'Approve these tools' })).toBeNull();
+  });
+});
+
+describe('CapabilityActions (per-capability Microsoft connect)', () => {
+  it('links a requires_connection capability to the start route with ?capability=', () => {
+    render(<CapabilityActions provider="microsoft" capabilityKey="mail.list_messages" state="requires_connection" canManage hasConnection={false} start="available" />);
+    expect(screen.getByRole('link', { name: 'Connect' }).getAttribute('href')).toBe(
+      '/api/v1/connect/microsoft/start?capability=mail.list_messages',
+    );
+  });
+  it('labels the action Reconnect when a live connection exists but lacks the scopes', () => {
+    render(<CapabilityActions provider="microsoft" capabilityKey="files.list" state="requires_connection" canManage hasConnection start="available" />);
+    expect(screen.getByRole('link', { name: 'Reconnect' }).getAttribute('href')).toBe(
+      '/api/v1/connect/microsoft/start?capability=files.list',
+    );
+  });
+  it('renders nothing for members, connected rows, policy-disabled rows, or a missing start route', () => {
+    const { unmount } = render(<CapabilityActions provider="microsoft" capabilityKey="mail.list_messages" state="requires_connection" canManage={false} hasConnection={false} start="available" />);
+    expect(screen.queryByRole('link')).toBeNull();
+    unmount();
+    render(<CapabilityActions provider="microsoft" capabilityKey="mail.list_messages" state="connected" canManage hasConnection start="available" />);
+    expect(screen.queryByRole('link')).toBeNull();
+    cleanup();
+    render(<CapabilityActions provider="microsoft" capabilityKey="mail.list_messages" state="disabled_by_policy" canManage hasConnection={false} start="available" />);
+    expect(screen.queryByRole('link')).toBeNull();
+    cleanup();
+    render(<CapabilityActions provider="microsoft" capabilityKey="mail.list_messages" state="requires_connection" canManage hasConnection={false} start="missing" />);
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

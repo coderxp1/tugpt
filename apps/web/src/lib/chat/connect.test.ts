@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { brokerTokenSource, buildChatToolset, conflictingAttachments, dbApprovals, hasRegisteredTool, registeredTools } from './connect';
+import { auditOutcome, brokerTokenSource, buildChatToolset, conflictingAttachments, dbApprovals, hasRegisteredTool, registeredTools } from './connect';
 import type { CapabilityRow, ChatDb } from './store';
 
 const HEX32 = 'ab'.repeat(32);
@@ -26,10 +26,19 @@ describe('brokerTokenSource (backend contract: TUGPT_BROKER_URL + hex TUGPT_BROK
 });
 
 describe('tool registry', () => {
-  it('built-in registry: Google and Outlook calendar availability, read-only; MCP tools come from the per-org registry', () => {
+  it('built-in registry: Google + Microsoft 365 tools, all read-only; MCP tools come from the per-org registry', () => {
     const tools = registeredTools();
-    expect(tools.map((t) => t.provider).sort()).toEqual(['google', 'microsoft']);
+    expect(new Set(tools.map((t) => t.provider))).toEqual(new Set(['google', 'microsoft']));
+    // Calendar availability (both providers) + the 10 M365 read tools.
+    expect(tools).toHaveLength(12);
     expect(tools.every((t) => t.risk === 'read')).toBe(true);
+    for (const cap of ['calendar.list_events', 'mail.list_messages', 'mail.read_message', 'files.list', 'files.read', 'spreadsheet.list_sheets', 'spreadsheet.read_range', 'messaging.list_teams', 'messaging.list_channels', 'messaging.read_history']) {
+      expect(hasRegisteredTool(cap, 'microsoft')).toBe(true);
+    }
+    // Write capabilities stay unregistered until the approval-gated slice.
+    for (const cap of ['calendar.create_event', 'mail.send', 'files.upload', 'spreadsheet.update_range', 'messaging.post_message']) {
+      expect(hasRegisteredTool(cap, 'microsoft')).toBe(false);
+    }
     const cap = tools[0].capability;
     expect(hasRegisteredTool(cap, 'google')).toBe(true);
     expect(hasRegisteredTool(cap, 'microsoft')).toBe(true);
@@ -87,6 +96,22 @@ describe('dbApprovals (claim_tool_approval_audited)', () => {
     expect(await dbApprovals(never, ctx).claimApproval({ ...input, actorUserId: 'u-2' })).toBe(false);
     expect(await dbApprovals(never, ctx).claimApproval({ ...input, connectionId: 'not-a-uuid' })).toBe(false);
     expect(never.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('auditOutcome (runtime outcome → connect_tool_calls row)', () => {
+  it('maps DEADLINE_EXCEEDED to a failed row carrying the code as its error_code', () => {
+    // connect_tool_calls.outcome is the coarse status; the precise code
+    // travels in error_code, whose column pattern admits DEADLINE_EXCEEDED
+    // (migration 20261129000010 covers the MCP side's explicit vocabulary).
+    expect(auditOutcome('DEADLINE_EXCEEDED')).toEqual({ outcome: 'failed', errorCode: 'DEADLINE_EXCEEDED' });
+  });
+
+  it('keeps the established mappings for the neighbouring outcomes', () => {
+    expect(auditOutcome('ok')).toEqual({ outcome: 'succeeded', errorCode: null });
+    expect(auditOutcome('TOOL_ERROR')).toEqual({ outcome: 'failed', errorCode: 'TOOL_ERROR' });
+    expect(auditOutcome('APPROVAL_REQUIRED')).toEqual({ outcome: 'denied', errorCode: 'APPROVAL_REQUIRED' });
+    expect(auditOutcome('REAUTHORIZATION_REQUIRED')).toEqual({ outcome: 'requires_connection', errorCode: 'REAUTHORIZATION_REQUIRED' });
   });
 });
 

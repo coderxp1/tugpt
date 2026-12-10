@@ -12,6 +12,7 @@
  * root layout's locale lookup and this share one round trip.
  */
 
+import { redirect } from 'next/navigation';
 import { createTranslator } from '@/i18n';
 import { getRequestLocale } from '@/i18n/server';
 import { getSessionContext } from '@/lib/tenant/server';
@@ -23,6 +24,10 @@ export default async function DashboardLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   const [session, locale, features] = await Promise.all([getSessionContext(), getRequestLocale(), loadOrgFeatures()]);
+  // A resolved session with no organization cannot use any tool surface:
+  // send the person to create one (F-4). A null session (Supabase
+  // unreachable) still renders the shell below, as before.
+  if (session && !session.tenant) redirect('/dashboard/welcome');
   const t = createTranslator(locale);
 
   // `session` is null only when Supabase could not be reached, or the user
@@ -33,6 +38,7 @@ export default async function DashboardLayout({
   return (
     <AppShell
       organizationName={session?.tenant?.organizationName ?? null}
+      organizationId={session?.tenant?.organizationId ?? null}
       fullName={session?.fullName ?? null}
       email={session?.email || null}
       role={session?.tenant?.role ?? null}

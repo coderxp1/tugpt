@@ -3,6 +3,8 @@
 // to HTTP status codes and stable application messages.
 // Raw database errors are NEVER exposed to the client.
 
+import { MEDIA_PROMPT_BLOCKED_CODE } from './prompt-filter';
+
 export interface MappedError {
   status: number;
   code: string;
@@ -52,6 +54,9 @@ export function knownMediaErrorCodes(): string[] {
       // Handled dynamically below (the message names the lane), so it is
       // not a static ERROR_MAP entry.
       'QUOTA_EXCEEDED',
+      // Not a SQLSTATE: the pre-submission prompt filter's refusal code,
+      // handled by its own branch in mapMediaRpcError.
+      MEDIA_PROMPT_BLOCKED_CODE,
       UNKNOWN_ERROR.code,
     ])
   );
@@ -85,6 +90,18 @@ export function mapMediaRpcError(error: unknown): MappedError {
 
   const err = error as { code?: string };
   const sqlstate = err?.code;
+
+  // The prompt filter's refusal is not an RPC error and carries no
+  // SQLSTATE; it is matched on its own wire code. The thrown error's
+  // message names the matched category for server logs — the client
+  // gets this sanitized sentence instead.
+  if (sqlstate === MEDIA_PROMPT_BLOCKED_CODE) {
+    return {
+      status: 422,
+      code: MEDIA_PROMPT_BLOCKED_CODE,
+      message: 'This prompt cannot be used to generate media',
+    };
+  }
 
   if (sqlstate === 'P3M16') {
     return quotaExceededError(error);

@@ -210,9 +210,9 @@ function AgentBuilder({ editing, models, canSave, canShare, onClose, onSaved }: 
 
         <fieldset className={u.choices}>
           <legend>{t('workspace.agents.f.knowledge')}</legend>
-          <label className={u.field}>{t.locale === 'es' ? 'Filtrar colecciones de conocimiento' : 'Filter knowledge collections'}<input type="search" value={knowledgeQuery} onChange={e => setKnowledgeQuery(e.target.value)} /></label>
-          <p className={u.help}>{t.locale === 'es' ? `${form.collectionIds.length} seleccionadas. Filtrar no cambia la selección.` : `${form.collectionIds.length} selected. Filtering does not change your selection.`}</p>
-          {cols.state === 'ready' && !cols.value.collections.some(col => `${col.name} ${col.description ?? ''}`.toLocaleLowerCase().includes(knowledgeQuery.toLocaleLowerCase())) && <p>{t.locale === 'es' ? 'No hay colecciones coincidentes.' : 'No matching collections.'}</p>}
+          <label className={u.field}>{t('workspace.agents.f.knowledgeFilter')}<input type="search" value={knowledgeQuery} onChange={e => setKnowledgeQuery(e.target.value)} /></label>
+          <p className={u.help}>{t('workspace.agents.f.knowledgeSelected', { count: form.collectionIds.length })}</p>
+          {cols.state === 'ready' && !cols.value.collections.some(col => `${col.name} ${col.description ?? ''}`.toLocaleLowerCase().includes(knowledgeQuery.toLocaleLowerCase())) && <p>{t('workspace.agents.f.knowledgeNoMatch')}</p>}
           {cols.state === 'loading' && <p className={u.help}>{t('workspace.lib.loading')}…</p>}
           {cols.state === 'error' && <p className={u.help}>{t('workspace.agents.f.knowledgeUnavailable')}</p>}
           {cols.state === 'ready' && cols.value.collections.length === 0 && <p className={u.help}>{t('workspace.agents.f.knowledgeNone')}</p>}
@@ -237,7 +237,7 @@ function AgentBuilder({ editing, models, canSave, canShare, onClose, onSaved }: 
 
         {capabilityUnavailable && <p className={u.fieldError} role="alert">{t('workspace.capability.unavailable')}</p>}
         {!canSave && <div className={u.notice}><Icon name="alert" size={16} /><div><strong>{t('workspace.agents.saveUnavailable')}</strong><p>{t('workspace.agents.saveUnavailableBody')}</p></div></div>}
-        {waitSeconds > 0 && <p role="status">{t.locale === 'es' ? `Límite alcanzado. Podrá guardar en ${waitSeconds} s. Sus cambios se conservan; no se enviarán automáticamente.` : `Rate limit reached. You can save in ${waitSeconds}s. Your changes are kept; nothing will be sent automatically.`}</p>}
+        {waitSeconds > 0 && <p role="status">{t('workspace.agents.rateLimitWait', { seconds: waitSeconds })}</p>}
         {error && <p className={u.fieldError} role="alert">{t(error)}</p>}
         <div className={u.dialogFoot}>
           <button type="button" className={u.button} disabled={saving} onClick={onClose}>{t('workspace.cancel')}</button>

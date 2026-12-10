@@ -1,10 +1,64 @@
+/**
+ * The WhatsApp webhook: Meta's verification handshake (GET) and event
+ * ingestion (POST).
+ *
+ * HOW THIS ROUTE IS GATED — THE GATE SEPARATION (2026-12-09)
+ *
+ * This route no longer consults the in-code `whatsapp_integration` kill
+ * switch. That switch is outbound-only: it is the code half of the dual
+ * enforcement on the outbound worker, and enabling outbound remains an
+ * owner decision made in code (ADR-010 amendment 2). It never had a
+ * legitimate say over inbound — it is org-blind by construction, and
+ * gating reception on it meant an inbound proof required a deploy that
+ * would also have armed the outbound worker's code-side gate.
+ *
+ * Inbound is instead governed per organization by the database flag
+ * `whatsapp_inbound`, resolved through `is_feature_enabled` — see
+ * `@/lib/whatsapp-inbound-gate` and migration 20261129000001. POST
+ * verifies the HMAC signature first (nothing in the payload is trusted
+ * before that), then ingests only the events whose connection's
+ * organization has the flag on. Events for unknown or disabled
+ * connections are acknowledged and dropped: there is no organization
+ * whose data they could become, and a 500 would make Meta retry a
+ * payload that can never succeed. A gate that cannot be *evaluated*
+ * (database error) is the opposite case — 500, nothing ingested, Meta
+ * retries — because a transient outage must not silently eat messages.
+ *
+ * GET carries no flag gate at all, deliberately. The handshake is
+ * app-level: it proves this server holds the verify token the operator
+ * configured in Meta's panel, and it authorizes nothing and ingests
+ * nothing. There is no organization in a handshake request to resolve a
+ * per-org flag against, and reading the global flag row alone is
+ * precisely what `is_feature_enabled` exists to prevent (the global row
+ * must never authorize anything by itself). The token check below —
+ * fail-closed on a missing token — is the handshake's authentication.
+ *
+ * Delivery receipts (the `statuses` array) are applied without the
+ * inbound gate, also deliberately: a receipt only refines the record of
+ * a send that already happened through the outbound gate, the receipt
+ * RPC no-ops on unknown provider message ids, and with outbound disabled
+ * there are no sends for a receipt to refine. Receipts cannot create a
+ * conversation, a contact, or a message.
+ *
+ * STAGING NOTE — BASIC-AUTH EXEMPTION (specification, not configuration)
+ *
+ * On staging, the Caddy basic-auth layer that fronts the deployment
+ * must exempt exactly this path — `/api/v1/webhooks/whatsapp` — and no
+ * other. Meta's servers cannot present basic-auth credentials; this
+ * route's HMAC signature and verify token are its authentication, and
+ * they fail closed (see `@/lib/whatsapp-webhook-secrets`). Every other
+ * staging path stays behind basic auth. This note lives here because
+ * this route is the reason the exemption exists; the Caddyfile itself
+ * is deployment configuration and is not changed by anything in this
+ * repository change.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySignature } from '@tugpt/security';
 import { createAdminSupabaseClient } from '@tugpt/database';
-import { featureFlagService } from '@tugpt/feature-flags';
 import { normalizeWhatsAppEnvelope, computeCanonicalHash, extractWhatsAppStatuses } from '@/lib/whatsapp-normalizer';
 import { defaultLogger } from '@tugpt/observability';
 import { readSecret, reportMissingSecret } from '@/lib/whatsapp-webhook-secrets';
+import { resolveInboundGate } from '@/lib/whatsapp-inbound-gate';
 
 // Read per request, not at module load: see the header of
 // `@/lib/whatsapp-webhook-secrets` for why both of these stopped being
@@ -13,12 +67,8 @@ function maxBodySizeBytes(): number {
   return parseInt(process.env.WHATSAPP_MAX_BODY_SIZE_BYTES || '1048576', 10);
 }
 
-// GET: Webhook verification
+// GET: Webhook verification (no flag gate — see the file header for why)
 export async function GET(request: NextRequest) {
-  if (!featureFlagService.isEnabled('whatsapp_integration')) {
-    return new NextResponse(null, { status: 404 });
-  }
-
   const verifyToken = readSecret('WHATSAPP_VERIFY_TOKEN', process.env.WHATSAPP_VERIFY_TOKEN);
   if (!verifyToken.ok) {
     // 403, the same answer a wrong token gets. A caller probing this endpoint
@@ -45,10 +95,6 @@ export async function GET(request: NextRequest) {
 
 // POST: Webhook event ingestion
 export async function POST(request: NextRequest) {
-  if (!featureFlagService.isEnabled('whatsapp_integration')) {
-    return new NextResponse(null, { status: 404 });
-  }
-
   const appSecret = readSecret('WHATSAPP_APP_SECRET', process.env.WHATSAPP_APP_SECRET);
   if (!appSecret.ok) {
     // 401, the same answer a forged signature gets: this request cannot be
@@ -123,9 +169,32 @@ export async function POST(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const adminClient = createAdminSupabaseClient(supabaseUrl, serviceRoleKey) as any;
 
-  // Ingest each event independently
+  // Resolve the per-organization inbound gate before ingesting anything.
+  // The signature has already been verified, so the phone_number_ids in
+  // the payload may now be used to look up connections — never before.
+  // A gate that cannot be evaluated is a transient failure (500, Meta
+  // retries); a gate that evaluates to false is a drop (the event is
+  // acknowledged below by simply not being ingested).
   const requestId = request.headers.get('x-request-id') || null;
+  let gate: Map<string, { enabled: boolean }>;
+  try {
+    gate = await resolveInboundGate(
+      adminClient,
+      events.map((event) => event.providerConnectionIdentifier),
+      requestId
+    );
+  } catch (err) {
+    defaultLogger.error('WhatsApp inbound gate unavailable', err as Error, {
+      requestId: requestId ?? undefined,
+    });
+    return new NextResponse(null, { status: 500 });
+  }
+
+  // Ingest each enabled event independently
   for (const event of events) {
+    if (!gate.get(event.providerConnectionIdentifier)?.enabled) {
+      continue;
+    }
     const canonicalHash = computeCanonicalHash({
       provider: 'meta',
       providerConnectionIdentifier: event.providerConnectionIdentifier,

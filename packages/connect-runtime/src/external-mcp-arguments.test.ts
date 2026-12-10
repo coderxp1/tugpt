@@ -59,7 +59,7 @@ function harness(opts: { def?: ExternalMcpToolDef; claim?: boolean; granted?: bo
   let tokenFetches = 0;
   const rt = new ConnectToolRuntime({
     tools: [tool as unknown as ConnectTool<never>],
-    connections: { getConnection: async () => ({ id: 'conn1', organizationId: 'org1', ownerUserId: null, provider: 'mcp', status: 'connected', grantedScopes: [] }) },
+    connections: { getConnection: async () => ({ id: 'conn1', organizationId: 'org1', ownerUserId: null, provider: 'mcp', status: 'connected', grantedScopes: [], externalAccountId: null }) },
     policy: { isCapabilityEnabled: async () => true },
     grants: { isGranted: async () => opts.granted ?? true },
     tokens: { getAccessToken: async () => { tokenFetches += 1; return { ok: true, value: { accessToken: '', expiresAt: 'x' } }; } },
@@ -133,7 +133,7 @@ describe('customer MCP arguments are validated before the approval is claimed', 
 describe('isError from the customer tool is TOOL_ERROR, not PROVIDER_UNAVAILABLE', () => {
   it('tool-level: isError -> TOOL_ERROR', async () => {
     const { tool } = harness();
-    const out = await tool.execute({ a: 'x', b: 'y' }, { accessToken: '', now: () => 0 });
+    const out = await tool.execute({ a: 'x', b: 'y' }, { accessToken: '', now: () => 0, externalAccountId: null });
     expect(out).toEqual({ ok: false, code: 'TOOL_ERROR' });
   });
 

@@ -72,6 +72,7 @@ export function mcpConnectionDirectory(db: SupabaseClient, orgId: string): Conne
         provider: 'mcp',
         status: data.status === 'active' ? 'connected' : 'disconnected',
         grantedScopes: [],
+        externalAccountId: null,
       };
       return rec;
     },

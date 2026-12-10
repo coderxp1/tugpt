@@ -100,6 +100,28 @@ function describeCredentialStore(name: string, enabled: boolean, setup: () => Pr
       expect(decryptCredential(row!.encrypted!, identity(orgA, conn, 1), ring)).toBe('keep');
     });
 
+    it('lastErrorCode: a status write records it, an omitting write preserves it, an explicit null clears it (C1-G6)', async () => {
+      const conn = await pending();
+      await h.store.withConnectionLock(orgA, conn, (tx) => tx.compareAndSwap(orgA, conn, 0, write(ring, orgA, conn, 1, 'keep')));
+      const before = await h.store.load(orgA, conn);
+      const marked = await h.store.withConnectionLock(orgA, conn, (tx) =>
+        tx.compareAndSwap(orgA, conn, 1, { credentialVersion: 1, encrypted: before!.encrypted, expiresAt: before!.expiresAt, status: 'requires_authorization', lastErrorCode: 'REFRESH_REJECTED' }));
+      expect(marked).toBe(true);
+      expect((await h.store.load(orgA, conn))?.lastErrorCode ?? null).toBe('REFRESH_REJECTED');
+      // A credential write that omits lastErrorCode leaves the recorded reason in place.
+      const stored = await h.store.withConnectionLock(orgA, conn, (tx) => tx.compareAndSwap(orgA, conn, 1, write(ring, orgA, conn, 2, 'recovered')));
+      expect(stored).toBe(true);
+      expect((await h.store.load(orgA, conn))?.lastErrorCode ?? null).toBe('REFRESH_REJECTED');
+      // An explicit null (the service's success paths) clears it.
+      const mid = await h.store.load(orgA, conn);
+      const cleared = await h.store.withConnectionLock(orgA, conn, (tx) =>
+        tx.compareAndSwap(orgA, conn, 2, { credentialVersion: 2, encrypted: mid!.encrypted, expiresAt: mid!.expiresAt, status: 'connected', lastErrorCode: null }));
+      expect(cleared).toBe(true);
+      const row = await h.store.load(orgA, conn);
+      expect(row?.status).toBe('connected');
+      expect(row?.lastErrorCode ?? null).toBeNull();
+    });
+
     it('revocation drops the ciphertext and is terminal: no later write can store a credential', async () => {
       const conn = await pending();
       await h.store.withConnectionLock(orgA, conn, (tx) => tx.compareAndSwap(orgA, conn, 0, write(ring, orgA, conn, 1)));
@@ -145,6 +167,34 @@ function describeCredentialStore(name: string, enabled: boolean, setup: () => Pr
       expect(refresher).toHaveBeenCalledTimes(1);
       expect(new Set(out.map((o) => o.accessToken))).toEqual(new Set(['fresh']));
       expect((await h.store.load(orgA, conn))!.credentialVersion).toBe(2);
+    });
+
+    it('(round 3) revocation racing an in-flight refresh: the refresh cannot resurrect a revoked credential', async () => {
+      const conn = await pending();
+      const expired = { access_token: 'old', refresh_token: 'rt-1', expires_at: '2020-01-01T00:00:00.000Z' };
+      await h.store.withConnectionLock(orgA, conn, (tx) => tx.compareAndSwap(orgA, conn, 0, {
+        credentialVersion: 1, encrypted: encryptCredential(JSON.stringify(expired), identity(orgA, conn, 1), 'org.v1', ring), expiresAt: expired.expires_at, status: 'connected',
+      }));
+      let releaseVendor!: (r: { accessToken: string; refreshToken: string; expiresInSeconds: number }) => void;
+      let vendorEntered!: () => void;
+      const entered = new Promise<void>((r) => (vendorEntered = r));
+      const refresher: TokenRefresher = () => new Promise((resolve) => { vendorEntered(); releaseVendor = resolve; });
+      const svc = new BrokerService({ store: h.store, keyRing: ring, writeKeyId: 'org.v2', refresher });
+      const refreshPromise = svc.getAccessToken(orgA, conn);
+      await entered; // refresh holds the per-connection lock, vendor call in flight
+      let revokeDone = false;
+      const revokePromise = svc.revoke(orgA, conn).then(() => { revokeDone = true; });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(revokeDone).toBe(false); // the advisory lock serializes revocation behind the refresh
+      releaseVendor({ accessToken: 'fresh', refreshToken: 'rt-2', expiresInSeconds: 3600 });
+      await expect(refreshPromise).resolves.toMatchObject({ accessToken: 'fresh' });
+      await revokePromise;
+      // Terminal in both stores: Postgres hides the revoked row entirely
+      // (load is null); the in-memory row remains, ciphertext dropped.
+      const row = await h.store.load(orgA, conn);
+      expect(row === null || (row.encrypted === null && row.status === 'disconnected')).toBe(true);
+      const err = await svc.getAccessToken(orgA, conn).catch((e: unknown) => e);
+      expect(['NOT_CONNECTED', 'NOT_FOUND']).toContain((err as { code?: string }).code);
     });
   });
 }

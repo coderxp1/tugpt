@@ -28,7 +28,7 @@ function build(claim?: () => Promise<boolean> | undefined) {
     connections: {
       getConnection: async () => ({
         id: 'conn1', organizationId: 'org1', ownerUserId: null,
-        provider: 'mcp', status: 'connected', grantedScopes: [] as string[],
+        provider: 'mcp', status: 'connected', grantedScopes: [] as string[], externalAccountId: null,
       }),
     },
     policy: { isCapabilityEnabled: async () => true },

@@ -24,6 +24,12 @@ import type { TypedSupabaseClient } from '@tugpt/database';
 import type { ToolOutput } from '@tugpt/connect-runtime';
 import type { PlatformRepository } from './platform-repo';
 import { PlatformResolveError } from './platform-resolver';
+import {
+  assertMediaPromptAllowed,
+  mediaPromptFilterConfigFromEnv,
+  MediaPromptBlockedError,
+  MEDIA_PROMPT_BLOCKED_CODE,
+} from '@/lib/media-api/prompt-filter';
 
 export const VIDEO_CAPABILITY_KEY = 'video.generate';
 export const MEDIA_BUCKET = 'media';
@@ -77,6 +83,18 @@ export function createMediaJobsPort(admin: TypedSupabaseClient): MediaJobsPort {
   const db = admin as any;
   return {
     async enqueue(input) {
+      // Same pre-submission prompt filter as the customer media API
+      // (media-api/prompt-filter.ts): the platform lane is not a
+      // moderation bypass. Surfaced as a MediaBridgeError carrying the
+      // filter's wire code, per this module's single-error-type rule.
+      try {
+        assertMediaPromptAllowed(input.prompt, mediaPromptFilterConfigFromEnv());
+      } catch (err) {
+        if (err instanceof MediaPromptBlockedError) {
+          throw new MediaBridgeError(MEDIA_PROMPT_BLOCKED_CODE, err.message);
+        }
+        throw err;
+      }
       const { data, error } = await db.rpc('enqueue_media_job', {
         p_user_id: input.userId, p_organization_id: input.organizationId, p_kind: 'video',
         p_prompt: input.prompt, p_params: input.params, p_idempotency_key: input.idempotencyKey ?? null,

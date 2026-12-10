@@ -14,7 +14,9 @@
 # missing edge network fails edge-network; a missing production env
 # file fails BOTH env-isolation and caddy-validate (the fail-open
 # regression: they used to skip, and the script could exit 0); an
-# empty TUGPT_DOMAIN fails caddy-validate.
+# empty TUGPT_DOMAIN fails caddy-validate; a rendered config with the
+# credential broker at two replicas, or with no broker service at
+# all, fails broker-single-instance.
 #
 # Run: sh deploy/staging-preflight.test.sh   (exit 0 = all cases pass)
 
@@ -74,6 +76,57 @@ services:
       staging-edge:
         aliases:
           - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+cat > "$TMP/render-broker2rep.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    deploy:
+      replicas: 2
+    networks:
+      staging-broker-int: null
+YAML
+cat > "$TMP/render-brokermissing.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
     ports:
       - mode: ingress
         host_ip: 127.0.0.1
@@ -282,6 +335,22 @@ unset PROD_ENV_OVERRIDE
 printf 'extranet\n' > "$TMP/render"
 out=$(run_case); rc=$?
 expect "extra network in render fails compose-render" 1 "$rc" "FAIL compose-render" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 15: rendered config pins the credential broker to TWO replicas.
+# broker-single-instance must FAIL (the pin is exactly 1; the broker
+# process's own startup lock is the backstop, not the gate).
+printf 'broker2rep\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "two broker replicas fails broker-single-instance" 1 "$rc" "FAIL broker-single-instance" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 16: rendered config has NO credential-broker service at all.
+# Absence is a failure, not a skip: staging is broker-inclusive since
+# the broker amendment.
+printf 'brokermissing\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "missing broker service fails broker-single-instance" 1 "$rc" "FAIL broker-single-instance" "$out"
 printf 'good\n' > "$TMP/render"
 
 if [ "$failures" -gt 0 ]; then

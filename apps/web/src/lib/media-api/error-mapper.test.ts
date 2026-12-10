@@ -77,6 +77,17 @@ describe('mapMediaRpcError', () => {
     expect(mapped.code).toBe('INVALID_MEDIA_JOB_STATE');
   });
 
+  it('M8b: a prompt-filter refusal maps to 422 MEDIA_PROMPT_BLOCKED without leaking the category', () => {
+    const mapped = mapMediaRpcError({
+      code: 'MEDIA_PROMPT_BLOCKED',
+      message: 'prompt refused by media moderation (category: sexual-content-involving-minors)',
+    });
+    expect(mapped.status).toBe(422);
+    expect(mapped.code).toBe('MEDIA_PROMPT_BLOCKED');
+    expect(mapped.message).toBe('This prompt cannot be used to generate media');
+    expect(mapped.message).not.toContain('category');
+  });
+
   it('M9: unknown SQLSTATE maps to 500 INTERNAL_ERROR without leaking the message', () => {
     const mapped = mapMediaRpcError({ code: 'XX999', message: 'something internal' });
     expect(mapped.status).toBe(500);

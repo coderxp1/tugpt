@@ -242,6 +242,12 @@ const ROUTES: RouteExpectation[] = [
     type: 'protected',
     why: 'Profile and organization settings. Reads the session user and active membership only.',
   },
+  {
+    path: '/dashboard/welcome',
+    kind: 'page',
+    type: 'protected',
+    why: 'Onboarding: create an organization (F-4). The page itself only renders the form; creation goes through POST /api/v1/organizations, which authenticates and validates for itself.',
+  },
 
   // Every /api/v1 route below is 'public' to the proxy on purpose: the proxy
   // performs no authentication for them, and each handler authenticates for
@@ -270,7 +276,7 @@ const ROUTES: RouteExpectation[] = [
     path: '/api/v1/webhooks/whatsapp',
     kind: 'api',
     type: 'public',
-    why: 'Meta calls this unauthenticated; it is gated by HMAC signature and the hardcoded whatsapp_integration flag (ADR-010 amendment 2).',
+    why: 'Meta calls this unauthenticated; it is gated by HMAC signature and the verify token, and ingestion is authorized per organization by the database flag whatsapp_inbound via is_feature_enabled (gate separation, 2026-12-09).',
   },
   {
     path: '/api/v1/organizations',
@@ -453,6 +459,81 @@ const ROUTES: RouteExpectation[] = [
       'Same handler shape; update and delete are organization-scoped in the query and ' +
       'policy-checked by RLS — a cross-organization id affects zero rows and returns ' +
       'the same 404 as a missing entry. Asserted in knowledge-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/contacts',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates and resolves tenant; list runs on the session client so the ' +
+      'contacts policies decide (members read). Contacts are created by the ingest path, ' +
+      'never by this API. Asserted in crm-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/contacts/[contactId]',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Same handler shape; read and owner/admin update are organization-scoped in the query ' +
+      'and policy-checked by RLS — a cross-organization id returns the same 404 as a missing ' +
+      'contact. phone is identity and is not editable. Asserted in crm-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/contacts/[contactId]/activities',
+    kind: 'api',
+    type: 'public',
+    why:
+      'The contact activity log (ADR-015 D6): members read and append notes on the session ' +
+      'client; the insert policy pins the actor to the caller, and the log is append-only — ' +
+      'no update or delete exists. Asserted in crm-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/deals',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates and resolves tenant; list and owner/admin create run on the ' +
+      'session client so the deals policies decide, and the composite foreign key refuses ' +
+      'a contact from another organization. Asserted in crm-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/deals/[dealId]',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Same handler shape; partial update (including stage moves through the one fixed ' +
+      'pipeline) is organization-scoped and policy-checked — a cross-organization id ' +
+      'returns the same 404 as a missing deal. Deals close by stage, never by delete. ' +
+      'Asserted in crm-routes.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/companies',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates and resolves tenant; list and owner/admin create run on the ' +
+      'session client so the companies policies decide (20261129000012). Companies are ' +
+      'created by this API — unlike contacts, no ingest path births them. Asserted in ' +
+      'crm-foundation.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/companies/[companyId]',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Same handler shape; read and owner/admin update are organization-scoped in the ' +
+      'query and policy-checked by RLS — a cross-organization id returns the same 404 ' +
+      'as a missing company. No delete exists. Asserted in crm-foundation.test.ts.',
+  },
+  {
+    path: '/api/v1/crm/companies/[companyId]/activities',
+    kind: 'api',
+    type: 'public',
+    why:
+      'The company timeline as a rollup (20261129000012): rows tagged with the company ' +
+      'plus rows on the timelines of the company’s contacts, read on the session client ' +
+      'and merged by the handler. The activity log itself stays per-contact and ' +
+      'append-only. Asserted in crm-foundation.test.ts.',
   },
   {
     path: '/api/v1/knowledge/preview',

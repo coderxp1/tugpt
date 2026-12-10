@@ -292,3 +292,49 @@ describe('what the transcription path actually attempts over the network', () =>
     }
   });
 });
+
+/**
+ * ===========================================================================
+ * GATE SEPARATION (2026-12-09): NO DATABASE FLAG CAN OPEN THE OUTBOUND GATE
+ * ===========================================================================
+ *
+ * Inbound WhatsApp is now governed by the per-organization database flag
+ * `whatsapp_inbound`, resolved through `is_feature_enabled`. That makes
+ * this the assertion that matters: the flag that turns reception on for
+ * an organization must have no path to this worker. The outbound gate is
+ * the in-code kill switch and nothing else — a property of the code, so
+ * it is asserted against the code: none of the outbound modules may so
+ * much as name the RPC, the inbound flag key, or the flags table.
+ * (Comments are stripped before scanning — prose explaining this very
+ * separation is not a finding; a call would be.)
+ */
+describe('no database flag can open the outbound gate', () => {
+  const OUTBOUND_FILES = [
+    'outbound-worker.ts',
+    'outbound-index.ts',
+    'outbound-queue-adapter.ts',
+    'whatsapp-send.ts',
+  ];
+
+  it('is actually scanning the outbound modules', () => {
+    const scanned = sourceFiles().map((f) => path.basename(f));
+    for (const name of OUTBOUND_FILES) {
+      expect(scanned, `${name} missing from the scan`).toContain(name);
+    }
+    // A string definitely present in the worker, so a broken reader fails
+    // here rather than passing every assertion below.
+    expect(code(read(path.join(SRC, 'outbound-worker.ts')))).toContain('featureFlagService');
+  });
+
+  it.each(OUTBOUND_FILES)('%s never reads a database feature flag', (name) => {
+    const body = code(read(path.join(SRC, name)));
+    expect(body).not.toContain('is_feature_enabled');
+    expect(body).not.toContain('whatsapp_inbound');
+    expect(body).not.toContain('feature_flags');
+  });
+
+  it('the only gate the outbound worker consults is the kill switch', () => {
+    const body = code(read(path.join(SRC, 'outbound-worker.ts')));
+    expect(body).toContain("isEnabled('whatsapp_integration')");
+  });
+});

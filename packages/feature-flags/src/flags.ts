@@ -53,6 +53,16 @@ export const KILL_SWITCHES = {
    * Outbound WhatsApp. Hardcoded `false`, and one half of the dual enforcement
    * described above — the database row is the other half. Enabling this is an
    * owner decision, not an engineering one.
+   *
+   * Outbound ONLY, since the gate separation of 2026-12-09: the inbound
+   * webhook route used to consult this switch as well, which made reception
+   * impossible without a deploy that also armed the outbound worker's
+   * code-side gate. Inbound is now governed per organization by the
+   * database flag `whatsapp_inbound` through `is_feature_enabled`
+   * (migration 20261129000001). Nothing about this key's outbound meaning
+   * changed, and no database flag — `whatsapp_inbound` included — can open
+   * the outbound gate: the outbound worker reads this service and no other
+   * gate.
    */
   whatsapp_integration: false,
 } as const;

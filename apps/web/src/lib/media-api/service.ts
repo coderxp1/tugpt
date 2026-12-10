@@ -20,8 +20,14 @@ import type {
   MediaLane,
 } from './types';
 import { toMediaJob } from './types';
+import {
+  assertMediaPromptAllowed,
+  mediaPromptFilterConfigFromEnv,
+  type PromptFilterConfig,
+} from './prompt-filter';
 
 const JOBS_TABLE = 'media_generation_jobs';
+const QUOTAS_TABLE = 'media_quotas';
 const MEDIA_BUCKET = 'media';
 
 /** Lifetime of a result signed URL, in seconds. */
@@ -67,10 +73,16 @@ const JOB_COLUMNS = `
   created_at, updated_at, started_at, finished_at
 `;
 
+export interface MediaApiServiceOptions {
+  /** Prompt-moderation configuration; defaults to the environment-derived one. */
+  readonly promptFilterConfig?: PromptFilterConfig;
+}
+
 export class MediaApiService {
   constructor(
     private supabase: TypedSupabaseClient,
-    private admin: TypedSupabaseClient
+    private admin: TypedSupabaseClient,
+    private options?: MediaApiServiceOptions
   ) {}
 
   /**
@@ -93,6 +105,23 @@ export class MediaApiService {
     // The lane is validated client-side first so a malformed lane answers
     // 400 without touching the database at all.
     resolveMediaLane(input.kind, input.params);
+
+    // Moderation gate: the pre-submission prompt filter (prompt-filter.ts)
+    // refuses before any database call, so a blocked prompt consumes no
+    // quota decision and leaves no job row. Throws MediaPromptBlockedError
+    // (wire code MEDIA_PROMPT_BLOCKED; the matched category stays in the
+    // server-side message only). Only the positive prompt is checked —
+    // the negative prompt describes what to exclude.
+    assertMediaPromptAllowed(
+      input.prompt,
+      this.options?.promptFilterConfig ?? mediaPromptFilterConfigFromEnv()
+    );
+
+    // Enablement guard: no explicit limits row, no submission (see
+    // assertExplicitMediaLimits). Runs before the RPC so an unconfigured
+    // org never reaches the quota check that would read "missing row"
+    // as "unlimited".
+    await this.assertExplicitMediaLimits(organizationId);
 
     const params: Record<string, unknown> = { ...(input.params ?? {}) };
     if (input.negativePrompt !== undefined && params['negativePrompt'] === undefined) {
@@ -123,6 +152,49 @@ export class MediaApiService {
       throw new Error('submitted media job is not visible to the caller');
     }
     return job;
+  }
+
+  /**
+   * Fail-closed enablement guard: an organization may only submit media
+   * jobs once explicit limits exist for it in media_quotas.
+   *
+   * Why: in 20260928000002 a MISSING media_quotas row means "no caps at
+   * all" — unlimited submissions — by deliberate schema design (limits
+   * are a launch decision, never numeric defaults; see that migration's
+   * header and ADR-019 Q4). Flag-only enablement is therefore unsafe:
+   * turning media_generation on for an org before its limit rows are
+   * inserted would enable unbounded GPU spend. Submission is the one
+   * customer path that spends, so it refuses until the row exists. A
+   * present row is honoured exactly as the schema defines it: NULL
+   * limits are an explicit, recorded operator decision ("no cap" for
+   * that dimension) and 0 disables a lane — the guard requires the
+   * decision to exist, it does not second-guess its contents.
+   *
+   * Reads, cancellation and result retrieval are deliberately NOT gated
+   * here: an org must always be able to see and cancel its existing
+   * jobs, including after its limits row is removed.
+   *
+   * The refusal reuses P3M10 (FEATURE_UNAVAILABLE), the same answer the
+   * feature-flag gate gives: from the caller's seat the feature is not
+   * available until it is configured, and no new wire code is invented
+   * for an operator-side precondition. The specific cause stays in the
+   * thrown message for server logs. A read error refuses too (fail
+   * closed), mirroring checkMediaFeatureGate.
+   */
+  private async assertExplicitMediaLimits(organizationId: string): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (this.admin as any)
+      .from(QUOTAS_TABLE)
+      .select('organization_id')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (error || !data) {
+      throw {
+        code: 'P3M10',
+        message: 'media limits are not configured for this organization',
+      };
+    }
   }
 
   /**

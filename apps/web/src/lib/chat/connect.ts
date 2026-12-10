@@ -23,7 +23,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
-  ConnectToolRuntime, createBuiltInCalendarTools,
+  ConnectToolRuntime, createBuiltInCalendarTools, createBuiltInMicrosoftTools,
   type AccessTokenSource, type ApprovalChecker, type ConnectTool, type ConnectionRecord, type ToolAuditEvent,
 } from '@tugpt/connect-runtime';
 // Client only: the package root also exports the broker server and key ring.
@@ -47,11 +47,12 @@ export interface ChatToolContext {
 
 /**
  * Built-in tools chat can expose: Google and Outlook calendar availability
- * (both read-only). Customer MCP tools are per organization and come from
+ * plus the Microsoft 365 read tools (mail, files, Excel, Teams — all
+ * read-only). Customer MCP tools are per organization and come from
  * loadChatToolRegistry() in ./mcp.ts, behind its gate.
  */
 export function registeredTools(): ConnectTool<never>[] {
-  return createBuiltInCalendarTools();
+  return [...createBuiltInCalendarTools(), ...createBuiltInMicrosoftTools()];
 }
 
 /** Built-in lookup kept for callers that only deal with catalogue providers. */
@@ -230,6 +231,14 @@ interface Chosen { readonly tool: ConnectTool<never>; readonly row: CapabilityRo
 export function buildChatToolset(db: ChatDb, ctx: ChatToolContext, attached: readonly CapabilityRow[], deps: {
   tokens?: AccessTokenSource; tools?: ConnectTool<never>[]; registry?: ChatToolRegistry; requestId?: string;
   approvals?: ApprovalChecker; mcp?: McpDeps;
+  /**
+   * Turn deadline (epoch ms) + the request's abort signal, forwarded into
+   * every tool execution context so tool calls cannot outlive the turn
+   * (BACKEND-RUNTIME-REVIEW R1). Optional: single-shot callers (the
+   * approved-call route) construct the toolset without them and keep the
+   * runtime's unbounded behaviour.
+   */
+  deadlineAt?: number; signal?: AbortSignal;
 } = {}): ChatToolset {
   const registry = deps.registry ?? builtinRegistry(deps.tools ?? registeredTools());
   const chosen = new Map<string, Chosen>();
@@ -257,7 +266,7 @@ export function buildChatToolset(db: ChatDb, ctx: ChatToolContext, attached: rea
       if (isMcp(connectionId)) {
         try { return await endpoints.getConnection(organizationId, connectionId); } catch { return null; }
       }
-      const r = await db.from('connected_accounts').select('id,organization_id,owner_type,owner_user_id,provider_key,status,scopes')
+      const r = await db.from('connected_accounts').select('id,organization_id,owner_type,owner_user_id,provider_key,status,scopes,external_account_id')
         .eq('id', connectionId).eq('organization_id', organizationId).maybeSingle();
       if (r.error || !r.data) return null;
       const d = r.data as Record<string, unknown>;
@@ -266,6 +275,7 @@ export function buildChatToolset(db: ChatDb, ctx: ChatToolContext, attached: rea
         ownerUserId: d.owner_type === 'user' ? String(d.owner_user_id) : null,
         provider: String(d.provider_key), status: d.status as ConnectionRecord['status'],
         grantedScopes: Array.isArray(d.scopes) ? d.scopes.map(String) : [],
+        externalAccountId: typeof d.external_account_id === 'string' ? d.external_account_id : null,
       };
     },
   };
@@ -378,7 +388,11 @@ export function buildChatToolset(db: ChatDb, ctx: ChatToolContext, attached: rea
       if (!entry?.row.connectionId) return { ok: false, code: 'UNKNOWN_TOOL', content: '{"error":"UNKNOWN_TOOL"}' };
       // Budgeted: one toolset (= one runtime) per request, so maxCallsPerTurn caps the whole turn.
       const result = await runtime.executeBudgetedCall(
-        { organizationId: ctx.organizationId, actorUserId: ctx.userId, agentId: null, connectionId: entry.row.connectionId, requestId },
+        {
+          organizationId: ctx.organizationId, actorUserId: ctx.userId, agentId: null, connectionId: entry.row.connectionId, requestId,
+          ...(deps.deadlineAt !== undefined ? { deadlineAt: deps.deadlineAt } : {}),
+          ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
+        },
         { id: call.id, name: call.name, arguments: call.arguments },
       );
       // Fail closed: an unrecorded call must not look successful or hand data to the model.

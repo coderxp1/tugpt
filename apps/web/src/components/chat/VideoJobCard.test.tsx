@@ -96,6 +96,23 @@ describe('VideoJobCard', () => {
     expect(block.querySelector('video')).toBeNull();
   });
 
+  it('shows a cancelled job as cancelled — not failed, not running, no player, no result fetch', async () => {
+    routeJob(job({ status: 'cancelled', cancelReason: 'Cancelled by user', finishedAt: '2026-11-25T10:02:00Z' }));
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(block.getAttribute('data-video-state')).toBe('cancelled');
+    // Honest progress state: a cancellation is not a failure and not work
+    // still in flight — the state pill maps to the neutral not_run state.
+    expect(block.getAttribute('data-tool-state')).not.toBe('failed');
+    expect(block.querySelector('[data-tool-pill]')?.getAttribute('data-tool-pill')).toBe('not_run');
+    expect(block.textContent).toContain('La generación del video se canceló.');
+    expect(block.textContent).not.toContain('El video no se pudo generar');
+    expect(block.querySelector('video')).toBeNull();
+    // A cancelled job has no result: the signed-URL endpoint is never asked.
+    const asked = mockFetch.mock.calls.map(([u]) => String(u));
+    expect(asked).not.toContain(`/api/v1/media/jobs/${JOB_ID}/result`);
+  });
+
   it('offers a retry when the job state cannot be loaded', async () => {
     mockFetch.mockRejectedValue(new Error('offline'));
     card();

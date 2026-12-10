@@ -20,6 +20,12 @@
  *  11. broker issues a token                        → REAUTHORIZATION_REQUIRED / PROVIDER_UNAVAILABLE
  *  12. handler runs; output size-capped             → OUTPUT_TOO_LARGE / TOOL_ERROR
  *
+ * Deadline: when the execution context carries a turn deadline / abort
+ * signal, stages 2–12 are raced against it; expiry or abort at any point
+ * refuses the call as DEADLINE_EXCEEDED (audited) and the late stage's
+ * result is discarded, so tool execution cannot outlive the caller's
+ * turn lease.
+ *
  * Every call, allowed or refused, produces exactly one audit event. The
  * runtime never throws to the model loop; it returns a tool message.
  */
@@ -29,6 +35,7 @@ import type {
   AccessTokenSource,
   ApprovalChecker,
   ConnectionDirectory,
+  ConnectionRecord,
   ConnectTool,
   GrantChecker,
   IntegrationPolicy,
@@ -56,6 +63,7 @@ const MESSAGES: Readonly<Record<ToolErrorCode, string>> = {
   INVALID_ARGUMENTS: 'The tool arguments were invalid. Nothing was run; fix the listed arguments and call the tool again.',
   PROVIDER_UNAVAILABLE: 'The external service is unavailable. Try again later.',
   TOOL_ERROR: 'The tool ran but reported an error for this request. Check the arguments against the tool description before trying again.',
+  DEADLINE_EXCEEDED: 'The tool did not finish within the time allowed for this turn, so the call was stopped before it completed. Try again, or narrow the request.',
   OUTPUT_TOO_LARGE: 'The result was too large; narrow the request.',
   CALL_BUDGET_EXCEEDED: 'Too many tool calls in one turn.',
   INTERNAL: 'The tool failed unexpectedly.',
@@ -72,6 +80,82 @@ export interface ConnectToolRuntimeOptions {
   readonly now?: () => number;
   readonly maxOutputBytes?: number;
   readonly maxCallsPerTurn?: number;
+}
+
+/** Internal sentinel: the turn deadline passed or the caller aborted. */
+class DeadlineExceededError extends Error {
+  constructor() {
+    super('the turn deadline passed or the caller aborted during tool execution');
+    this.name = 'DeadlineExceededError';
+  }
+}
+
+/**
+ * Per-call deadline machinery: a combined AbortController that fires when
+ * the caller's signal aborts OR the turn deadline passes, plus a `race`
+ * helper that settles a promise with DeadlineExceededError at that point
+ * even when the underlying work ignores cancellation (the same philosophy
+ * as the chat model client's Deadline class). A stage that loses the race
+ * may still complete in the background; its result is discarded and the
+ * refusal is what gets audited — the caller never waits for it.
+ */
+interface CallDeadline {
+  /** Combined signal handed to tool handlers so cooperative tools can cancel. */
+  readonly signal: AbortSignal | undefined;
+  readonly exceeded: () => boolean;
+  race<T>(promise: Promise<T>): Promise<T>;
+  dispose(): void;
+}
+
+function createCallDeadline(ctx: ToolExecutionContext, now: () => number): CallDeadline {
+  const hasDeadline = typeof ctx.deadlineAt === 'number';
+  const hasSignal = ctx.signal !== undefined;
+  if (!hasDeadline && !hasSignal) {
+    return {
+      signal: undefined,
+      exceeded: () => false,
+      race: (p) => p,
+      dispose: () => {},
+    };
+  }
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort();
+  if (ctx.signal) {
+    if (ctx.signal.aborted) controller.abort();
+    else ctx.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (hasDeadline) {
+    const remaining = (ctx.deadlineAt as number) - now();
+    if (remaining <= 0) controller.abort();
+    else {
+      timer = setTimeout(() => controller.abort(), remaining);
+      (timer as unknown as { unref?: () => void }).unref?.();
+    }
+  }
+  const exceeded = () =>
+    controller.signal.aborted || (hasDeadline && now() >= (ctx.deadlineAt as number));
+  return {
+    signal: controller.signal,
+    exceeded,
+    race<T>(promise: Promise<T>): Promise<T> {
+      if (controller.signal.aborted) {
+        // Keep the loser's eventual rejection handled, then refuse at once.
+        promise.catch(() => {});
+        return Promise.reject(new DeadlineExceededError());
+      }
+      return Promise.race([
+        promise,
+        new Promise<never>((_resolve, reject) => {
+          controller.signal.addEventListener('abort', () => reject(new DeadlineExceededError()), { once: true });
+        }),
+      ]);
+    },
+    dispose() {
+      if (timer !== undefined) clearTimeout(timer);
+      ctx.signal?.removeEventListener('abort', onCallerAbort);
+    },
+  };
 }
 
 function canonicalJson(value: unknown): string {
@@ -150,22 +234,40 @@ export class ConnectToolRuntime {
     const started = this.now();
     const tool = this.byModelName.get(call.name);
     if (!tool) return this.refuse(ctx, call, null, 'UNKNOWN_TOOL', started);
+    // Deadline coupling (BACKEND-RUNTIME-REVIEW R1): when the context
+    // carries a turn deadline / abort signal, every long stage is raced
+    // against it and a call that starts (or is still running) past the
+    // deadline is refused — audited as DEADLINE_EXCEEDED (migration
+    // 20261129000010 added it to the database audit vocabulary) — instead
+    // of holding the turn past its lease. Without deadline/signal in ctx
+    // this is a no-op and behaviour is exactly as before.
+    const deadline = createCallDeadline(ctx, this.now);
     try {
+      if (deadline.exceeded()) return this.refuse(ctx, call, tool.capability, 'DEADLINE_EXCEEDED', started);
       const argumentsSha256 = createHash('sha256').update(canonicalJson(call.arguments)).digest('hex');
-      const refusal = await this.authorize(ctx, tool);
-      if (refusal) return this.refuse(ctx, call, tool.capability, refusal, started);
+      const auth = await deadline.race(this.authorize(ctx, tool));
+      if ('refusal' in auth) return this.refuse(ctx, call, tool.capability, auth.refusal, started);
+      const conn = auth.conn;
 
       const validated = tool.validate(call.arguments, this.now());
       if (!validated.ok) return this.refuse(ctx, call, tool.capability, 'INVALID_ARGUMENTS', started, validated.detail);
 
-      if (!(await this.claimApprovalIfWrite(ctx, tool, argumentsSha256))) {
+      if (!(await deadline.race(this.claimApprovalIfWrite(ctx, tool, argumentsSha256)))) {
         return this.refuse(ctx, call, tool.capability, 'APPROVAL_REQUIRED', started);
       }
 
-      const token = await this.opts.tokens.getAccessToken({ organizationId: ctx.organizationId, connectionId: ctx.connectionId });
+      const token = await deadline.race(this.opts.tokens.getAccessToken({ organizationId: ctx.organizationId, connectionId: ctx.connectionId }));
       if (!token.ok) {
+        // C1-G4: a transient REFRESH_FAILED (vendor outage, network, vault
+        // read failure) is NOT a reauthorization problem — the credential
+        // is not known to be invalid and reconnecting would not fix it. It
+        // maps to PROVIDER_UNAVAILABLE ("try again later"); only failures
+        // that actually mean the grant is gone map to
+        // REAUTHORIZATION_REQUIRED. Permanent rejections never reach this
+        // mapping as REFRESH_FAILED: the broker turns them into
+        // REQUIRES_AUTHORIZATION at the source.
         const code: ToolErrorCode =
-          token.code === 'NOT_CONNECTED' || token.code === 'REQUIRES_AUTHORIZATION' || token.code === 'REFRESH_FAILED'
+          token.code === 'NOT_CONNECTED' || token.code === 'REQUIRES_AUTHORIZATION'
             ? 'REAUTHORIZATION_REQUIRED'
             : token.code === 'NOT_FOUND'
               ? 'CONNECTION_NOT_FOUND'
@@ -173,7 +275,14 @@ export class ConnectToolRuntime {
         return this.refuse(ctx, call, tool.capability, code, started);
       }
 
-      const output: ToolOutput = await tool.execute(validated.value, { accessToken: token.value.accessToken, now: this.now });
+      const output: ToolOutput = await deadline.race(
+        tool.execute(validated.value, {
+          accessToken: token.value.accessToken,
+          now: this.now,
+          signal: deadline.signal,
+          externalAccountId: conn.externalAccountId,
+        }),
+      );
       if (!output.ok) return this.refuse(ctx, call, tool.capability, output.code, started);
 
       const content = JSON.stringify({ ok: true, data: output.data });
@@ -182,19 +291,27 @@ export class ConnectToolRuntime {
       }
       await this.audit(ctx, call, tool.capability, 'ok', started);
       return { toolCallId: call.id, capability: tool.capability, ok: true, content };
-    } catch {
+    } catch (err) {
+      if (err instanceof DeadlineExceededError) {
+        return this.refuse(ctx, call, tool.capability, 'DEADLINE_EXCEEDED', started);
+      }
       return this.refuse(ctx, call, tool.capability, 'INTERNAL', started);
+    } finally {
+      deadline.dispose();
     }
   }
 
-  private async authorize(ctx: ToolExecutionContext, tool: ConnectTool<unknown>): Promise<ToolErrorCode | null> {
+  private async authorize(
+    ctx: ToolExecutionContext,
+    tool: ConnectTool<unknown>,
+  ): Promise<{ conn: ConnectionRecord } | { refusal: ToolErrorCode }> {
     const conn = await this.opts.connections.getConnection(ctx.organizationId, ctx.connectionId);
     // Defence in depth: even if a directory implementation ignored the org
     // filter, a foreign-org row is treated as not found.
-    if (!conn || conn.organizationId !== ctx.organizationId || conn.id !== ctx.connectionId) return 'CONNECTION_NOT_FOUND';
-    if (conn.provider !== tool.provider) return 'PROVIDER_MISMATCH';
-    if (!(await this.opts.policy.isCapabilityEnabled(ctx.organizationId, tool.provider, tool.capability))) return 'POLICY_DISABLED';
-    if (conn.ownerUserId !== null && conn.ownerUserId !== ctx.actorUserId) return 'NOT_GRANTED';
+    if (!conn || conn.organizationId !== ctx.organizationId || conn.id !== ctx.connectionId) return { refusal: 'CONNECTION_NOT_FOUND' };
+    if (conn.provider !== tool.provider) return { refusal: 'PROVIDER_MISMATCH' };
+    if (!(await this.opts.policy.isCapabilityEnabled(ctx.organizationId, tool.provider, tool.capability))) return { refusal: 'POLICY_DISABLED' };
+    if (conn.ownerUserId !== null && conn.ownerUserId !== ctx.actorUserId) return { refusal: 'NOT_GRANTED' };
     const granted = await this.opts.grants.isGranted({
       organizationId: ctx.organizationId,
       connectionId: ctx.connectionId,
@@ -202,11 +319,11 @@ export class ConnectToolRuntime {
       actorUserId: ctx.actorUserId,
       agentId: ctx.agentId,
     });
-    if (!granted) return 'NOT_GRANTED';
-    if (conn.status === 'requires_authorization' || conn.status === 'expired') return 'REAUTHORIZATION_REQUIRED';
-    if (conn.status !== 'connected') return 'CONNECTION_NOT_ACTIVE';
-    if (tool.acceptedScopes.length > 0 && !tool.acceptedScopes.some((s) => conn.grantedScopes.includes(s))) return 'SCOPE_MISSING';
-    return null;
+    if (!granted) return { refusal: 'NOT_GRANTED' };
+    if (conn.status === 'requires_authorization' || conn.status === 'expired') return { refusal: 'REAUTHORIZATION_REQUIRED' };
+    if (conn.status !== 'connected') return { refusal: 'CONNECTION_NOT_ACTIVE' };
+    if (tool.acceptedScopes.length > 0 && !tool.acceptedScopes.some((s) => conn.grantedScopes.includes(s))) return { refusal: 'SCOPE_MISSING' };
+    return { conn };
   }
 
   /** Step 10: read tools pass; write tools need an atomically claimed, single-use approval (no checker = refused). */

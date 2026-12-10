@@ -10,7 +10,8 @@ import { isAllowed, type Operation } from './authz.js';
 import type { AuditOutcome, AuditSink } from './audit.js';
 import { BrokerError, type BrokerService, type TokenSet } from './service.js';
 import { PLATFORM_SCOPE_ID } from './platform-store.js';
-import { NonceCache, verifyRequest, type Caller } from './signing.js';
+import { HEADER_NONCE, NonceCache, verifySignature, type Caller } from './signing.js';
+import { InMemoryNonceStore, type NonceStore } from './nonce-store.js';
 
 const ROUTES: Readonly<Record<string, Operation>> = {
   '/v1/oauth-result': 'store_oauth_result',
@@ -38,6 +39,14 @@ export interface BrokerServerOptions {
   readonly platformService?: BrokerService;
   readonly callerKeys: ReadonlyMap<Caller, readonly Buffer[]>;
   readonly audit: AuditSink;
+  /**
+   * Replay-protection nonce store. Defaults to the in-memory cache
+   * (sound only for a single broker instance). The broker process wires
+   * PostgresNonceStore, which makes consumption atomic across processes
+   * (nonce-store.ts). A store failure fails the request closed with
+   * 503 NONCE_STORE_UNAVAILABLE.
+   */
+  readonly nonceStore?: NonceStore;
   readonly now?: () => number;
   readonly maxSkewSeconds?: number;
 }
@@ -78,7 +87,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 export function createBrokerServer(opts: BrokerServerOptions): Server {
   const now = opts.now ?? Date.now;
   const skew = opts.maxSkewSeconds ?? 60;
-  const nonces = new NonceCache(skew * 2 * 1000);
+  const nonceStore = opts.nonceStore ?? new InMemoryNonceStore(new NonceCache(skew * 2 * 1000));
 
   return createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -119,9 +128,25 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
       return send(res, 413, { error: 'BAD_REQUEST' });
     }
 
-    const verified = verifyRequest({ headers: req.headers, method: 'POST', path, body, callerKeys: opts.callerKeys, nonces, now: now(), maxSkewSeconds: skew });
+    const verified = verifySignature({ headers: req.headers, method: 'POST', path, body, callerKeys: opts.callerKeys, now: now(), maxSkewSeconds: skew });
     if (!verified.ok) {
       if (!(await audited('unauthenticated', { operation, detail: verified.reason }))) return;
+      return send(res, 401, { error: 'UNAUTHENTICATED' });
+    }
+    // The signature is valid; only now is the nonce consumed (an attacker
+    // cannot burn nonces with forged requests). Consumption goes through
+    // the configured store — atomic across broker processes when it is
+    // the Postgres store. A store failure fails closed, like the audit
+    // sink: no operation is performed.
+    let consumed: 'consumed' | 'replay';
+    try {
+      consumed = await nonceStore.consume(verified.caller, String(req.headers[HEADER_NONCE]), now());
+    } catch {
+      if (!(await audited('error', { caller: verified.caller, operation, detail: 'NONCE_STORE_UNAVAILABLE' }))) return;
+      return send(res, 503, { error: 'NONCE_STORE_UNAVAILABLE' });
+    }
+    if (consumed === 'replay') {
+      if (!(await audited('unauthenticated', { caller: verified.caller, operation, detail: 'REPLAY' }))) return;
       return send(res, 401, { error: 'UNAUTHENTICATED' });
     }
     const caller = verified.caller;

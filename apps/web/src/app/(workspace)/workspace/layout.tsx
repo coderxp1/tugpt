@@ -9,7 +9,6 @@ import { redirect } from 'next/navigation';
 import { getSessionContext } from '@/lib/tenant/server';
 import { initialThreads } from '@/lib/chat/initial-threads';
 import { canApproveMcpCalls } from '@/lib/tenant/roles';
-import { AccessRequired } from '@/components/shell/AccessRequired';
 import { ThreadsProvider } from '@/components/workspace/ThreadsProvider';
 import { WorkspaceFrame } from '@/components/workspace/WorkspaceFrame';
 
@@ -18,12 +17,15 @@ export const dynamic = 'force-dynamic';
 export default async function WorkspaceLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const session = await getSessionContext();
   if (!session) redirect('/auth/login');
-  if (!session.tenant) return <AccessRequired />;
+  // The Workspace is the default landing after sign-in, so a tenant-less
+  // first-run user arrives here: send them to create an organization (F-4)
+  // instead of dead-ending them.
+  if (!session.tenant) redirect('/dashboard/welcome');
   const threads = await initialThreads();
   const locale = (await cookies()).get('tugpt_workspace_locale')?.value === 'es' ? 'es' : 'en';
   return (
     <I18nProvider locale={locale}><ThreadsProvider initialThreads={threads}>
-      <WorkspaceFrame fullName={session.fullName ?? null} email={session.email || null} canDecide={canApproveMcpCalls(session)}>{children}</WorkspaceFrame>
+      <WorkspaceFrame fullName={session.fullName ?? null} email={session.email || null} organizationName={session.tenant.organizationName} organizationRole={session.tenant.role} organizationId={session.tenant.organizationId} canDecide={canApproveMcpCalls(session)}>{children}</WorkspaceFrame>
     </ThreadsProvider></I18nProvider>
   );
 }
