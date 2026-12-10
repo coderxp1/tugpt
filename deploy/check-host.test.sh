@@ -146,7 +146,7 @@ services:
     image: tugpt-worker:latest
 EOF
 
-OUT=$(cd "$D" && PATH="$D:$PATH" \
+OUT=$(cd "$D" && PATH="$D:$PATH" TUGPT_CHECK_HOST_TEST_SEAMS=1 \
   SSHD_T_CMD="$D/sshd -T" SS_CMD="$D/ss" DOCKER_CMD="$D/docker" \
   DOCKER_PS_CMD="$D/docker ps" SYSTEMCTL_CMD="$D/systemctl" UFW_CMD="$D/ufw" \
   ID_CMD="$D/id" STAT_CMD="$D/stat" \
@@ -236,7 +236,7 @@ printf 'X=1\n' > "$D/etc-tugpt/worker.env"; chmod 600 "$D/etc-tugpt/worker.env"
 # is the point, not an accident.
 cp "$HERE/../docker-compose.yml" "$D/docker-compose.yml"
 
-OUT=$(cd "$D" && PATH="$D:$PATH" \
+OUT=$(cd "$D" && PATH="$D:$PATH" TUGPT_CHECK_HOST_TEST_SEAMS=1 \
   SSHD_T_CMD="$D/sshd -T" SS_CMD="$D/ss" DOCKER_CMD="$D/docker" \
   DOCKER_PS_CMD="$D/docker ps" SYSTEMCTL_CMD="$D/systemctl" UFW_CMD="$D/ufw" \
   ID_CMD="$D/id" STAT_CMD="$D/stat" \
@@ -268,7 +268,7 @@ D="$WORK/empty"; mkdir -p "$D"
 stub_root "$D"
 printf 'nameserver 1.1.1.1\n' > "$D/resolv.conf"
 
-OUT=$(cd "$D" && \
+OUT=$(cd "$D" && TUGPT_CHECK_HOST_TEST_SEAMS=1 \
   SSHD_T_CMD="$D/nope-sshd -T" SS_CMD="$D/nope-ss" DOCKER_CMD="$D/nope-docker" \
   DOCKER_PS_CMD="$D/nope-docker ps" SYSTEMCTL_CMD="$D/nope-systemctl" UFW_CMD="$D/nope-ufw" \
   ID_CMD="$D/id" STAT_CMD="$D/nope-stat" \
@@ -309,7 +309,7 @@ stub_root "$D"
 printf 'nameserver 1.1.1.1\n' > "$D/resolv.conf"
 
 # No sshd binary: forces the file-only path even as root.
-OUT=$(cd "$D" && \
+OUT=$(cd "$D" && TUGPT_CHECK_HOST_TEST_SEAMS=1 \
   SSHD_T_CMD="$D/nope-sshd -T" SS_CMD="$D/nope-ss" DOCKER_CMD="$D/nope-docker" \
   DOCKER_PS_CMD="$D/nope-docker ps" SYSTEMCTL_CMD="$D/nope-systemctl" UFW_CMD="$D/nope-ufw" \
   ID_CMD="$D/id" STAT_CMD="$D/nope-stat" \
@@ -332,7 +332,7 @@ CASE="non-root"
 D="$WORK/good"
 stub_nonroot "$D"
 
-OUT=$(cd "$D" && PATH="$D:$PATH" \
+OUT=$(cd "$D" && PATH="$D:$PATH" TUGPT_CHECK_HOST_TEST_SEAMS=1 \
   SSHD_T_CMD="$D/sshd -T" SS_CMD="$D/ss" DOCKER_CMD="$D/docker" \
   DOCKER_PS_CMD="$D/docker ps" SYSTEMCTL_CMD="$D/systemctl" UFW_CMD="$D/ufw" \
   ID_CMD="$D/id" STAT_CMD="$D/stat" \
@@ -348,6 +348,32 @@ assert_has 'skip  firewall             ufw status needs root'
 assert_has 'WARN  ssh                  reading config text, not the effective config'
 assert_has "WARN  ssh.password         PasswordAuthentication not determined - sshd's own default is yes"
 assert_lacks 'ok    ssh.password'
+
+# =============================================================================
+# Case: hostile inherited environment, WITHOUT the test opt-in (F2).
+# An "evil" DOCKER_CMD / ID_CMD that records its own invocation, plus
+# seam paths pointing at the passing fixtures. In real-use mode the
+# script must ignore all of it: the evil binaries never run and no
+# "test seams enabled" warning appears. (The run will report skips and
+# failures against the real host layout — that is expected; what is
+# asserted is only that the inherited seams were not honoured.)
+CASE="hostile-inheritance"
+D="$WORK/evil"; mkdir -p "$D"
+stub "$D/evil-docker" "printf 'evil docker invoked: %s\\n' \"\$*\" >> \"$D/evil.log\""
+stub "$D/evil-id" "printf 'evil id invoked\\n' >> \"$D/evil.log\"; echo 0"
+rm -f "$D/evil.log"
+
+OUT=$(DOCKER_CMD="$D/evil-docker" DOCKER_PS_CMD="$D/evil-docker ps" \
+  ID_CMD="$D/evil-id" SSHD_T_CMD="$D/evil-docker -T" \
+  ENV_DIR="$WORK/good/etc-tugpt" REPO_DIR="$WORK/good" \
+  sh "$SUT" 2>&1); RC=$?
+
+if [ -e "$D/evil.log" ]; then
+  fail "inherited command seams were executed in real-use mode"
+else
+  pass
+fi
+assert_lacks 'test seams enabled'
 
 # =============================================================================
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"

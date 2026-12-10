@@ -38,8 +38,43 @@
 #                  restart "no", attached to exactly the
 #                  staging-broker-int network (never staging-edge,
 #                  never the production `tugpt` network)
-#   caddy-validate the checkout's Caddyfile validates under the caddy
-#                  image, with production's TUGPT_DOMAIN
+#   resource-limits EVERY service in the merged render — active or
+#                  profile-gated — carries cpu, memory and pids limits
+#                  with POSITIVE values, so nothing staging can start
+#                  is unbounded (§14.5). The values are validated, not
+#                  just the keys: pids_limit -1 and cpus/memory "0"
+#                  are Compose's spellings of *unlimited* and fail
+#                  exactly like a missing key (review finding F1).
+#                  Only deploy.resources.limits count: reservations
+#                  render at the same indents but bound nothing, and
+#                  are ignored entirely (F1 residual).
+#   network-isolation every ACTIVE (non-profile-gated) service joins
+#                  only staging-scoped networks (staging-edge, the
+#                  project default, or a *-internal network) — never
+#                  the production `tugpt` network (§14.6). One explicit
+#                  exception: staging-broker-int, the broker-internal
+#                  network from the broker amendment (internal: true,
+#                  members web + credential-broker only), whose name
+#                  predates the *-internal convention and is pinned
+#                  verbatim by the broker-single-instance check above;
+#                  it is allowlisted in the check below for the web and
+#                  credential-broker services ONLY — any other service
+#                  found on it is a violation (review finding F5).
+#   mount-isolation every ACTIVE service's bind mounts and env files
+#                  stay out of production and host-critical paths
+#                  (/etc/tugpt, /etc/tugpt-staging, /srv/tugpt-staging,
+#                  the deploy definitions directory, the Docker socket,
+#                  /, /root, /home) (§14.6, review finding F6). Both
+#                  rendered env_file shapes are captured — the plain
+#                  string item and the long form, whose path sits on
+#                  the list dash line (F6 residual).
+#                  Profile-gated services are inert — they cannot
+#                  start — and become subject to all three checks the
+#                  moment their gate is removed.
+#   caddy-validate the Caddyfile under validation (the installed
+#                  definitions' when the mechanism invokes this script;
+#                  the checkout's own otherwise) validates under the
+#                  caddy image, with production's TUGPT_DOMAIN
 #
 # Usage (on the host, from the staging checkout, as root):
 #
@@ -84,6 +119,28 @@ else
     STAGING_ENV_FILE=/etc/tugpt-staging/web.env
     PROD_ENV_FILE=/etc/tugpt/web.env
     CHECKOUT_DIR=$(cd "$(dirname "$0")/.." && pwd)
+fi
+
+# --- definitions under validation (F3) -------------------------------------------
+# The semantic checks below must validate the definitions the deploy
+# mechanism actually EXECUTES — the installed, manifest-covered files
+# in the deploy config directory — not merely this checkout's copies:
+# the two artifact sets are produced by independent operator acts (the
+# installer's pinned commit vs the allowlist) and can legitimately
+# diverge, and a gate that certifies the artifact that is NOT executed
+# certifies nothing. The mechanism names the installed definitions via
+# TUGPT_STAGING_DEFINITIONS_DIR when it invokes this script (under a
+# scrubbed environment, F2, so the value is the mechanism's own).
+# Standalone runbook use leaves it unset and validates the checkout's
+# own files, as before.
+if [ -n "${TUGPT_STAGING_DEFINITIONS_DIR:-}" ]; then
+    COMPOSE_BASE_FILE=$TUGPT_STAGING_DEFINITIONS_DIR/docker-compose.yml
+    COMPOSE_STAGING_FILE=$TUGPT_STAGING_DEFINITIONS_DIR/docker-compose.staging.yml
+    CADDYFILE_PATH=$TUGPT_STAGING_DEFINITIONS_DIR/Caddyfile
+else
+    COMPOSE_BASE_FILE=$CHECKOUT_DIR/docker-compose.yml
+    COMPOSE_STAGING_FILE=$CHECKOUT_DIR/docker-compose.staging.yml
+    CADDYFILE_PATH=$CHECKOUT_DIR/deploy/caddy/Caddyfile
 fi
 
 fails=0
@@ -144,14 +201,22 @@ else
 fi
 
 # --- compose-render --------------------------------------------------------------
+# --project-directory pins the checkout (the release, when the mechanism
+# invokes this script) as the project directory — the same invocation
+# shape the mechanism's compose() executes with — while the -f files
+# are the DEFINITIONS under validation (F3). --env-file supplies the
+# interpolation the base file's ${NEXT_PUBLIC_*:?} guards require (F7):
+# the values are read by the Compose client for interpolation only and
+# are never printed by this script; without a source for them the
+# render itself fails, closed.
 rendered=$(
-    cd "$CHECKOUT_DIR" || exit 1
     # shellcheck disable=SC2086
-    $DOCKER_CMD compose -p tugpt-staging \
-        -f docker-compose.yml -f docker-compose.staging.yml config 2>/dev/null
+    $DOCKER_CMD compose --project-directory "$CHECKOUT_DIR" -p tugpt-staging \
+        --env-file "$STAGING_ENV_FILE" \
+        -f "$COMPOSE_BASE_FILE" -f "$COMPOSE_STAGING_FILE" config 2>/dev/null
 ) || rendered=""
 if [ -z "$rendered" ]; then
-    fail compose-render "docker compose config did not render; run it by hand in $CHECKOUT_DIR and read the error"
+    fail compose-render "docker compose config did not render; run it by hand against $COMPOSE_BASE_FILE + $COMPOSE_STAGING_FILE and read the error"
 else
     # The web service's block: from its two-space key to the next one.
     web_block=$(printf '%s\n' "$rendered" | awk '
@@ -261,6 +326,176 @@ else
     [ "$broker_fails" = "0" ] && pass broker-single-instance
 fi
 
+# --- service isolation & limits (§14.5/§14.6) --------------------------------------
+# Two awk passes over the rendered config: the first summarises each
+# service (gate state, limit flags, networks, host-path sources), the
+# second turns the summary into violations. Evaluating in awk keeps
+# the verdicts in one place and out of POSIX sh's pipeline subshells.
+# Network allowlist note: alongside staging-edge, the project default
+# and *-internal networks, the network-isolation verdict explicitly
+# allows staging-broker-int — the broker-internal network (internal:
+# true; members web + credential-broker only) whose name predates the
+# *-internal convention and is pinned verbatim by the
+# broker-single-instance check above. The exception is scoped to those
+# two member services (F5): any other service on that network is a
+# violation. Allowlisting the exact name for exactly its members
+# preserves the isolation property (no production network, nothing
+# else) without renaming a network other checks and the Compose file
+# already depend on.
+if [ -z "$rendered" ]; then
+    fail resource-limits "no rendered config to inspect"
+    fail network-isolation "no rendered config to inspect"
+    fail mount-isolation "no rendered config to inspect"
+else
+    svc_summary=$(printf '%s\n' "$rendered" | awk '
+        function trimq(v) { gsub(/"/, "", v); sub(/^[ ]+/, "", v); sub(/[ ]+$/, "", v); return v }
+        # A limit only bounds a service if its VALUE is a positive
+        # quantity: pids_limit -1 is Compose unlimited, and a cpus or
+        # memory of 0 (or a value that does not parse as a quantity at
+        # all) bounds nothing. Presence of the key proves nothing (F1).
+        function pos_num(v) { v = trimq(v); return (v ~ /^-?[0-9]+(\.[0-9]+)?$/) && (v + 0) > 0 }
+        function pos_mem(v) {
+            v = trimq(v)
+            if (v ~ /^[0-9]+$/) return (v + 0) > 0
+            if (v ~ /^[0-9]+(\.[0-9]+)?[kKmMgG][bB]?$/) { sub(/[kKmMgG][bB]?$/, "", v); return (v + 0) > 0 }
+            return 0
+        }
+        function pos_pids(v) { v = trimq(v); return (v ~ /^[0-9]+$/) && (v + 0) > 0 }
+        function flush() {
+            if (name == "") return
+            printf "SVC %s gated=%d %d:%d:%s %d:%d:%s %d:%d:%s nets=%s\n", name, gated, \
+                (cpusv != ""), pos_num(cpusv), (cpusv == "" ? "-" : cpusv), \
+                (memv != ""), pos_mem(memv), (memv == "" ? "-" : memv), \
+                (pidsv != ""), pos_pids(pidsv), (pidsv == "" ? "-" : pidsv), \
+                (nets == "" ? "-" : nets)
+            name = ""; gated = 0; cpusv = ""; memv = ""; pidsv = ""; nets = ""; in_nets = 0; in_prof = 0; in_dep = 0; in_res = 0; in_lim = 0
+        }
+        /^services:/ { in_svc = 1; next }
+        /^[^ ]/ { if (in_svc) { flush(); in_svc = 0 } }
+        in_svc && /^  [^ ]/ {
+            flush()
+            name = $0; sub(/^  /, "", name); sub(/:$/, "", name)
+            next
+        }
+        in_svc && name != "" {
+            if ($0 ~ /^    profiles:/) { in_prof = 1; in_nets = 0; in_dep = 0; in_res = 0; in_lim = 0; next }
+            if ($0 ~ /^    networks:/) { in_nets = 1; in_prof = 0; in_dep = 0; in_res = 0; in_lim = 0; next }
+            if ($0 ~ /^    [^ ]/) { in_nets = 0; in_prof = 0; in_dep = ($0 ~ /^    deploy:$/); in_res = 0; in_lim = 0 }
+            # Only deploy.resources.limits bound a service.
+            # deploy.resources.reservations render at the same indents
+            # and bound nothing, so the limits subsection is tracked
+            # explicitly and cpus/memory are captured only inside it —
+            # a reservations value must never be read as a limit, in
+            # either direction (F1 residual: a reservations-only
+            # service, and a zero limit masked by a positive
+            # reservation, both passed a subsection-blind capture).
+            if (in_dep && $0 ~ /^      [^ ]/) { in_res = ($0 ~ /^      resources:$/); in_lim = 0 }
+            if (in_res && $0 ~ /^        [^ ]/) in_lim = ($0 ~ /^        limits:$/)
+            if (in_prof && $0 ~ /^      - /) gated = 1
+            if (in_nets && $0 ~ /^      [^ ]/) {
+                k = $0; sub(/^      /, "", k); sub(/:.*/, "", k)
+                nets = (nets == "" ? k : nets "," k)
+            }
+            if (in_lim && $0 ~ /^          cpus:/) cpusv = $NF
+            if (in_lim && $0 ~ /^          memory:/) memv = $NF
+            if ($0 ~ /^    pids_limit:/) pidsv = $NF
+            if ($0 ~ /^        source: /) {
+                v = $0; sub(/^        source: /, "", v); gsub(/"/, "", v)
+                printf "SRC %s %s\n", name, v
+            }
+            if ($0 ~ /^        path: \//) {
+                v = $0; sub(/^        path: /, "", v); gsub(/"/, "", v)
+                printf "SRC %s %s\n", name, v
+            }
+            # Compose renders a list-of-mappings entry with its first
+            # key on the dash line: env_file long form renders as
+            # "      - path: /abs/path" (path is its first key),
+            # which neither the continuation pattern above nor
+            # the plain "- /" pattern below can see (F6 residual).
+            # A volume entry whose source lands on the dash line has
+            # the same shape; capture both so every host-path source
+            # reaches the mount-isolation denylist.
+            if ($0 ~ /^      - path: \//) {
+                v = $0; sub(/^      - path: /, "", v); gsub(/"/, "", v)
+                printf "SRC %s %s\n", name, v
+            }
+            if ($0 ~ /^      - source: \//) {
+                v = $0; sub(/^      - source: /, "", v); gsub(/"/, "", v)
+                printf "SRC %s %s\n", name, v
+            }
+            if ($0 ~ /^      - \//) {
+                v = $0; sub(/^      - /, "", v); sub(/:.*/, "", v); gsub(/"/, "", v)
+                printf "SRC %s %s\n", name, v
+            }
+        }
+        END { if (in_svc) flush() }
+    ')
+    violations=$(printf '%s\n' "$svc_summary" | awk '
+        $1 == "SVC" {
+            gated[$2] = ($3 == "gated=1")
+            # Limit fields are present:valid:raw triples (F1): a key
+            # that is present but non-positive is an UNBOUNDED service
+            # wearing a limit costume, and is reported as such, not as
+            # a missing key.
+            split($4, cp, ":"); split($5, mm, ":"); split($6, pp, ":")
+            miss = ""; bad = ""
+            if (cp[1] == 0) miss = miss "cpus "; else if (cp[2] == 0) bad = bad "cpus=" cp[3] " "
+            if (mm[1] == 0) miss = miss "memory "; else if (mm[2] == 0) bad = bad "memory=" mm[3] " "
+            if (pp[1] == 0) miss = miss "pids_limit"; else if (pp[2] == 0) bad = bad "pids_limit=" pp[3]
+            if (miss != "") printf "VIOLATION resource-limits service %s lacks limits: %s\n", $2, miss
+            if (bad != "") printf "VIOLATION resource-limits service %s has non-positive (unbounded) limits: %s\n", $2, bad
+            if (!gated[$2]) {
+                nets = $7; sub(/^nets=/, "", nets)
+                if (nets != "-") {
+                    n = split(nets, parts, ",")
+                    for (i = 1; i <= n; i++) {
+                        net = parts[i]
+                        if (net == "staging-edge" || net == "default" || net ~ /-internal$/) continue
+                        # staging-broker-int is members-only (F5): the
+                        # broker-internal network is allowlisted for
+                        # exactly the two services the design puts on
+                        # it, never for an arbitrary service.
+                        if (net == "staging-broker-int" && ($2 == "web" || $2 == "credential-broker")) continue
+                        printf "VIOLATION network-isolation service %s joins network %s (allowed: staging-edge, default, *-internal; staging-broker-int for web and credential-broker only)\n", $2, net
+                    }
+                }
+            }
+        }
+        $1 == "SRC" { count[$2]++; paths[$2, count[$2]] = $3 }
+        END {
+            for (svc in count) {
+                if (gated[svc]) continue
+                for (i = 1; i <= count[svc]; i++) {
+                    p = paths[svc, i]
+                    if (p == "/var/run/docker.sock" || p == "/run/docker.sock" || p == "/" || \
+                        p == "/etc/tugpt" || p ~ /^\/etc\/tugpt\// || \
+                        p == "/etc/tugpt-staging" || p ~ /^\/etc\/tugpt-staging\// || \
+                        p == "/srv/tugpt-staging" || p ~ /^\/srv\/tugpt-staging\// || \
+                        p == "/root" || p ~ /^\/root\// || \
+                        p == "/home" || p ~ /^\/home\// || \
+                        p == "/etc/tugpt-staging-deploy" || p ~ /^\/etc\/tugpt-staging-deploy\//) {
+                        printf "VIOLATION mount-isolation service %s mounts forbidden host path %s\n", svc, p
+                    }
+                }
+            }
+        }
+    ')
+    if ! printf '%s\n' "$svc_summary" | grep -q '^SVC '; then
+        fail resource-limits "rendered config contains no services"
+        fail network-isolation "rendered config contains no services"
+        fail mount-isolation "rendered config contains no services"
+    else
+        for chk in resource-limits network-isolation mount-isolation; do
+            msgs=$(printf '%s\n' "$violations" | grep "^VIOLATION $chk " | sed "s/^VIOLATION $chk //" | tr '\n' ';' | sed 's/;$//')
+            if [ -n "$msgs" ]; then
+                fail "$chk" "$msgs"
+            else
+                pass "$chk"
+            fi
+        done
+    fi
+fi
+
 # --- caddy-validate ---------------------------------------------------------------
 # Fail-closed like env-isolation: without the production env file
 # there is no TUGPT_DOMAIN to validate under, and an empty domain is
@@ -275,7 +510,7 @@ else
         # Word-splitting of $DOCKER_CMD is the documented test seam.
         # shellcheck disable=SC2086
         if $DOCKER_CMD run --rm -e "TUGPT_DOMAIN=$domain" \
-            -v "$CHECKOUT_DIR/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "$CADDYFILE_PATH:/etc/caddy/Caddyfile:ro" \
             caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
             pass caddy-validate
         else
