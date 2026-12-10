@@ -54,7 +54,7 @@ export function ChatView({ models: configured, canApprove = false, firstName = n
 
         {c.agentNotice && <p className={s.error} role="status">{c.agentNotice}</p>}
         {c.toolsUnavailable && <p role="status">{t('workspace.agent.toolsUnavailable')}</p>}
-        {c.error && <p className={s.error} role="alert">{c.error.text}{!c.recovery && c.draft.trim() && <>{' '}<button type="button" className={s.tool} disabled={c.busy || c.uploading || c.overLimit || c.agentBlocked || !c.model} onClick={() => void c.send()}>{t('workspace.chat.resendDraft')}</button></>}{c.error.connect && <> <Link href="/dashboard/connect">Open Connect</Link></>}{c.threadOpenFailed && <> <button type="button" className={s.tool} onClick={c.retryThread}>{t('workspace.tryAgain')}</button></>}</p>}
+        {c.error && <p className={s.error} role="alert">{c.error.text}{!c.recovery && c.draft.trim() && <>{' '}<button type="button" className={s.tool} disabled={c.busy || c.uploading || c.overLimit || c.agentBlocked || !c.model} onClick={() => void c.send()}>{t('workspace.chat.resendDraft')}</button></>}{c.error.connect && <> <Link href="/dashboard/connect">{t('chat.openConnect')}</Link></>}{c.threadOpenFailed && <> <button type="button" className={s.tool} onClick={c.retryThread}>{t('workspace.tryAgain')}</button></>}</p>}
         {c.recovery && <section className={`${s.error} ${s.recovery}`} aria-label={t('workspace.chat.recoveryTitle')}>
           <p role="status">{t('workspace.chat.recoveryNote')}</p><p>{t('workspace.chat.recoveryDurable')}</p>
           {c.recovery.metadataOnly ? <p>{t('workspace.chat.metadataOnly')}</p> : <details><summary>{t('workspace.chat.original')}</summary><p>{c.recovery.original}</p></details>}
@@ -64,7 +64,7 @@ export function ChatView({ models: configured, canApprove = false, firstName = n
         {!c.model && models.length > 0 && <p role="status">{t('workspace.chat.modelUnavailable')}</p>}
         {models.length === 0 && <p className={s.error} role="alert">{t('workspace.model.noneConfigured')}</p>}
 
-        <Composer draft={c.draft} attached={c.attached} matches={c.matches} pickerIndex={c.picker.index} showPicker={c.showPicker}
+        <Composer draft={c.draft} attached={c.attached} matches={c.matches} pickerIndex={c.picker.index} showPicker={c.showPicker} pickerQuery={c.picker.query} pickerTotal={c.capabilities?.length ?? 0}
           activeOption={c.activeOption} listId={c.listId} models={models} modelKey={c.modelKey} model={c.model} busy={c.busy}
           disabled={models.length === 0 || c.agentBlocked || !!c.recovery} agentLabel={c.agentLabel} inputRef={c.input} files={c.files} fileNotice={c.fileNotice} uploads={c.uploads} uploadCap={c.uploadCap} onRemoveUpload={c.removeUpload} onRetryUpload={c.retryUpload} length={c.length} overLimit={c.overLimit}
           hero={fresh} onDraft={c.onDraft} onKey={c.onKey} onChoose={c.choose} onDetach={c.detach} onModel={c.setModelKey} onApps={c.openApps}

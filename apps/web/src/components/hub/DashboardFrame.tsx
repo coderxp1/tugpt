@@ -10,6 +10,7 @@ import { stateLabel, type FeatureKey, type FeatureState } from '@/lib/hub/featur
 import s from './reference.module.css';
 import type { MessageKey } from '@/i18n/types';
 import { roleLabel } from '@/lib/team/roles';
+import { OrganizationSwitcher } from '@/components/shell/OrganizationSwitcher';
 
 type NavItem = { href: string; title: MessageKey; icon: ProductGlyph; feature?: FeatureKey };
 /** Every entry is a real page. Pages for features that are off explain why and who can switch them on. */
@@ -47,10 +48,12 @@ const tagged = (st: FeatureState | undefined) => st !== undefined && st !== 'ava
 export interface DashboardFrameProps {
   fullName?: string | null; email: string | null;
   organizationName?: string | null; role?: string | null;
+  /** The active organization's id, so the switcher can mark it current. */
+  organizationId?: string | null;
   features?: Partial<Record<FeatureKey, FeatureState>>;
   children: React.ReactNode; overview?: boolean;
 }
-export function DashboardFrame({ fullName = null, email, organizationName = null, role = null, features = {}, children, overview = false }: DashboardFrameProps) {
+export function DashboardFrame({ fullName = null, email, organizationName = null, role = null, organizationId = null, features = {}, children, overview = false }: DashboardFrameProps) {
   const t = useT();
   const pathname = usePathname() ?? '/dashboard';
   const current = destinations.find(m => pathname === m.href || pathname.startsWith(m.href + '/'));
@@ -111,6 +114,11 @@ export function DashboardFrame({ fullName = null, email, organizationName = null
           <span className={s.identity}><strong className={s.personName}>{displayName}</strong>{fullName && email && <small className={s.personEmail} title={email}>{email}</small>}{organizationName && <small className={s.personEmail} data-testid="active-org" title={organizationName}>{organizationName}{role ? ` · ${roleLabel(role, t)}` : ''}</small>}<small>{t('shell.profileSettings')}</small></span>
         </Link>
         <Link href="/auth/logout" prefetch={false} className={s.signOut}>{t('shell.signOut')} ↗</Link>
+        {organizationName && (
+          <div className={s.orgSwitch}>
+            <OrganizationSwitcher label={`${organizationName}${role ? ` · ${roleLabel(role, t)}` : ''}`} currentId={organizationId} />
+          </div>
+        )}
       </div>
     </aside>
     {open && <button className={s.backdrop} aria-label={t('shell.backdrop')} onClick={close} tabIndex={-1} />}

@@ -46,7 +46,14 @@ export default async function SettingsPage() {
             <dt>{t('settings.field.email')}</dt><dd>{session?.email ? <EmailText value={session.email} /> : t('settings.notAvailable')}</dd>
           </dl>
           <p className={s.muted}>{t('settings.profile.source')}</p>
-          <Link className={s.secondary} href="/auth/logout" prefetch={false}>{t('settings.signOut')}</Link>
+          {/* F-8: profile data is owned by the canonical TuGPT account, never
+              by a dashboard-local store — the only action offered here is the
+              path to that canonical surface (the same tugpt.pro account
+              handoff the sign-in flow uses). */}
+          <div className={s.actions}>
+            <a className={s.secondary} href="https://tugpt.pro/login.html?dashboard=1" data-testid="settings-profile-manage">{t('settings.profile.manage')}</a>
+            <Link className={s.secondary} href="/auth/logout" prefetch={false}>{t('settings.signOut')}</Link>
+          </div>
         </section>
         <section className={s.card} aria-labelledby="org-h" data-testid="settings-org">
           <h2 id="org-h">{t('settings.org.title')}</h2>
@@ -60,6 +67,7 @@ export default async function SettingsPage() {
           <div className={s.actions}><Link className={s.secondary} href="/dashboard/connect">{t('settings.org.manageConnections')}</Link></div>
           <h3 className={s.sub}>{t('settings.org.switch')}</h3>
           <OrganizationSwitcher label={t('settings.org.switchButton')} currentId={tenant?.organizationId ?? null} />
+          <div className={s.actions}><Link className={s.secondary} href="/dashboard/welcome">{t('settings.org.createAnother')}</Link></div>
         </section>
       </div>
       <LanguagePreference />

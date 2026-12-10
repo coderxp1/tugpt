@@ -43,11 +43,14 @@ export interface MentionPickerProps {
   /** Total apps known to Chat before filtering, to tell "no match" from "none at all". */
   /** Optional; defaults to matches.length. */
   total?: number;
+  /** Apps already attached to this chat (excluded from matches); with total,
+   * tells "everything is attached" apart from "none at all". Optional. */
+  attachedCount?: number;
   onChoose(c: Capability): void;
 }
 
 /** The @ listbox. Unusable apps stay visible with the reason, but cannot be chosen. */
-export function MentionPicker({ id, matches, activeIndex, modelCanUseTools, query = '', total, onChoose }: MentionPickerProps) {
+export function MentionPicker({ id, matches, activeIndex, modelCanUseTools, query = '', total, attachedCount, onChoose }: MentionPickerProps) {
   const t = useT();
   const blocks = matches.map((c) => pickerBlock(c, modelCanUseTools, t));
   const ready = blocks.filter((b) => b === null).length;
@@ -70,7 +73,10 @@ export function MentionPicker({ id, matches, activeIndex, modelCanUseTools, quer
       <ul id={id} role="listbox" aria-label={t('chat.picker.aria')} className={s.picker}>
         {matches.length === 0 && (
           <li className={s.pickerEmpty} role="presentation" data-testid="picker-empty">
-            {(total ?? matches.length) === 0 || query.trim() === '' ? t('chat.picker.noApps') : t('chat.picker.noMatch', { query: query.trim() })}{' '}
+            {(total ?? matches.length) === 0 ? t('chat.picker.noApps')
+              : query.trim() !== '' ? t('chat.picker.noMatch', { query: query.trim() })
+              : attachedCount !== undefined && attachedCount >= (total ?? 0) ? t('chat.picker.allAttached')
+              : t('chat.picker.noApps')}{' '}
             <Link href="/dashboard/connect">{t('chat.openConnect')}</Link>
           </li>
         )}

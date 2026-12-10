@@ -72,7 +72,7 @@ export async function POST(request: Request) {
 
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 120 || typeof body.slug !== 'string' || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(body.slug)) {
       return privateJson(
-        { error: 'Missing required fields: name and slug' },
+        { error: 'Missing required fields: name and slug', code: 'VALIDATION' },
         { status: 400 }
       );
     }
@@ -90,6 +90,13 @@ export async function POST(request: Request) {
 
     if (rpcError) {
       defaultLogger.error('Failed atomic organization creation RPC', rpcError, { requestId });
+      // The slug is the only user-chosen unique value in the creation RPC, so a
+      // Postgres unique violation (PostgREST surfaces it as code 23505) means
+      // the slug is taken. The onboarding form maps this code to a specific,
+      // fixable message instead of the generic failure below.
+      if ((rpcError as { code?: unknown }).code === '23505') {
+        return privateJson({ error: 'Organization slug is already taken', code: 'SLUG_TAKEN' }, { status: 409 });
+      }
       return privateJson({ error: 'Failed to create organization' }, { status: 400 });
     }
 

@@ -9,11 +9,13 @@ import { getRequestLocale } from '@/i18n/server';
 import { customerMcpEnabled } from '@/lib/connect-ui/flags.server';
 import { CHAT_MCP_EXECUTION_ENV } from '@/lib/chat/mcp';
 import { routeAvailability } from '@/lib/connect-ui/routes.server';
+import { CatalogueEmptyState } from '@/components/connect/CatalogueEmptyState';
 import { McpPanel } from '@/components/connect/McpPanel';
 import { PlatformCapabilities } from '@/components/connect/PlatformCapabilities';
 import { RecentActivity } from '@/components/connect/RecentActivity';
 import { OAuthBanner } from '@/components/connect/OAuthBanner';
 import { ProviderActions } from '@/components/connect/ProviderActions';
+import { CapabilityActions } from '@/components/connect/CapabilityActions';
 import { StatusFreshness } from '@/components/connect/StatusFreshness';
 import s from '@/components/connect/connect.module.css';
 
@@ -80,6 +82,9 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
           ))}
         </dl>
       </section>
+      {rows !== null && providers.length === 0 && (
+        <CatalogueEmptyState title={t('connect.empty.title')} body={t('connect.empty.body')} />
+      )}
       <ul className={s.grid}>
         {providers.map((p) => {
           const known = isConnectProvider(p.key) ? p.key : null;
@@ -98,6 +103,16 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
                   <li key={c.capabilityKey}>
                     <span>{capText(c)}{!hasRegisteredTool(c.capabilityKey, c.providerKey) && <em className={s.soon}> · {t('connect.provider.notInChatYet')}</em>}</span>
                     <small>{c.permissionClass === 'read' ? t('connect.perm.read') : t('connect.perm.changes')}</small>
+                    {known === 'microsoft' && (
+                      <CapabilityActions
+                        provider="microsoft"
+                        capabilityKey={c.capabilityKey}
+                        state={c.state}
+                        canManage={canManage}
+                        hasConnection={c.connectionId !== null || p.state === 'connected'}
+                        start={routes.microsoftStart}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>

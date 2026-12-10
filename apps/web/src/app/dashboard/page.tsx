@@ -11,6 +11,7 @@
  */
 
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import { createTranslator } from '@/i18n';
 import { getRequestLocale } from '@/i18n/server';
 import { getSessionContext } from '@/lib/tenant/server';
@@ -32,6 +33,9 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function DashboardHubPage() {
   const [session, locale] = await Promise.all([getSessionContext(), getRequestLocale()]);
+  // A signed-in person with no organization has nothing to hub over yet:
+  // send them to create one (F-4) instead of an empty hub.
+  if (session && !session.tenant) redirect('/dashboard/welcome');
   const t = createTranslator(locale);
 
   let signals: HubSignals = UNAVAILABLE_SIGNALS;
@@ -60,6 +64,7 @@ export default async function DashboardHubPage() {
   return (
     <ProductHub
       organizationName={session?.tenant?.organizationName ?? null}
+      organizationId={session?.tenant?.organizationId ?? null}
       fullName={session?.fullName ?? null}
       email={session?.email || null}
       role={role ? t.maybe(`hub.role.${role}`, role) : null}

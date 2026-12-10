@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useT } from '@/i18n/provider';
+import { OrganizationSwitcher } from '@/components/shell/OrganizationSwitcher';
+import { roleLabel } from '@/lib/team/roles';
 import { Icon } from './icons';
 import { useDismiss } from './useDismiss';
 import s from './workspace.module.css';
@@ -10,13 +12,17 @@ import s from './workspace.module.css';
 export interface ProfileMenuProps {
   readonly fullName: string | null;
   readonly email: string | null;
+  /** The active organization (from the session); when present, the menu carries the organization switcher. */
+  readonly organizationName?: string | null;
+  readonly organizationRole?: string | null;
+  readonly organizationId?: string | null;
 }
 
 /**
  * The signed-in person (never the organization's name, like the Dashboard) and their account
  * actions. A menu button: Enter/Space/ArrowUp open it, arrows move, Escape closes and returns focus.
  */
-export function ProfileMenu({ fullName, email }: ProfileMenuProps) {
+export function ProfileMenu({ fullName, email, organizationName = null, organizationRole = null, organizationId = null }: ProfileMenuProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -50,6 +56,14 @@ export function ProfileMenu({ fullName, email }: ProfileMenuProps) {
             <strong>{displayName}</strong>
             {email && email !== displayName && <small title={email}>{email}</small>}
           </div>
+          {organizationName && (
+            <div className={s.profileOrg} role="presentation">
+              <OrganizationSwitcher label={`${organizationName}${organizationRole ? ` · ${roleLabel(organizationRole, t)}` : ''}`} currentId={organizationId} />
+            </div>
+          )}
+          <Link role="menuitem" href="/dashboard/connect" prefetch={false} className={s.menuItem} onClick={() => setOpen(false)}>
+            <Icon name="plug" /><span>{t('chat.openConnect')}</span>
+          </Link>
           <Link role="menuitem" href="/dashboard/settings" prefetch={false} className={s.menuItem} onClick={() => setOpen(false)}>
             <Icon name="settings" /><span>{t('workspace.accountSettings')}</span>
           </Link>

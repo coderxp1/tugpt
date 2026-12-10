@@ -1,0 +1,7 @@
+.form{display:grid;gap:14px;max-width:520px}
+.form label{display:grid;gap:6px;font-size:13px;font-weight:700}
+.form input{font:inherit;font-weight:400;font-size:15px;border:1px solid #d7d7cf;border-radius:8px;padding:10px 12px;min-height:44px;background:#fff;color:#171715;width:100%;box-sizing:border-box}
+.form input:focus-visible{outline:3px solid #ffe436;outline-offset:1px;border-color:#171715}
+.form input[aria-invalid="true"]{border-color:#9b1c1c}
+.hint{color:#686963;font-size:12px;font-weight:400;margin:0}
+.fieldError{color:#9b1c1c;font-size:13px;font-weight:400;margin:0}

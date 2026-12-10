@@ -30,12 +30,18 @@ export async function GET(request: Request) {
 
     const adminClient = createAdminSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
     const redirectUri = `${publicAppOrigin(request)}${CONNECT_CALLBACK_PATH}`;
+    // The browser may name registry capabilities (?capability=<key>,
+    // repeatable) — never raw scopes. The flow resolves scopes from the
+    // registry and fails closed on an unknown key, which lands here as
+    // not_configured like every other start failure.
+    const capabilities = new URL(request.url).searchParams.getAll('capability');
     const result = await startMicrosoftConnectOAuth({
       db: adminClient,
       oauth: { client: adminClient, env: process.env },
       organizationId: tenant.organizationId,
       userId: user.id,
       redirectUri,
+      ...(capabilities.length > 0 ? { capabilities } : {}),
     });
 
     return NextResponse.redirect(result.url);

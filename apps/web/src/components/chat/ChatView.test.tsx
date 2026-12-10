@@ -162,6 +162,39 @@ describe('ChatView integrations', () => {
     expect(screen.getByLabelText('Attached apps').textContent).toContain('Google');
   });
 
+  it('when every app is already attached, the empty picker says so instead of claiming there are no apps', async () => {
+    fetchMock = withCaps([cap({})]); vi.stubGlobal('fetch', fetchMock);
+    renderChat({ models: verified });
+    await new Promise((r) => setTimeout(r, 0));
+    const list = await openPicker();
+    fireEvent.mouseDown(list.querySelector('[role="option"]')!);
+    expect(screen.getByLabelText('Attached apps').textContent).toContain('Google');
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: '@' } });
+    await screen.findByRole('listbox');
+    expect(screen.getByTestId('picker-empty').textContent).toContain('already attached to this chat');
+  });
+
+  it('a filter with no match says what had no match, not that the org has no apps', async () => {
+    fetchMock = withCaps([cap({})]); vi.stubGlobal('fetch', fetchMock);
+    renderChat({ models: verified });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: '@zzz' } });
+    await screen.findByRole('listbox');
+    expect(screen.getByTestId('picker-empty').textContent).toContain('No apps match “zzz”.');
+  });
+
+  it('with no apps at all, the empty picker says so even when a filter is typed', async () => {
+    fetchMock = withCaps([]); vi.stubGlobal('fetch', fetchMock);
+    renderChat({ models: verified });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: '@zzz' } });
+    await screen.findByRole('listbox');
+    expect(screen.getByTestId('picker-empty').textContent).toContain('no apps for Chat yet');
+  });
+
   it('turns a 409 into a clear message with a link to Connect, and keeps the draft', async () => {
     fetchMock = withCaps([], () => Promise.resolve(new Response(JSON.stringify({ error: 'An attached integration is not connected' }), { status: 409 })));
     vi.stubGlobal('fetch', fetchMock);

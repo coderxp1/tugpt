@@ -37,9 +37,26 @@ vi.mock('@/lib/supabase/server', () => ({
   ),
 }));
 
+// The service's explicit-limits guard reads media_quotas through the
+// admin client; the default mock has a row for the org so submissions
+// proceed (guard behaviour itself is covered in service.test.ts).
+const mockAdminFrom = vi.fn((table: string) => {
+  if (table !== 'media_quotas') {
+    throw new Error(`unexpected admin table read: ${table}`);
+  }
+  const chain: Record<string, unknown> = {};
+  chain.select = vi.fn().mockReturnValue(chain);
+  chain.eq = vi.fn().mockReturnValue(chain);
+  chain.maybeSingle = vi
+    .fn()
+    .mockResolvedValue({ data: { organization_id: ORG_ID }, error: null });
+  return chain;
+});
+
 vi.mock('@tugpt/database', () => ({
   createAdminSupabaseClient: vi.fn(() => ({
     rpc: mockAdminRpc,
+    from: mockAdminFrom,
     storage: { from: vi.fn(() => ({ createSignedUrl: mockCreateSignedUrl })) },
   })),
 }));
