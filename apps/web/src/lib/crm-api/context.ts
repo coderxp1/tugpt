@@ -233,6 +233,19 @@ export function parseExpectedClose(value: unknown): { value: string | null } | {
   return { value: parsed.value };
 }
 
+/**
+ * Sanitize a free-text search term for a PostgREST `ilike` `.or()`
+ * filter: the characters that are syntax inside the filter string are
+ * replaced with spaces, so a customer typing "%" or "a,b" searches for
+ * text instead of rewriting the query. Shared by the CRM API list
+ * search and the crm.search_contacts agent tool, so the human surface
+ * and the agent surface search the same way. Returns '' when nothing
+ * searchable remains — callers treat that as "no search".
+ */
+export function sanitizeSearchPattern(raw: string): string {
+  return raw.replace(/[%_,()\\"]/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
 /** Personalized/error responses must never enter a shared response cache. */
 export function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);

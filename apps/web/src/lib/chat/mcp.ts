@@ -46,6 +46,7 @@ import { customerMcpEnabled } from '../connect-ui/flags.server';
 type SupabaseClient = Parameters<typeof listActiveMcpTools>[0];
 import { createEgressMcpFetch, EGRESS_PROXY_ENV, parseEgressProxy } from './mcp-egress';
 import type { CapabilityRow, ChatDb } from './store';
+import { createCrmTools, crmToolReaderFor } from '@/lib/crm-api/tools';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type PermissionClass = 'read' | 'write' | 'irreversible' | 'financial';
@@ -205,13 +206,28 @@ export async function verifyMcpTool(db: ChatDb, orgId: string, entry: Pick<McpTo
 }
 
 /**
+ * The per-request builtins: the static calendar tools plus the CRM
+ * tools. CRM tools cannot be static — each instance carries a reader
+ * bound to THIS request's organization, read on the caller's own
+ * client (crmToolReaderFor) — so they are constructed here, the one
+ * place that knows both the client and the org. Their presence in the
+ * registry is not reachability: a crm.* row reaches a tool only when
+ * list_chat_capabilities reports it 'connected', which needs the
+ * provider's availability flip (a platform decision), the org's
+ * synthetic connection and a permissive org policy.
+ */
+function perRequestBuiltins(db: ChatDb, orgId: string): ConnectTool<never>[] {
+  return [...createBuiltInCalendarTools(), ...createCrmTools(crmToolReaderFor(asSupabase(db), orgId))];
+}
+
+/**
  * Registry for one request: built-in tools plus, when the gate is open, the
  * organization's runnable MCP tools bound to their endpoint and the
  * proxy-only fetch.
  */
 export async function loadChatToolRegistry(db: ChatDb, orgId: string, deps: McpDeps = {}): Promise<ChatToolRegistry> {
   const env = deps.env ?? process.env;
-  const builtins = createBuiltInCalendarTools();
+  const builtins = perRequestBuiltins(db, orgId);
   const audit = deps.audit === undefined ? (deps.serviceDb ? createMcpAuditSink(deps.serviceDb) : null) : deps.audit;
   const gate = mcpGate(env, audit);
   if (!gate.open || !audit) return makeRegistry(builtins, [], gate);

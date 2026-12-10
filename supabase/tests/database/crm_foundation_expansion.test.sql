@@ -7,10 +7,14 @@
 -- The claims that carry this file:
 --
 --   REGISTERED, NOT ENABLED (S1-S3). The crm.* capability keys exist
---   in integration_capabilities as read-class, and NOTHING maps them
---   to a provider: no organization can attach them, and an agent
---   configured with them resolves them as not_available. Enablement
---   is a future, deliberate migration.
+--   in integration_capabilities as read-class. At this migration
+--   nothing mapped them to a provider; migration 20261129000013 has
+--   since added the first-party provider and the mappings, with the
+--   provider's is_available still false — so the claim these
+--   assertions carry is unchanged in substance: no organization can
+--   attach them, and an agent configured with them resolves them as
+--   not_available. The enablement mechanics themselves are proven by
+--   crm_first_party_enablement.test.sql.
 --
 --   TENANCY IS STRUCTURAL (T1-T5). Every new link is a composite
 --   foreign key, so a contact, deal or activity naming another
@@ -78,20 +82,20 @@ INSERT INTO public.deals (id, organization_id, contact_id, title, stage) VALUES
 
 SELECT is(
   (SELECT count(*)::int FROM public.integration_capabilities WHERE key LIKE 'crm.%'),
-  2,
-  'S1: both crm.* capability keys are registered');
+  5,
+  'S1: the five crm.* capability keys are registered (two here, three by 20261129000013)');
 
 SELECT is(
   (SELECT count(*)::int FROM public.integration_capabilities
     WHERE key LIKE 'crm.%' AND permission_class = 'read'),
-  2,
-  'S2: both crm.* capabilities are read-class');
+  5,
+  'S2: all five crm.* capabilities are read-class');
 
 SELECT is(
-  (SELECT count(*)::int FROM public.integration_provider_capabilities WHERE capability_key LIKE 'crm.%')
-  + (SELECT count(*)::int FROM public.integration_providers WHERE key = 'tugpt_crm'),
+  (SELECT count(*)::int FROM public.integration_providers
+    WHERE key = 'tugpt_crm' AND is_available),
   0,
-  'S3: no provider mapping and no tugpt_crm provider row — registered, enabled for no organization');
+  'S3: the first-party provider exists (20261129000013) but is not available — enabled for no organization');
 
 -- --- T: tenancy is structural --------------------------------------------------
 

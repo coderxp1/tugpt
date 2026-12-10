@@ -442,6 +442,42 @@ const ROUTES: RouteExpectation[] = [
     why: 'FAQ management. The proxy is the only gate on the page shell; the data operations go through the knowledge API, whose authorization is the knowledge_entries RLS policy set.',
   },
   {
+    path: '/dashboard/crm',
+    kind: 'page',
+    type: 'protected',
+    why: 'Native CRM overview. The proxy gates the shell; the section layout additionally enforces the first-party availability gate (tugpt_crm capability state) before any page renders, and the data operations go through the CRM API under its RLS policy set.',
+  },
+  {
+    path: '/dashboard/crm/contacts',
+    kind: 'page',
+    type: 'protected',
+    why: 'CRM contact list. Same gates as the CRM overview: proxy on the shell, availability gate in the section layout, CRM API + RLS for the data.',
+  },
+  {
+    path: '/dashboard/crm/contacts/[contactId]',
+    kind: 'page',
+    type: 'protected',
+    why: 'CRM contact detail (notes, activity, deals). Same gates as the CRM overview; a cross-organization id answers 404 from the API, same as a missing contact.',
+  },
+  {
+    path: '/dashboard/crm/companies',
+    kind: 'page',
+    type: 'protected',
+    why: 'CRM company list and create. Same gates as the CRM overview; creation is owner/admin by the companies RLS policy.',
+  },
+  {
+    path: '/dashboard/crm/companies/[companyId]',
+    kind: 'page',
+    type: 'protected',
+    why: 'CRM company detail with the activity rollup. Same gates as the CRM overview; a cross-organization id answers 404 from the API, same as a missing company.',
+  },
+  {
+    path: '/dashboard/crm/pipeline',
+    kind: 'page',
+    type: 'protected',
+    why: 'CRM sales pipeline board. Same gates as the CRM overview; stage changes are owner/admin by the deals RLS policy.',
+  },
+  {
     path: '/api/v1/knowledge',
     kind: 'api',
     type: 'public',
