@@ -64,11 +64,22 @@ const ALLOWED_TS = new Map<string, string>([
     'Names the flag key (GOOGLE_FREEBUSY_FLAG_KEY) and the table the flag row lives in so the composition root knows which flag to gate. The provider queries nothing; it receives `enabled` from its caller.',
   ],
   [
+    'apps/web/src/lib/whatsapp-inbound-gate.ts',
+    'Names the table only in prose explaining why it is never queried from here. The module performs no query against it: it resolves a connection\u2019s organization from whatsapp_connections and takes the per-organization answer solely from the is_feature_enabled RPC — which is the behaviour this guard exists to require.',
+  ],
+  [
     'apps/worker/src/e2e/milestone1.ts',
     'E2E harness. Arms the global row and an org row as test setup, then restores ' +
       'them on teardown. It also calls is_feature_enabled to assert the resolved ' +
       'answer rather than inferring it from the rows it just wrote — which is the ' +
       'behaviour this guard exists to require.',
+  ],
+  [
+    'apps/worker/src/e2e/media-e2e.ts',
+    'E2E harness. Enables the media_generation flag for two throwaway test orgs ' +
+      'as setup (torn down afterwards). It never reads the flag to authorize: ' +
+      'submission goes through submit_media_job, which calls is_feature_enabled ' +
+      'itself, and retrieval is gated by the org-scoped job read.',
   ],
 ]);
 

@@ -9,13 +9,21 @@ import { WhatsAppSendError, type WhatsAppSender } from './whatsapp-send';
  * archive) recorded.
  *
  * THE GATE. Before anything is claimed, the `whatsapp_integration`
- * kill switch is consulted through @tugpt/feature-flags — the same
- * service the WhatsApp webhook route consults. The switch is
+ * kill switch is consulted through @tugpt/feature-flags. The switch is
  * hardcoded `false` (ADR-010 amendment 2: enabling outbound WhatsApp
  * is an owner decision, made in code, not an engineering one). While
  * it is off this worker claims nothing and sends nothing. The test
  * seam on FeatureFlagService is how the fixture tests below the line
  * exercise the enabled path; production code never calls setFlag.
+ *
+ * This is the ONLY gate this worker consults, and that is a load-bearing
+ * property since the 2026-12-09 gate separation: inbound WhatsApp is
+ * governed by the per-organization database flag `whatsapp_inbound`,
+ * and no database flag — including that one — is read anywhere on the
+ * outbound path, so enabling inbound for an organization cannot, by any
+ * configuration, arm this worker. (The webhook route no longer reads
+ * the kill switch either; the switch is outbound-only now, which is
+ * what its own documentation always said it was for.)
  *
  * FAILURE SEMANTICS
  *   - Meta 4xx (permanent): archive as OUTBOUND_PROVIDER_REJECTED on

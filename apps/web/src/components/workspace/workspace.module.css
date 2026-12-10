@@ -63,6 +63,7 @@
 .identity small{color:var(--muted)}
 .profileMenu{position:absolute;left:0;right:0;bottom:calc(100% + 6px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px #17171526;padding:6px;display:grid;gap:2px;z-index:60}
 .profileHead{display:grid;padding:8px 10px 10px;border-bottom:1px solid #efede5;margin-bottom:4px;font-size:13px;min-width:0}
+.profileOrg{padding:6px 10px 10px;border-bottom:1px solid #efede5;margin-bottom:4px}
 .profileHead strong,.profileHead small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .profileHead small{color:var(--muted)}
 .menuItem{display:flex;align-items:center;gap:10px;min-height:38px;padding:0 10px;border-radius:8px;font-size:13.5px;color:#2b2b28}

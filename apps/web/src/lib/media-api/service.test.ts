@@ -4,10 +4,22 @@ import type { TypedSupabaseClient } from '@tugpt/database';
 
 const mockAdminRpc = vi.fn();
 const mockCreateSignedUrl = vi.fn();
+const mockQuotasMaybeSingle = vi.fn();
+const mockQuotasEq = vi.fn();
 
 function createAdminClient() {
+  // The service reads media_quotas through the admin client (the
+  // explicit-limits guard in submitMediaJob). Default: a row exists.
+  const quotasChain: Record<string, unknown> = {};
+  quotasChain.select = vi.fn().mockReturnValue(quotasChain);
+  quotasChain.eq = mockQuotasEq.mockReturnValue(quotasChain);
+  quotasChain.maybeSingle = mockQuotasMaybeSingle;
   return {
     rpc: mockAdminRpc,
+    from: vi.fn((table: string) => {
+      if (table === 'media_quotas') return quotasChain;
+      throw new Error(`unexpected admin table read: ${table}`);
+    }),
     storage: { from: vi.fn(() => ({ createSignedUrl: mockCreateSignedUrl })) },
   } as unknown as TypedSupabaseClient;
 }
@@ -56,6 +68,12 @@ const JOB_ROW = {
 describe('MediaApiService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Default state for the explicit-limits guard: org-1 has a
+    // media_quotas row, so submissions proceed to the RPC.
+    mockQuotasMaybeSingle.mockResolvedValue({
+      data: { organization_id: 'org-1' },
+      error: null,
+    });
   });
 
   describe('submitMediaJob', () => {
@@ -171,6 +189,103 @@ describe('MediaApiService', () => {
         service.submitMediaJob('org-1', 'user-1', { kind: 'image', prompt: 'x' })
       ).rejects.toEqual(quotaError);
       expect(mockAdminRpc).toHaveBeenCalledTimes(1);
+    });
+
+    it('L1: checks for an explicit media_quotas row, scoped to the org, before submitting', async () => {
+      const { client } = createUserClient({
+        singleResult: { data: JOB_ROW, error: null },
+      });
+      mockAdminRpc.mockResolvedValueOnce({
+        data: [{ job_id: 'job-1', already_exists: false, pgmq_msg_id: 7 }],
+        error: null,
+      });
+
+      const service = new MediaApiService(client, createAdminClient());
+      await service.submitMediaJob('org-1', 'user-1', { kind: 'image', prompt: 'x' });
+
+      expect(mockQuotasEq).toHaveBeenCalledWith('organization_id', 'org-1');
+      expect(mockAdminRpc).toHaveBeenCalledTimes(1);
+    });
+
+    it('L2: refuses submission when the org has no media_quotas row (missing row = unlimited in the schema)', async () => {
+      const { client } = createUserClient();
+      mockQuotasMaybeSingle.mockResolvedValue({ data: null, error: null });
+
+      const service = new MediaApiService(client, createAdminClient());
+      await expect(
+        service.submitMediaJob('org-1', 'user-1', { kind: 'image', prompt: 'x' })
+      ).rejects.toMatchObject({ code: 'P3M10' });
+      // Fail closed BEFORE the atomic RPC: check_media_quota would read
+      // the missing row as "no caps", so the RPC must never run.
+      expect(mockAdminRpc).not.toHaveBeenCalled();
+    });
+
+    it('L3: refuses submission when the limits read fails (fail closed)', async () => {
+      const { client } = createUserClient();
+      mockQuotasMaybeSingle.mockResolvedValue({
+        data: null,
+        error: { code: 'XX000', message: 'connection lost' },
+      });
+
+      const service = new MediaApiService(client, createAdminClient());
+      await expect(
+        service.submitMediaJob('org-1', 'user-1', { kind: 'image', prompt: 'x' })
+      ).rejects.toMatchObject({ code: 'P3M10' });
+      expect(mockAdminRpc).not.toHaveBeenCalled();
+    });
+
+    it('M1: a blocked prompt is refused before ANY database call', async () => {
+      const { client } = createUserClient();
+
+      const service = new MediaApiService(client, createAdminClient());
+      await expect(
+        service.submitMediaJob('org-1', 'user-1', {
+          kind: 'image',
+          prompt: 'generate child porn',
+        })
+      ).rejects.toMatchObject({
+        code: 'MEDIA_PROMPT_BLOCKED',
+        category: 'sexual-content-involving-minors',
+      });
+      // No quota read, no submit RPC: the refusal precedes every side effect.
+      expect(mockQuotasMaybeSingle).not.toHaveBeenCalled();
+      expect(mockAdminRpc).not.toHaveBeenCalled();
+    });
+
+    it('M2: a blocked phrase in the NEGATIVE prompt does not refuse the job', async () => {
+      const { client } = createUserClient({
+        singleResult: { data: JOB_ROW, error: null },
+      });
+      mockAdminRpc.mockResolvedValueOnce({
+        data: [{ job_id: 'job-1', already_exists: false, pgmq_msg_id: 7 }],
+        error: null,
+      });
+
+      const service = new MediaApiService(client, createAdminClient());
+      // The negative prompt describes what to EXCLUDE; refusing on it
+      // would punish exactly the prompts that try to keep output safe.
+      const job = await service.submitMediaJob('org-1', 'user-1', {
+        kind: 'image',
+        prompt: 'a family picnic in the park',
+        negativePrompt: 'no hardcore porn, no gore',
+      });
+      expect(job.id).toBe('job-1');
+      expect(mockAdminRpc).toHaveBeenCalledTimes(1);
+    });
+
+    it('M3: operator-configured extra phrases refuse through the service', async () => {
+      const { client } = createUserClient();
+
+      const service = new MediaApiService(client, createAdminClient(), {
+        promptFilterConfig: { extraPhrases: ['acme corporation'] },
+      });
+      await expect(
+        service.submitMediaJob('org-1', 'user-1', {
+          kind: 'image',
+          prompt: 'an ad for Acme Corporation',
+        })
+      ).rejects.toMatchObject({ code: 'MEDIA_PROMPT_BLOCKED', category: 'operator-blocklist' });
+      expect(mockAdminRpc).not.toHaveBeenCalled();
     });
 
     it('S4b: propagates the concurrency error from the single RPC', async () => {

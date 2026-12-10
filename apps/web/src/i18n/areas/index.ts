@@ -6,6 +6,7 @@ import { usageEn, usageEs } from './usage';
 import { chatEn, chatEs } from './chat';
 import { createEn, createEs } from './create';
 import { controlEn, controlEs } from './control';
+import { onboardingEn, onboardingEs } from './onboarding';
 
-export const areasEs = { ...connectEs, ...teamEs, ...shellEs, ...usageEs, ...chatEs, ...createEs, ...controlEs } as const;
-export const areasEn: Record<keyof typeof areasEs, string> = { ...connectEn, ...teamEn, ...shellEn, ...usageEn, ...chatEn, ...createEn, ...controlEn };
+export const areasEs = { ...connectEs, ...teamEs, ...shellEs, ...usageEs, ...chatEs, ...createEs, ...controlEs, ...onboardingEs } as const;
+export const areasEn: Record<keyof typeof areasEs, string> = { ...connectEn, ...teamEn, ...shellEn, ...usageEn, ...chatEn, ...createEn, ...controlEn, ...onboardingEn };

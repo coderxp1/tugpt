@@ -90,6 +90,56 @@ export function verifiedToolModels(env: Env = process.env): ReadonlySet<string> 
   return new Set((env.TUGPT_CHAT_VERIFIED_TOOL_MODELS ?? '').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean));
 }
 
+/**
+ * Diagnosis of the verified-tool-models gate against the configured
+ * catalogue (BACKEND-RUNTIME-REVIEW R2). The gate's failure mode used to
+ * be silent absence — a typo in TUGPT_CHAT_VERIFIED_TOOL_MODELS produced
+ * no error anywhere, only missing tools — so the unmatched case is a
+ * first-class, loggable state:
+ *  - 'unconfigured': the env var is empty (the fail-closed default).
+ *  - 'unmatched': some/all entries match NO configured model key or
+ *    capability id — almost certainly a typo or a stale entry; the
+ *    listed models will never expose tools.
+ *  - 'matched': every entry names a configured model.
+ */
+export type ToolGateStatus =
+  | { readonly kind: 'unconfigured' }
+  | { readonly kind: 'unmatched'; readonly entries: readonly string[] }
+  | { readonly kind: 'matched' };
+
+export function toolGateStatus(env: Env, models: readonly ChatModel[]): ToolGateStatus {
+  const verified = verifiedToolModels(env);
+  if (verified.size === 0) return { kind: 'unconfigured' };
+  const known = new Set(models.flatMap((m) => [m.key.toLowerCase(), m.capabilityId.toLowerCase()]));
+  const unmatched = [...verified].filter((entry) => !known.has(entry));
+  return unmatched.length > 0 ? { kind: 'unmatched', entries: unmatched } : { kind: 'matched' };
+}
+
+let toolGateWarned = false;
+
+/** Test seam: re-arm the once-per-process gate warning. */
+export function resetToolGateWarning(): void {
+  toolGateWarned = false;
+}
+
+/**
+ * Emit the unmatched-gate warning once per process (server log only —
+ * entries are operator-supplied configuration, never customer data, and
+ * nothing here reaches a browser, so CONF-1 is unaffected). Called from
+ * configuredModels(), which every chat request resolves through.
+ */
+function warnOnUnmatchedToolGate(env: Env, models: readonly ChatModel[]): void {
+  if (toolGateWarned) return;
+  const status = toolGateStatus(env, models);
+  if (status.kind !== 'unmatched') return;
+  toolGateWarned = true;
+  console.warn(
+    `[chat] TUGPT_CHAT_VERIFIED_TOOL_MODELS lists ${status.entries.map((e) => `'${e}'`).join(', ')} ` +
+      'but no configured model has that key or capability id; those entries enable tool calling for nothing ' +
+      'and integration tools stay hidden. Check for typos (see docs/connect/model-tool-calling.md).',
+  );
+}
+
 export function configuredModels(env: Env = process.env): ChatModel[] {
   const models: ChatModel[] = [];
   const verified = verifiedToolModels(env);
@@ -122,6 +172,7 @@ export function configuredModels(env: Env = process.env): ChatModel[] {
       });
     });
   }
+  warnOnUnmatchedToolGate(env, models);
   return models;
 }
 

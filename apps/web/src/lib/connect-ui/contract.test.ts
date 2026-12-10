@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CONTRACT_ROUTES, canManageConnections, oauthBanner, oauthReturnQuery, parseOAuthReturn, usable } from './contract';
+import { CONTRACT_ROUTES, capabilityStartUrl, canManageConnections, oauthBanner, oauthReturnQuery, parseOAuthReturn, usable } from './contract';
 import { routeAvailability } from './routes.server';
 import { pickerBlock, requestProblem, toolProblem } from './chat-errors';
 import { mcpIssue, mcpProblem, validateEndpointInput } from './mcp';
@@ -31,6 +31,18 @@ describe('OAuth return parsing', () => {
   });
   it('lets only owners and admins manage connections', () => {
     expect(['owner', 'admin', 'manager', 'agent', 'viewer', null].map(canManageConnections)).toEqual([true, true, false, false, false, false]);
+  });
+});
+
+describe('capabilityStartUrl', () => {
+  it('builds the per-capability start URL naming a capability key, never a scope', () => {
+    expect(capabilityStartUrl('microsoft', 'mail.list_messages')).toBe(
+      '/api/v1/connect/microsoft/start?capability=mail.list_messages',
+    );
+    expect(capabilityStartUrl('microsoft', 'files.list')).not.toContain('Files.Read');
+    expect(capabilityStartUrl('microsoft', 'a b&c')).toBe(
+      '/api/v1/connect/microsoft/start?capability=a%20b%26c',
+    );
   });
 });
 

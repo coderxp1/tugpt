@@ -20,12 +20,15 @@
  *     string, which anyone can compute. Forge the header, and arbitrary
  *     "customer messages" enter the ingestion pipeline as genuine.
  *
- * Neither is exploitable today: `whatsapp_integration` is false and both
- * handlers 404 before reaching any of this. That is exactly why it is worth
- * fixing now. The day the flag is flipped is the day a missing line in
- * `/etc/tugpt/web.env` stops being a typo and becomes an open endpoint, and
- * that day is not the day to discover it — the check that would have caught it
- * is this one, and it costs nothing while the flag is off.
+ * When this file was written, neither was exploitable: the
+ * `whatsapp_integration` kill switch was false and both handlers 404'd
+ * before reaching any of this. Since the gate separation of 2026-12-09
+ * that is no longer the protection: the webhook is gated per organization
+ * by the database flag `whatsapp_inbound`, so the moment an operator
+ * enables inbound for one organization, these fail-closed checks are the
+ * standing authentication for every request that follows. A missing line
+ * in `/etc/tugpt/web.env` is an open endpoint the day inbound is enabled —
+ * which is exactly the day nobody should be discovering it.
  *
  * A missing secret must therefore fail *closed*: not "verify against nothing",
  * but "refuse, and say why on the server". The distinction is the whole file.

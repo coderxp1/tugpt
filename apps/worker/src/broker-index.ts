@@ -2,10 +2,14 @@
  * @file broker-index.ts
  * @description Entry point for the credential broker (ADR-021).
  *
- * A SEPARATE PROCESS, and exactly one instance of it: the server's nonce
- * cache is process memory, so running two replicas silently degrades
- * signature replay protection to once-per-replica
- * (docs/connect/BROKER-DEPLOYMENT.md §5). Deployments must pin replicas = 1.
+ * A SEPARATE PROCESS, and exactly one instance of it in this deployment:
+ * replicas are pinned to 1 (paul's staging condition, 2026-12-09;
+ * docs/connect/BROKER-DEPLOYMENT.md §5), and startup enforces it:
+ * acquireBrokerInstanceLock (broker-bootstrap.ts) refuses to start a
+ * second instance against the same database. Replay protection itself
+ * no longer depends on the pin — nonce consumption is atomic in
+ * Postgres (PostgresNonceStore) — but the pin stays until a separate
+ * operational decision retires it.
  *
  * The broker lives in apps/worker — not in packages/credential-broker —
  * because the broker package is deliberately dependency-free (its stores
@@ -24,7 +28,12 @@ import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import { createAdminSupabaseClient } from '@tugpt/database';
 import type { PgPoolLike, TokenRefresher } from '@tugpt/credential-broker';
 import { BrokerConfigError, loadBrokerConfig } from './broker-config.js';
-import { buildBrokerServer, checkBrokerDatabase } from './broker-bootstrap.js';
+import {
+  acquireBrokerInstanceLock,
+  buildBrokerServer,
+  checkBrokerDatabase,
+  type BrokerInstanceLock,
+} from './broker-bootstrap.js';
 import {
   createTokenRefresher,
   createVaultClientCredentialsLoader,
@@ -56,6 +65,23 @@ async function main(): Promise<void> {
     console.error(
       JSON.stringify({
         error: 'credential broker database check failed',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    );
+    await pool.end().catch(() => undefined);
+    process.exit(1);
+  }
+
+  // Single-instance enforcement: hold the advisory lock for the process's
+  // lifetime. A second replica against this database exits here, loudly,
+  // instead of violating the deployment's replicas = 1 pin.
+  let instanceLock: BrokerInstanceLock;
+  try {
+    instanceLock = await acquireBrokerInstanceLock(pool as unknown as PgPoolLike);
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        error: 'credential broker single-instance check failed',
         message: err instanceof Error ? err.message : String(err),
       })
     );
@@ -106,14 +132,18 @@ async function main(): Promise<void> {
       writeKeyId: config.writeKeyId,
       callers: [...config.callerKeys.keys()],
       singleInstance:
-        'nonce cache is in-memory: run exactly one replica of this process',
+        'enforced by Postgres advisory lock: exactly one replica holds this database',
     })
   );
 
   const shutdown = (signal: string): void => {
     console.log(JSON.stringify({ event: 'credential-broker shutting down', signal }));
     server.close(() => {
-      void pool.end().finally(() => process.exit(0));
+      void instanceLock
+        .release()
+        .catch(() => undefined)
+        .then(() => pool.end())
+        .finally(() => process.exit(0));
     });
     // Do not let a hung connection hold the process open forever.
     setTimeout(() => process.exit(0), 10_000).unref();
