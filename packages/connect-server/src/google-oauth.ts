@@ -205,13 +205,24 @@ export async function completeGoogleConnectOAuth(opts: {
   }
   const organizationId = verified.organizationId;
 
-  const { error: consumeErr } = await opts.db
+  // Consume BEFORE the exchange, and prove the consume happened: a
+  // PostgREST update that matches no row still reports success, so
+  // without the returned-row check an already-consumed state (a replay
+  // after a failed first exchange, while the connection is still
+  // pending) — or a state with no pending authorization at all — would
+  // sail through to a second exchange. Exactly one row must come back;
+  // anything else fails closed and nothing is exchanged or stored.
+  const { data: consumed, error: consumeErr } = await opts.db
     .from('oauth_pending_authorizations')
     .update({ consumed_at: new Date().toISOString() })
     .eq('state_hash', sha256(opts.state))
     .eq('organization_id', organizationId)
-    .is('consumed_at', null);
+    .is('consumed_at', null)
+    .select('id');
   if (consumeErr) throw new Error('failed to consume the pending authorization');
+  if (!consumed || consumed.length !== 1) {
+    throw new Error('the pending authorization was not found or has already been used');
+  }
 
   const { data: conns, error: connsErr } = await opts.db
     .from('connected_accounts')

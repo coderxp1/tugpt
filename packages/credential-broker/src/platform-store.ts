@@ -86,6 +86,11 @@ async function loadWith(q: PgQueryable, connectionId: string): Promise<StoredCre
   return row ? mapRow(connectionId, row) : null;
 }
 
+// NOTE on CredentialWrite.lastErrorCode: platform_connections has no
+// last_error_code column (migration 20261125000007 deliberately omitted it),
+// so this store accepts the field as part of the shared contract and does
+// not persist it. Degradation reasons for platform connections live in the
+// broker audit log only.
 async function compareAndSwapWith(q: PgQueryable, connectionId: string, expected: number, next: CredentialWrite): Promise<boolean> {
   if (!isUuid(connectionId)) return false;
   if (!Number.isInteger(expected) || expected < 0 || !Number.isInteger(next.credentialVersion) || next.credentialVersion < expected) return false;

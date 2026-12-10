@@ -1,0 +1,61 @@
+-- Microsoft 365 Connect: least-privilege scope audit corrections
+-- (M365 expansion round 3, granular-scope audit of 20261129000001).
+--
+-- Every Microsoft mapping was re-checked against the minimum delegated
+-- Graph permission its tool actually calls. Full audit (tool -> endpoint
+-- -> minimum delegated permission -> verdict):
+--
+--   calendar.find_availability  getSchedule                     Calendars.ReadBasic   MINIMUM (free/busy only)
+--   calendar.list_events        GET calendarView                Calendars.Read        MINIMUM (ReadBasic exposes no subjects)
+--   calendar.create_event       POST events (write, unbuilt)    Calendars.ReadWrite   MINIMUM for a write
+--   mail.list_messages          GET messages                    Mail.Read             MINIMUM
+--   mail.read_message           GET messages/{id}               Mail.Read             MINIMUM
+--   mail.send                   POST sendMail (write, unbuilt)  Mail.Send             MINIMUM for a write
+--   files.list / files.read     drive children / item           Files.Read            MINIMUM for OneDrive
+--                               + SharePoint site drives        Sites.Read.All        GRAPH-FORCED (see below)
+--   files.upload                PUT content (write, unbuilt)    Files.ReadWrite       MINIMUM for OneDrive write;
+--                                                                                   NOTE: the row also lists
+--                                                                                   Sites.Read.All (read) — a
+--                                                                                   SharePoint upload would fail at
+--                                                                                   Graph; Sites.ReadWrite.All is
+--                                                                                   the write pair. NOT widened here:
+--                                                                                   widening a write scope is paul's
+--                                                                                   call in the write slice, and the
+--                                                                                   tool is unimplemented.
+--   spreadsheet.list_sheets     workbook/worksheets             Files.Read            MINIMUM (no Excel-specific
+--   spreadsheet.read_range      workbook range/usedRange        Files.Read            delegated scopes exist)
+--   spreadsheet.update_range    PATCH range (write, unbuilt)    Files.ReadWrite       MINIMUM for a write
+--   messaging.list_teams        GET /me/joinedTeams             Team.ReadBasic.All    GRAPH-FORCED minimum (only
+--                                                                                   delegated scope for the endpoint)
+--   messaging.list_channels     GET /teams/{id}/channels        Channel.ReadBasic.All CORRECTED BY THIS MIGRATION
+--   messaging.read_history      GET channel messages            ChannelMessage.Read.All GRAPH-FORCED + BROAD (below)
+--   messaging.post_message      POST messages (write, unbuilt)  ChannelMessage.Send   MINIMUM for a write
+--
+-- GRAPH-FORCED BROAD SCOPES — flagged for paul's D-M2-family decision, NOT
+-- silently accepted, and NOT removable without losing the capability:
+--   * Sites.Read.All (files.list / files.read / files.upload): Graph has
+--     no narrower DELEGATED scope for reading SharePoint site drives
+--     (Sites.Selected is application-only). Including it in files.*
+--     required_scopes means a OneDrive-only consent shows files as
+--     requires_connection in the picker (the list_chat_capabilities @>
+--     ALL-of check), even though OneDrive calls would succeed — the
+--     D-M2 trade-off already recorded in 20261129000001. The alternative
+--     (separate SharePoint capability keys) remains paul's decision.
+--   * ChannelMessage.Read.All (messaging.read_history): the only delegated
+--     permission for reading channel messages; it covers every channel in
+--     every team the user has joined. No per-channel delegated scope
+--     exists. Work/school accounts only.
+--   * Team.ReadBasic.All / Channel.ReadBasic.All: despite the ".All"
+--     suffix these are the minimum (and only) delegated scopes for their
+--     endpoints and expose basic properties only.
+--
+-- THE ONE FIXABLE OVER-GRANT: messaging.list_channels also required
+-- Team.ReadBasic.All, which its endpoint never needs (the team id comes
+-- from messaging.list_teams, whose own mapping carries that scope). A
+-- connection holding only Channel.ReadBasic.All can serve this tool;
+-- requiring the team scope as well was broader than the call. Corrected
+-- below using the registry's re-runnable pattern.
+
+INSERT INTO public.integration_provider_capabilities (provider_key, capability_key, required_scopes) VALUES
+  ('microsoft', 'messaging.list_channels', ARRAY['Channel.ReadBasic.All'])
+ON CONFLICT (provider_key, capability_key) DO UPDATE SET required_scopes = EXCLUDED.required_scopes;

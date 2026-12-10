@@ -30,7 +30,11 @@ describe('feature-flags', () => {
     expect(service.isEnabled('whatsapp_integration')).toBe(false);
   });
 
-  // F2: Enabling flag in tests allows webhook processing
+  // F2: Enabling the flag in tests returns true. This is the seam the
+  // outbound worker's enabled-path tests use; since the 2026-12-09 gate
+  // separation it is the ONLY consumer shaped like this — the inbound
+  // webhook is gated by the per-organization database flag instead and
+  // never reads this service.
   it('enabling flag returns true', () => {
     service.setFlag('whatsapp_integration', true);
     expect(service.isEnabled('whatsapp_integration')).toBe(true);

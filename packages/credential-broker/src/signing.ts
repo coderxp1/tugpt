@@ -52,7 +52,12 @@ export function signRequest(input: {
   };
 }
 
-/** Single-use nonces within the skew window. In-memory: the broker is a single instance. */
+/**
+ * Single-use nonces within the skew window, in process memory. Sound
+ * only for a single broker instance; the broker process uses the
+ * Postgres-backed store instead (nonce-store.ts). This cache remains
+ * the mechanism behind verifyRequest and InMemoryNonceStore.
+ */
 export class NonceCache {
   private readonly seen = new Map<string, number>();
   constructor(private readonly ttlMs: number) {}
@@ -68,24 +73,32 @@ export class NonceCache {
 export type VerifyFailure = 'MISSING_HEADERS' | 'UNKNOWN_CALLER' | 'STALE' | 'BAD_SIGNATURE' | 'REPLAY';
 export type VerifyResult = { ok: true; caller: Caller } | { ok: false; reason: VerifyFailure };
 
-export function verifyRequest(input: {
+function headerValue(headers: Readonly<Record<string, string | string[] | undefined>>, k: string): string | undefined {
+  const v = headers[k];
+  return typeof v === 'string' ? v : undefined;
+}
+
+/**
+ * Everything except nonce consumption: header shape, caller, timestamp
+ * skew, and the HMAC itself. Split from verifyRequest so the HTTP server
+ * can consume the nonce through the (async, possibly Postgres-backed)
+ * NonceStore *after* the signature has been verified — the ordering is a
+ * security property: a nonce is consumed only after a valid signature,
+ * so an attacker cannot burn nonces.
+ */
+export function verifySignature(input: {
   headers: Readonly<Record<string, string | string[] | undefined>>;
   method: string;
   path: string;
   body: string;
   callerKeys: ReadonlyMap<Caller, readonly Buffer[]>;
-  nonces: NonceCache;
   now?: number;
   maxSkewSeconds?: number;
 }): VerifyResult {
-  const h = (k: string) => {
-    const v = input.headers[k];
-    return typeof v === 'string' ? v : undefined;
-  };
-  const caller = h(HEADER_CALLER);
-  const ts = h(HEADER_TIMESTAMP);
-  const nonce = h(HEADER_NONCE);
-  const sig = h(HEADER_SIGNATURE);
+  const caller = headerValue(input.headers, HEADER_CALLER);
+  const ts = headerValue(input.headers, HEADER_TIMESTAMP);
+  const nonce = headerValue(input.headers, HEADER_NONCE);
+  const sig = headerValue(input.headers, HEADER_SIGNATURE);
   if (!caller || !ts || !nonce || !sig || !/^\d{1,12}$/.test(ts) || !NONCE_RE.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) {
     return { ok: false, reason: 'MISSING_HEADERS' };
   }
@@ -105,7 +118,24 @@ export function verifyRequest(input: {
     if (expected.length === given.length && timingSafeEqual(expected, given)) match = true;
   }
   if (!match) return { ok: false, reason: 'BAD_SIGNATURE' };
-  // Nonce is consumed only after a valid signature, so an attacker cannot burn nonces.
-  if (!input.nonces.useOnce(`${caller}:${nonce}`, now)) return { ok: false, reason: 'REPLAY' };
   return { ok: true, caller: caller as Caller };
+}
+
+export function verifyRequest(input: {
+  headers: Readonly<Record<string, string | string[] | undefined>>;
+  method: string;
+  path: string;
+  body: string;
+  callerKeys: ReadonlyMap<Caller, readonly Buffer[]>;
+  nonces: NonceCache;
+  now?: number;
+  maxSkewSeconds?: number;
+}): VerifyResult {
+  const now = input.now ?? Date.now();
+  const verified = verifySignature({ ...input, now });
+  if (!verified.ok) return verified;
+  // Nonce is consumed only after a valid signature, so an attacker cannot burn nonces.
+  const nonce = headerValue(input.headers, HEADER_NONCE)!;
+  if (!input.nonces.useOnce(`${verified.caller}:${nonce}`, now)) return { ok: false, reason: 'REPLAY' };
+  return verified;
 }

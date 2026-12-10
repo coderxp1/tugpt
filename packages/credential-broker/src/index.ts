@@ -1,5 +1,6 @@
 export * from './crypto-v2.js';
 export * from './signing.js';
+export * from './nonce-store.js';
 export * from './authz.js';
 export * from './store.js';
 export * from './postgres-store.js';

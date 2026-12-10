@@ -64,6 +64,18 @@ export class BrokerError extends Error {
   }
 }
 
+/**
+ * Durable degradation reasons written to connected_accounts.last_error_code
+ * (C1-G6). Values must satisfy that column's CHECK
+ * (`^[A-Z][A-Z0-9_]{1,63}$`, migration 20261112000001). They are recorded on
+ * every path that marks a connection degraded, and cleared (NULL) by the
+ * next successful store/refresh, so the row always answers "why did this
+ * connection last stop working" until it works again.
+ */
+export const LAST_ERROR_REFRESH_REJECTED = 'REFRESH_REJECTED';
+export const LAST_ERROR_REFRESH_TOKEN_MISSING = 'REFRESH_TOKEN_MISSING';
+export const LAST_ERROR_PERSIST_FAILED = 'PERSIST_FAILED';
+
 export interface BrokerServiceOptions {
   readonly store: CredentialStore;
   readonly keyRing: KeyRing;
@@ -130,7 +142,7 @@ export class BrokerService {
       const version = row.credentialVersion + 1;
       const encrypted = encryptCredential(JSON.stringify(tokenSet), identityOf(row, version), this.opts.writeKeyId, this.opts.keyRing);
       const ok = await tx
-        .compareAndSwap(organizationId, connectionId, row.credentialVersion, { credentialVersion: version, encrypted, expiresAt: tokenSet.expires_at, status: 'connected' })
+        .compareAndSwap(organizationId, connectionId, row.credentialVersion, { credentialVersion: version, encrypted, expiresAt: tokenSet.expires_at, status: 'connected', lastErrorCode: null })
         .catch(() => false);
       if (!ok) throw new BrokerError('PERSIST_FAILED');
       return { credentialVersion: version };
@@ -147,7 +159,12 @@ export class BrokerService {
       return { accessToken: current.access_token, expiresAt: current.expires_at, credentialVersion: row.credentialVersion };
     }
 
-    return this.opts.store.withConnectionLock(organizationId, connectionId, async (tx) => {
+    // Set when the vendor refresh succeeded but persisting its result
+    // failed; the catch below then retries the degradation mark in a
+    // fresh transaction (see markDegradedAfterPersistFailure).
+    let persistFailedFromVersion: number | null = null;
+    try {
+      return await this.opts.store.withConnectionLock(organizationId, connectionId, async (tx) => {
       const locked = await tx.load(organizationId, connectionId);
       if (!locked) throw new BrokerError('NOT_FOUND');
       if (locked.status !== 'connected') throw new BrokerError('NOT_CONNECTED', locked.status);
@@ -157,7 +174,7 @@ export class BrokerService {
         return { accessToken: latest.access_token, expiresAt: latest.expires_at, credentialVersion: locked.credentialVersion };
       }
       if (!latest.refresh_token) {
-        await this.markStatus(tx, locked, 'expired');
+        await this.markStatus(tx, locked, 'expired', LAST_ERROR_REFRESH_TOKEN_MISSING);
         throw new BrokerError('REQUIRES_AUTHORIZATION', 'expired');
       }
 
@@ -166,7 +183,7 @@ export class BrokerService {
         refreshed = await this.opts.refresher(locked.provider, latest.refresh_token);
       } catch (err) {
         if (err instanceof RefreshRejectedError && err.permanent) {
-          await this.markStatus(tx, locked, 'requires_authorization');
+          await this.markStatus(tx, locked, 'requires_authorization', LAST_ERROR_REFRESH_REJECTED);
           throw new BrokerError('REQUIRES_AUTHORIZATION', 'requires_authorization');
         }
         throw new BrokerError('REFRESH_FAILED');
@@ -181,12 +198,66 @@ export class BrokerService {
       const encrypted = encryptCredential(JSON.stringify(next), identityOf(locked, version), this.opts.writeKeyId, this.opts.keyRing);
       let ok = false;
       try {
-        ok = await tx.compareAndSwap(organizationId, connectionId, locked.credentialVersion, { credentialVersion: version, encrypted, expiresAt: next.expires_at, status: 'connected' });
+        ok = await tx.compareAndSwap(organizationId, connectionId, locked.credentialVersion, { credentialVersion: version, encrypted, expiresAt: next.expires_at, status: 'connected', lastErrorCode: null });
       } catch {
         ok = false;
       }
-      if (!ok) throw new BrokerError('PERSIST_FAILED');
+      if (!ok) {
+        // C1-G2: the vendor refresh succeeded — and may have rotated the
+        // refresh token — but the new token set could not be persisted, so
+        // the stored refresh token may already be dead at the vendor. Mark
+        // the connection degraded NOW, while this process is alive to do
+        // it, instead of leaving it 'connected' over a possibly-dead
+        // credential until the next use forces the failing refresh.
+        // Recovery is the same as a vendor rejection: explicit
+        // reauthorization. markStatus is best-effort (C1-G3); if its CAS
+        // also fails, the next token use re-derives the state — and if the
+        // whole transaction is dead (the C1-G1 sub-case below), the catch
+        // outside retries the mark in a fresh transaction.
+        persistFailedFromVersion = locked.credentialVersion;
+        await this.markStatus(tx, locked, 'requires_authorization', LAST_ERROR_PERSIST_FAILED);
+        throw new BrokerError('PERSIST_FAILED');
+      }
       return { accessToken: next.access_token, expiresAt: next.expires_at, credentialVersion: version };
+      });
+    } catch (err) {
+      if (err instanceof BrokerError && err.code === 'PERSIST_FAILED' && persistFailedFromVersion !== null) {
+        await this.markDegradedAfterPersistFailure(organizationId, connectionId, persistFailedFromVersion).catch(() => undefined);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * C1-G1 backstop for the persist-failure branch. The in-transaction
+   * markStatus cannot persist when the lock transaction itself is dead —
+   * the concrete case is the idle-in-transaction timeout aborting the
+   * transaction while the vendor refresh call was in flight: every later
+   * statement in that transaction fails, the rollback discards the mark,
+   * and without this retry the row would stay 'connected' over a
+   * possibly-rotated-away refresh token until the next token use (the
+   * lazy entry C1-G1 records). Retrying the mark in a FRESH transaction
+   * after the lock unwinds makes the degraded state accurate immediately
+   * after the failure, in every sub-case the broker process survives.
+   *
+   * Guarded, so the retry can never degrade the wrong credential: it
+   * marks only if the row is still 'connected' at exactly the version
+   * whose refresh failed to persist. If the version moved, a newer
+   * credential was stored meanwhile (e.g. the user re-authorized) and
+   * this stale failure must not touch it; if the row was revoked, there
+   * is nothing to mark. Best-effort (C1-G3 posture): a failure here is
+   * swallowed and the state corrects at next use, as before.
+   *
+   * The one sub-case NO marking can cover is process death between the
+   * vendor rotation and COMMIT — the crash window paul accepted for
+   * staging (readiness doc §1.3, C1-G1): no code survives to mark
+   * anything, and the state is derived at the next token use instead.
+   */
+  private async markDegradedAfterPersistFailure(organizationId: string, connectionId: string, fromVersion: number): Promise<void> {
+    await this.opts.store.withConnectionLock(organizationId, connectionId, async (tx) => {
+      const row = await tx.load(organizationId, connectionId);
+      if (!row || row.status !== 'connected' || row.credentialVersion !== fromVersion) return;
+      await this.markStatus(tx, row, 'requires_authorization', LAST_ERROR_PERSIST_FAILED);
     });
   }
 
@@ -204,7 +275,7 @@ export class BrokerService {
       const version = row.credentialVersion + 1;
       const encrypted = encryptCredential(JSON.stringify({ v: 1, secret }), identityOf(row, version), this.opts.writeKeyId, this.opts.keyRing);
       const ok = await tx
-        .compareAndSwap(organizationId, connectionId, row.credentialVersion, { credentialVersion: version, encrypted, expiresAt: null, status: 'connected' })
+        .compareAndSwap(organizationId, connectionId, row.credentialVersion, { credentialVersion: version, encrypted, expiresAt: null, status: 'connected', lastErrorCode: null })
         .catch(() => false);
       if (!ok) throw new BrokerError('PERSIST_FAILED');
       return { credentialVersion: version };
@@ -237,12 +308,19 @@ export class BrokerService {
         encrypted: null,
         expiresAt: null,
         status: 'disconnected',
+        // A disconnected connection is not degraded; the audit log keeps the history.
+        lastErrorCode: null,
       });
       if (!ok) throw new BrokerError('PERSIST_FAILED');
     });
   }
 
-  private async markStatus(tx: Parameters<Parameters<CredentialStore['withConnectionLock']>[2]>[0], row: StoredCredential, status: ConnectionStatus): Promise<void> {
+  private async markStatus(
+    tx: Parameters<Parameters<CredentialStore['withConnectionLock']>[2]>[0],
+    row: StoredCredential,
+    status: ConnectionStatus,
+    lastErrorCode?: string | null,
+  ): Promise<void> {
     // Status changes keep the ciphertext (the user may re-authorize and we replace it then).
     await tx
       .compareAndSwap(row.organizationId, row.connectionId, row.credentialVersion, {
@@ -250,6 +328,7 @@ export class BrokerService {
         encrypted: row.encrypted,
         expiresAt: row.expiresAt,
         status,
+        lastErrorCode,
       })
       .catch(() => false);
   }
