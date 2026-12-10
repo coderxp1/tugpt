@@ -16,7 +16,19 @@
 # regression: they used to skip, and the script could exit 0); an
 # empty TUGPT_DOMAIN fails caddy-validate; a rendered config with the
 # credential broker at two replicas, or with no broker service at
-# all, fails broker-single-instance.
+# all, fails broker-single-instance; a service without resource
+# limits fails resource-limits; an active service on the production
+# network fails network-isolation; an active service mounting a
+# production path fails mount-isolation; limit VALUES are validated
+# (pids_limit -1 and cpus/memory "0" fail resource-limits); a
+# non-member service on staging-broker-int fails network-isolation;
+# mounts of /etc/tugpt-staging or /root fail mount-isolation;
+# reservations never count as limits in either direction
+# (reservations-only, masked-zero and split-key renders fail,
+# sound limits with zero reservations pass); env_file sources are
+# captured in both rendered shapes (short string and the long form
+# whose path sits on the list dash line), as are dash-line volume
+# sources.
 #
 # Run: sh deploy/staging-preflight.test.sh   (exit 0 = all cases pass)
 
@@ -48,11 +60,21 @@ expect() {
 cat > "$TMP/docker-stub" <<'STUB'
 #!/bin/sh
 # Answers from $FIXTURE_DIR: net (ok|missing), render (good|poisoned), caddy (ok|bad)
+# A compose invocation whose -f files live under $FIXTURE_DIR/installed/
+# renders render-installed.yml instead (the F3 definitions-dir cases).
 case "$1" in
     network)
         [ "$(cat "$FIXTURE_DIR/net")" = "ok" ]
         ;;
     compose)
+        for a in "$@"; do
+            case "$a" in
+                "$FIXTURE_DIR/installed/"*)
+                    cat "$FIXTURE_DIR/render-installed.yml"
+                    exit 0
+                    ;;
+            esac
+        done
         cat "$FIXTURE_DIR/render-$(cat "$FIXTURE_DIR/render").yml"
         ;;
     run)
@@ -66,12 +88,27 @@ esac
 STUB
 chmod +x "$TMP/docker-stub"
 
+# --- installed-definitions fixtures (F3) -------------------------------------------
+# The definitions directory the mechanism would point preflight at:
+# dummy definition files (the stub renders fixtures, not these) plus
+# the render the stub serves for them, set per case.
+mkdir -p "$TMP/installed"
+printf 'services: {}\n' > "$TMP/installed/docker-compose.yml"
+printf 'services: {}\n' > "$TMP/installed/docker-compose.staging.yml"
+printf '# fixture installed caddyfile\n' > "$TMP/installed/Caddyfile"
+
 # --- rendered-config fixtures -------------------------------------------------------
 cat > "$TMP/render-good.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
     restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
     networks:
       staging-edge:
         aliases:
@@ -85,6 +122,7 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
+    pids_limit: 256
     deploy:
       replicas: 1
       resources:
@@ -132,6 +170,77 @@ services:
         host_ip: 127.0.0.1
         target: 3000
         published: "3002"
+YAML
+cat > "$TMP/render-nolimits.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+YAML
+cat > "$TMP/render-prodnet.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  rogue:
+    image: rogue
+    pids_limit: 100
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      tugpt:
+YAML
+cat > "$TMP/render-prodmount.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+    volumes:
+      - type: bind
+        source: /etc/tugpt/web.env
+        target: /run/secrets/web.env
 YAML
 cat > "$TMP/render-poisoned.yml" <<'YAML'
 services:
@@ -184,6 +293,493 @@ services:
         target: 3000
         published: "3002"
 YAML
+# F1: every limit KEY is present, but the broker's pids_limit is -1 —
+# Compose's documented spelling of unlimited. A presence-only gate
+# certifies this render; a value-validating gate must refuse it.
+cat > "$TMP/render-pidsunlimited.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: -1
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F1: web's cpus and memory are present but "0" — again, keys without
+# bounds. Must fail resource-limits on VALUES.
+cat > "$TMP/render-zerolimits.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "0"
+          memory: "0"
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F5: a third, arbitrary ACTIVE service attached to the broker-internal
+# network. staging-broker-int is members-only (web + credential-broker);
+# a name-only exception would wave this through.
+cat > "$TMP/render-roguebroker.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+  rogue:
+    image: rogue
+    pids_limit: 100
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-broker-int: null
+YAML
+# F6: an active service bind-mounting the staging SECRETS directory
+# itself (and /root) — paths the original four-entry denylist missed.
+cat > "$TMP/render-badmounts.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+  rogue:
+    image: rogue
+    pids_limit: 100
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge: null
+    volumes:
+      - type: bind
+        source: /etc/tugpt-staging
+        target: /run/secrets/staging
+      - type: bind
+        source: /root
+        target: /host-root
+YAML
+# F1 residual: web's deploy.resources carries ONLY reservations —
+# no limits at all. A reservation bounds nothing; a capture that
+# does not distinguish the subsections certifies this render.
+cat > "$TMP/render-resonly.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        reservations:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F1 residual: web's limits cpus is "0" (unbounded) but a positive
+# reservations cpus follows it. A last-assignment-wins capture over
+# both subsections reads the reservation and passes the service.
+cat > "$TMP/render-maskedzero.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "0"
+          memory: 1073741824
+        reservations:
+          cpus: "2"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F1 residual (other direction): web's limits are sound and its
+# reservations are "0". Reservations are not limits, so this render
+# must PASS — a capture reading reservations as limits refuses it.
+cat > "$TMP/render-respass.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+        reservations:
+          cpus: "0"
+          memory: "0"
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F1 residual: split keys — web's limits carry cpus only; memory
+# exists only under reservations, so memory is in fact unbounded.
+cat > "$TMP/render-splitlimits.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+        reservations:
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F6 residual: web's env_file in the real rendered long form — the
+# path sits on the list dash line — pointing at the staging secrets
+# directory. The continuation-only capture never sees this path.
+cat > "$TMP/render-envdashbad.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+    env_file:
+      - path: /etc/tugpt-staging/web.env
+        required: true
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F6 residual: the same dash-line env_file shape pointing at a path
+# outside the denylist must pass — the capture feeds the denylist,
+# it does not refuse the shape itself.
+cat > "$TMP/render-envdashok.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+    env_file:
+      - path: /opt/tugpt-staging/web.env
+        required: true
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F6 residual: env_file in the older short-string render form,
+# pointing at production's env file. Already captured before the
+# fix; locked in so the dash-line work cannot regress it.
+cat > "$TMP/render-envshortbad.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+    env_file:
+      - /etc/tugpt/web.env
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
+# F6 residual: a bind mount whose source sits on the list dash line
+# (the same rendered shape as env_file's path) pointing at
+# production's env file.
+cat > "$TMP/render-voldashbad.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: "no"
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+    volumes:
+      - source: /etc/tugpt/web.env
+        target: /run/secrets/web.env
+        type: bind
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: "no"
+    pids_limit: 256
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+    networks:
+      staging-broker-int: null
+YAML
 
 # --- env fixtures -------------------------------------------------------------------
 printf 'NEXT_PUBLIC_SUPABASE_URL=https://prodref.supabase.co\nTUGPT_DOMAIN=dashboard.tugpt.pro\n' > "$TMP/prod.env"
@@ -195,6 +791,7 @@ run_case() {
     DOCKER_CMD="$TMP/docker-stub" \
     STAGING_ENV_FILE="$TMP/staging.env" PROD_ENV_FILE="${PROD_ENV_OVERRIDE:-$TMP/prod.env}" \
     CHECKOUT_DIR="$TMP" \
+    TUGPT_STAGING_DEFINITIONS_DIR="${DEFINITIONS_DIR_OVERRIDE-}" \
         sh "$PREFLIGHT" 2>&1
 }
 
@@ -351,6 +948,133 @@ printf 'good\n' > "$TMP/render"
 printf 'brokermissing\n' > "$TMP/render"
 out=$(run_case); rc=$?
 expect "missing broker service fails broker-single-instance" 1 "$rc" "FAIL broker-single-instance" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 17 (§14.5): a service without resource limits in the render
+# fails resource-limits, even though every older check passes it.
+printf 'nolimits\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "missing resource limits fails resource-limits" 1 "$rc" "FAIL resource-limits" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 18 (§14.6): a second ACTIVE service on the production network
+# fails network-isolation (the web-only compose-render check cannot
+# see it).
+printf 'prodnet\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "active service on production network fails network-isolation" 1 "$rc" "FAIL network-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 19 (§14.6): an active service bind-mounting a production path
+# fails mount-isolation.
+printf 'prodmount\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "production path mount fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 20 (F1): pids_limit: -1 is Compose's unlimited. The keys are all
+# present; only value validation can refuse this render.
+printf 'pidsunlimited\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "pids_limit -1 (unlimited) fails resource-limits" 1 "$rc" "FAIL resource-limits" "$out"
+expect "pids_limit -1 is reported as unbounded, not missing" 1 "$rc" "non-positive (unbounded) limits: pids_limit=-1" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 21 (F1): cpus "0" / memory "0" are present keys that bound
+# nothing. Must fail resource-limits on values.
+printf 'zerolimits\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "zero cpus/memory fails resource-limits" 1 "$rc" "FAIL resource-limits" "$out"
+expect "zero limits are reported as unbounded, not missing" 1 "$rc" "non-positive (unbounded) limits" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 22 (F5): an arbitrary active service on staging-broker-int.
+# The network is members-only; the rogue service is not a member.
+printf 'roguebroker\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "non-member service on staging-broker-int fails network-isolation" 1 "$rc" "FAIL network-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 23 (F6): bind mounts of /etc/tugpt-staging (the staging secrets
+# directory itself) and /root fail mount-isolation.
+printf 'badmounts\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "staging-secrets and /root mounts fail mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 24 (F3): pointed at the INSTALLED definitions, the semantic
+# checks judge THAT artifact — the one a deploy would execute — not
+# the checkout's own files. Here the checkout render is good but the
+# installed definitions render without limits: resource-limits must
+# fail. With sound installed definitions, the same setup passes.
+cp "$TMP/render-nolimits.yml" "$TMP/render-installed.yml"
+DEFINITIONS_DIR_OVERRIDE="$TMP/installed"
+out=$(run_case); rc=$?
+expect "divergent installed definitions fail resource-limits (F3)" 1 "$rc" "FAIL resource-limits" "$out"
+cp "$TMP/render-good.yml" "$TMP/render-installed.yml"
+out=$(run_case); rc=$?
+expect "sound installed definitions pass with definitions dir set (F3)" 0 "$rc" "all checks passed" "$out"
+unset DEFINITIONS_DIR_OVERRIDE
+
+# Case 25 (F1 residual): reservations only, no limits at all. A
+# reservation is not a bound; resource-limits must report the keys
+# as MISSING, not read the reservation values.
+printf 'resonly\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "reservations-only service fails resource-limits" 1 "$rc" "FAIL resource-limits" "$out"
+expect "reservations are not read as limits (keys reported missing)" 1 "$rc" "lacks limits: cpus memory" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 26 (F1 residual): a zero limit masked by a positive
+# reservation. The gate must judge the LIMITS value: unbounded.
+printf 'maskedzero\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "zero limit masked by reservation fails resource-limits" 1 "$rc" "FAIL resource-limits" "$out"
+expect "masked zero limit is reported as unbounded" 1 "$rc" "non-positive (unbounded) limits: cpus=\"0\"" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 27 (F1 residual): sound limits with zero reservations must
+# PASS — reservations are ignored entirely, in both directions.
+printf 'respass\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "sound limits with zero reservations passes" 0 "$rc" "all checks passed" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 28 (F1 residual): split keys — memory exists only under
+# reservations, so it is unbounded and reported missing.
+printf 'splitlimits\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "memory only in reservations fails resource-limits" 1 "$rc" "FAIL resource-limits" "$out"
+expect "split-key memory is reported missing, not reserved" 1 "$rc" "lacks limits: memory" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 29 (F6 residual): env_file in the real rendered long form —
+# path on the dash line — pointing into the staging secrets dir.
+printf 'envdashbad\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "dash-line env_file to staging secrets fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
+expect "dash-line env_file path is named in the violation" 1 "$rc" "mounts forbidden host path /etc/tugpt-staging/web.env" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 30 (F6 residual): the same dash-line shape pointing outside
+# the denylist passes; the shape is captured, not refused.
+printf 'envdashok\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "dash-line env_file to an allowed path passes" 0 "$rc" "all checks passed" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 31 (F6 residual): env_file in the short-string form pointing
+# at production's env file still fails mount-isolation.
+printf 'envshortbad\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "short-string env_file to production env fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 32 (F6 residual): a bind mount whose source sits on the dash
+# line, pointing at production's env file, fails mount-isolation.
+printf 'voldashbad\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "dash-line volume source to production env fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
 printf 'good\n' > "$TMP/render"
 
 if [ "$failures" -gt 0 ]; then

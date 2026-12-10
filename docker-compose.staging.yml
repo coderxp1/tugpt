@@ -57,6 +57,7 @@ services:
     ports: !override
       - "127.0.0.1:3002:3000"
     restart: "no"
+    pids_limit: 512
     deploy:
       resources:
         limits:
@@ -85,6 +86,13 @@ services:
     env_file: !override
       - /etc/tugpt-staging/broker.env
     restart: "no"
+    # pids_limit completes the §I resource-limit set for this service:
+    # staging-preflight's resource-limits check requires cpu, memory
+    # AND pids limits on EVERY service in the merged render. The value
+    # follows the resident-service pattern used by the workers below
+    # (256; the larger web service carries 512), matching this
+    # service's existing 0.5 cpu / 512M memory limits.
+    pids_limit: 256
     # replicas is pinned at exactly 1: paul's staging condition
     # (2026-12-09). The process also enforces this itself at startup
     # via a Postgres advisory lock (a second replica exits instead of
@@ -109,14 +117,56 @@ services:
 
   # Profile-gated so the staging project can never start them. The
   # profile name is deliberately unattractive to enable by accident.
+  # Every gated service ALSO carries resource limits here (§14.5):
+  # staging-preflight requires cpu/memory/pids limits on EVERY service
+  # in the merged render, gated or not, so a service whose gate is ever
+  # lifted is bounded from its first second — and an ungated,
+  # unlimited service fails the gate instead of starting.
   whatsapp-worker:
     profiles: ["staging-disabled"]
+    pids_limit: 256
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
   draft-worker:
     profiles: ["staging-disabled"]
+    pids_limit: 256
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
   transcription-worker:
     profiles: ["staging-disabled"]
+    pids_limit: 256
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+  # The base file's platform media executor is a resident worker like
+  # the others; it was missing from this gate list, which — because
+  # the deploy mechanism runs a bare `up -d` — would have started it
+  # in the staging project with the PRODUCTION worker env file. Gated
+  # here like every other worker (found by the §14.6 audit).
+  platform-media-worker:
+    profiles: ["staging-disabled"]
+    pids_limit: 256
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
   caddy:
     profiles: ["staging-disabled"]
+    pids_limit: 128
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
 
 networks:
   staging-edge:

@@ -100,13 +100,16 @@ mkdir -p "$FAKE/usr/local/sbin" \
 
 cp "$REPO_ROOT/deploy/tugpt-staging-deploy.sh" "$FAKE/usr/local/sbin/tugpt-staging-deploy"
 chmod 755 "$FAKE/usr/local/sbin/tugpt-staging-deploy"
+# A realistic account home: 755. (The sandbox umask would otherwise
+# leave it group-writable, which the §14.1 home check rightly refuses.)
+chmod 755 "$FAKE/home/tugpt-staging-deploy"
 printf 'services: {}\n' > "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.yml"
 printf 'services: {}\n' > "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.staging.yml"
 printf '# fixture caddyfile\n' > "$FAKE/etc/tugpt-staging-deploy/compose/Caddyfile"
 chmod 644 "$FAKE/etc/tugpt-staging-deploy/compose/"*
 chmod 700 "$FAKE/etc/tugpt-staging-deploy/state"
 printf 'NEXT_PUBLIC_SUPABASE_URL=https://staging.invalid\n' > "$FAKE/etc/tugpt-staging/web.env"
-printf 'X=1\n' > "$FAKE/etc/tugpt-staging/worker.env"
+printf 'X=1\nFAKE_API_SECRET=sk-test-7f3d9c2b\n' > "$FAKE/etc/tugpt-staging/worker.env"
 chmod 700 "$FAKE/etc/tugpt-staging"
 chmod 600 "$FAKE/etc/tugpt-staging/"*
 
@@ -115,6 +118,12 @@ printf '#!/bin/sh\nexit 0\n' > "$FAKE/fakebin/curl"
 chmod 755 "$FAKE/fakebin/"*
 
 git clone --bare -q "$FIXSRC" "$FAKE/srv/tugpt-staging/mirror.git"
+
+# The approved-release allowlist starts with only the RC6 tip (B)
+# approved; later commits are allowlisted explicitly, modelling the
+# operator act (edit the list, then regenerate the manifest).
+printf '# fixture allowlist\n%s\n' "$SHA_B" > "$FAKE/etc/tugpt-staging-deploy/approved-releases.txt"
+chmod 644 "$FAKE/etc/tugpt-staging-deploy/approved-releases.txt"
 
 write_manifest() {
     {
@@ -125,11 +134,28 @@ write_manifest() {
             usr/local/sbin/tugpt-staging-deploy \
             etc/tugpt-staging-deploy/compose/docker-compose.yml \
             etc/tugpt-staging-deploy/compose/docker-compose.staging.yml \
-            etc/tugpt-staging-deploy/compose/Caddyfile)
+            etc/tugpt-staging-deploy/compose/Caddyfile \
+            etc/tugpt-staging-deploy/approved-releases.txt)
     } > "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"
     chmod 644 "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"
 }
 write_manifest
+
+allow_release() {
+    # allow_release <sha> — the operator act: append to the allowlist,
+    # then regenerate the manifest that covers it.
+    printf '%s\n' "$1" >> "$FAKE/etc/tugpt-staging-deploy/approved-releases.txt"
+    write_manifest
+    if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"; fi
+}
+
+fix_request() {
+    # The hardened script requires the request file to be owned by the
+    # account with no group/other write; the harness writes as its own
+    # user, so hand the file over after writing it.
+    chmod 644 "$REQUEST"
+    if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$REQUEST"; fi
+}
 
 if [ -n "$CHOWN_TO" ]; then
     chown -R "$CHOWN_TO" "$FAKE" "$FIXSRC"
@@ -167,7 +193,7 @@ run_script deploy >/dev/null 2>&1
 
 # Bad SHA formats (each must be refused AND the request consumed).
 for payload in 'sha=ABC123' 'sha=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' 'branch=main' 'sha=xyz extra' ; do
-    printf '%s\n' "$payload" > "$REQUEST"; chmod 644 "$REQUEST"
+    printf '%s\n' "$payload" > "$REQUEST"; fix_request
     run_script deploy >/dev/null 2>&1
     rc=$?
     if [ $rc -ne 0 ] && [ ! -f "$REQUEST" ]; then
@@ -177,18 +203,18 @@ for payload in 'sha=ABC123' 'sha=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' 'bran
     fi
 done
 # Two-line request.
-printf 'sha=%s\nsha=%s\n' "$SHA_B" "$SHA_B" > "$REQUEST"; chmod 644 "$REQUEST"
+printf 'sha=%s\nsha=%s\n' "$SHA_B" "$SHA_B" > "$REQUEST"; fix_request
 run_script deploy >/dev/null 2>&1
 [ $? -ne 0 ] && ok "two-line request refused" || bad "two-line request refused"
 
 # Commit not reachable from RC6.
-printf 'sha=%s\n' "$SHA_C" > "$REQUEST"; chmod 644 "$REQUEST"
+printf 'sha=%s\n' "$SHA_C" > "$REQUEST"; fix_request
 run_script deploy >/dev/null 2>&1
 [ $? -ne 0 ] && ok "non-RC6-reachable commit refused" || bad "non-RC6-reachable commit refused"
 check "journal records the ancestry refusal" journal_has "not reachable"
 
 # Happy-path deploy of the RC6 tip.
-printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; chmod 644 "$REQUEST"
+printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; fix_request
 run_script deploy >/dev/null 2>&1
 [ $? -eq 0 ] && ok "deploy of RC6 tip succeeds" || bad "deploy of RC6 tip succeeds"
 [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
@@ -211,7 +237,8 @@ fxgit add -A
 fxgit -c user.email=t@t.invalid -c user.name=t commit -qm 'fixture D (rc6 next)'
 SHA_D=$(fxgit rev-parse HEAD)
 fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
-printf 'sha=%s\n' "$SHA_D" > "$REQUEST"; chmod 644 "$REQUEST"
+allow_release "$SHA_D"
+printf 'sha=%s\n' "$SHA_D" > "$REQUEST"; fix_request
 run_script deploy >/dev/null 2>&1
 [ $? -eq 0 ] && [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current")" = "$SHA_D" ] \
     && ok "second deploy advances current and records previous" || bad "second deploy advances current and records previous"
@@ -243,6 +270,175 @@ if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/etc/tugpt-staging-deploy/ma
 # Journal exists and accumulated entries across all of the above.
 [ -s "$JOURNAL" ] && ok "deployment journal was written" || bad "deployment journal was written"
 
+# --- §14.4: journal permissions and content --------------------------------------
+[ "$(stat -c '%a' "$JOURNAL")" = "640" ] \
+    && ok "journal file mode is 640 (not world-readable)" || bad "journal file mode is 640 (not world-readable)"
+if grep -q 'sk-test-7f3d9c2b' "$JOURNAL" || grep -q 'staging\.invalid' "$JOURNAL"; then
+    bad "journal contains no env file values"
+else
+    ok "journal contains no env file values"
+fi
+
+# --- §14.1: request-file hardening --------------------------------------------------
+# Symlinked request: refused, the link consumed, the target untouched.
+printf 'sha=%s\n' "$SHA_B" > "$FAKE/home/tugpt-staging-deploy/real-request"
+if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/home/tugpt-staging-deploy/real-request"; fi
+ln -s "$FAKE/home/tugpt-staging-deploy/real-request" "$REQUEST"
+run_script deploy >/dev/null 2>&1
+[ $? -ne 0 ] && ok "symlinked deploy request is refused" || bad "symlinked deploy request is refused"
+check "journal records the symlink refusal" journal_has "deploy request is a symlink"
+[ -f "$FAKE/home/tugpt-staging-deploy/real-request" ] && [ ! -e "$REQUEST" ] \
+    && ok "symlink is consumed and its target untouched" || bad "symlink is consumed and its target untouched"
+
+# Group-writable request (right owner, wrong mode): refused and consumed.
+printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; fix_request; chmod 664 "$REQUEST"
+run_script deploy >/dev/null 2>&1
+rc=$?
+if [ $rc -ne 0 ] && [ ! -f "$REQUEST" ]; then
+    ok "group-writable deploy request is refused and consumed"
+else
+    bad "group-writable deploy request is refused and consumed"
+fi
+check "journal records the request mode refusal" journal_has "no group/other write"
+
+# --- §14.2: RC6-reachable but NOT allowlisted ---------------------------------------
+fxgit checkout -q a5/rc6-candidate
+printf 'fixture v4\n' >> "$FIXSRC/app.txt"
+fxgit add -A
+fxgit -c user.email=t@t.invalid -c user.name=t commit -qm 'fixture E (rc6, not allowlisted)'
+SHA_E=$(fxgit rev-parse HEAD)
+fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
+printf 'sha=%s\n' "$SHA_E" > "$REQUEST"; fix_request
+run_script deploy >/dev/null 2>&1
+[ $? -ne 0 ] && ok "RC6-reachable commit missing from the allowlist is refused" || bad "RC6-reachable commit missing from the allowlist is refused"
+check "journal records the allowlist refusal" journal_has "not on the approved-release allowlist"
+[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
+    && ok "allowlist refusal leaves the current release untouched" || bad "allowlist refusal leaves the current release untouched"
+
+# --- §14.3: tampered release script ---------------------------------------------------
+REL_B=$FAKE/srv/tugpt-staging/releases/$SHA_B
+printf '# tampered after materialisation\n' >> "$REL_B/deploy/check-host.sh"
+run_script preflight >/dev/null 2>&1
+[ $? -ne 0 ] && ok "tampered release check-host.sh causes refusal" || bad "tampered release check-host.sh causes refusal"
+check "journal records the release-scripts mismatch" journal_has "reason=release-scripts-mismatch"
+printf '#!/bin/sh\nexit 0\n' > "$REL_B/deploy/check-host.sh"
+run_script preflight >/dev/null 2>&1
+[ $? -eq 0 ] && ok "preflight passes again after the release script is restored" || bad "preflight passes again after the release script is restored"
+
+# --- F3: preflight validates the INSTALLED definitions --------------------------
+# Fixture commit F carries a definitions-aware preflight stub: it
+# refuses when the INSTALLED definitions the mechanism points it at
+# (TUGPT_STAGING_DEFINITIONS_DIR, set by the mechanism under a scrubbed
+# environment) carry the divergence marker. The release's own files are
+# sound; only the installed set is bad — a gate that judged the
+# release's copies instead would wave this deploy through.
+fxgit checkout -q a5/rc6-candidate
+cat > "$FIXSRC/deploy/staging-preflight.sh" <<'STUB'
+#!/bin/sh
+# Fixture preflight (commit F): refuses when the INSTALLED definitions
+# carry the divergence marker.
+if [ -n "${TUGPT_STAGING_DEFINITIONS_DIR:-}" ] && grep -q DIVERGENT-MARKER "$TUGPT_STAGING_DEFINITIONS_DIR/docker-compose.staging.yml" 2>/dev/null; then
+    echo "fixture preflight: installed definitions are divergent" >&2
+    exit 1
+fi
+exit 0
+STUB
+fxgit add -A
+fxgit -c user.email=t@t.invalid -c user.name=t commit -qm 'fixture F (definitions-aware preflight)'
+SHA_F=$(fxgit rev-parse HEAD)
+fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
+allow_release "$SHA_F"
+# Mark the installed definitions divergent and regenerate the manifest
+# over them, so integrity passes and the refusal must come from the
+# preflight's judgement of the installed artifact.
+printf '# DIVERGENT-MARKER\n' >> "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.staging.yml"
+write_manifest
+if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"; fi
+printf 'sha=%s\n' "$SHA_F" > "$REQUEST"; fix_request
+run_script deploy >/dev/null 2>&1
+[ $? -ne 0 ] && ok "deploy refuses when installed definitions fail preflight (F3)" || bad "deploy refuses when installed definitions fail preflight (F3)"
+check "journal records the F3 preflight refusal" journal_has "reason=preflight-failed"
+[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
+    && ok "F3 refusal leaves the current release untouched" || bad "F3 refusal leaves the current release untouched"
+# Restore sound installed definitions.
+printf 'services: {}\n' > "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.staging.yml"
+write_manifest
+if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"; fi
+
+# --- F7: Compose interpolation is supplied, and stays out of the journal --------
+# Swap in a docker stub that records the NEXT_PUBLIC_* values from the
+# --env-file argument of each compose invocation: proof that the
+# interpolation source reaches the Compose client (without it, the
+# base file's \${NEXT_PUBLIC_*:?} guards refuse every real render).
+# The journal must still contain none of those values.
+cat > "$FAKE/fakebin/docker" <<'STUB'
+#!/bin/sh
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "--env-file" ] && [ -f "$a" ]; then
+        grep '^NEXT_PUBLIC_' "$a" >> "$TUGPT_STAGING_ROOT/docker-capture.log" 2>/dev/null || true
+    fi
+    prev=$a
+done
+exit 0
+STUB
+chmod 755 "$FAKE/fakebin/docker"
+rm -f "$FAKE/docker-capture.log"
+printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; fix_request
+run_script deploy >/dev/null 2>&1
+[ $? -eq 0 ] && ok "deploy succeeds with the interpolation env file wired (F7)" || bad "deploy succeeds with the interpolation env file wired (F7)"
+if grep -q 'NEXT_PUBLIC_SUPABASE_URL=https://staging.invalid' "$FAKE/docker-capture.log" 2>/dev/null; then
+    ok "compose invocations receive the staging env file for interpolation (F7)"
+else
+    bad "compose invocations receive the staging env file for interpolation (F7)"
+fi
+if grep -q 'staging\.invalid' "$JOURNAL"; then
+    bad "interpolated env values never reach the journal (F7)"
+else
+    ok "interpolated env values never reach the journal (F7)"
+fi
+printf '#!/bin/sh\nexit 0\n' > "$FAKE/fakebin/docker"
+chmod 755 "$FAKE/fakebin/docker"
+
+# --- F8: dispatch is on the RAW operation argument --------------------------------
+# "dep loy" sanitises to "deploy" — it must nevertheless be rejected
+# as an unknown operation (exit 2), never routed into op_deploy.
+run_script 'dep loy' >/dev/null 2>&1
+[ $? -eq 2 ] && ok "operation argument with a space is rejected as unknown (F8)" || bad "operation argument with a space is rejected as unknown (F8)"
+
+# --- F9: a missing state dir is an integrity failure, not a skip -------------------
+STATE_DIR_PATH=$FAKE/etc/tugpt-staging-deploy/state
+mv "$STATE_DIR_PATH" "$STATE_DIR_PATH.away"
+run_script preflight >/dev/null 2>&1
+[ $? -ne 0 ] && ok "missing state dir causes an integrity refusal (F9)" || bad "missing state dir causes an integrity refusal (F9)"
+check "journal records the missing state dir (F9)" journal_has "state dir missing"
+mv "$STATE_DIR_PATH.away" "$STATE_DIR_PATH"
+run_script preflight >/dev/null 2>&1
+[ $? -eq 0 ] && ok "preflight passes again after the state dir is restored (F9)" || bad "preflight passes again after the state dir is restored (F9)"
+
+# --- F4: a symlinked release script is refused at materialisation ------------------
+# Fixture commit G: deploy/check-host.sh is a SYMLINK out of the
+# release tree (to a path in the account home, as in the review's
+# ADV-1 probe). Checksums alone would record the target's bytes; the
+# mechanism must refuse the link itself, before anything executes it.
+fxgit checkout -q a5/rc6-candidate
+printf '#!/bin/sh\nexit 0\n' > "$FIXSRC/deploy/staging-preflight.sh"
+fxgit rm -q deploy/check-host.sh
+ln -s /home/tugpt-staging-deploy/payload.sh "$FIXSRC/deploy/check-host.sh"
+fxgit add -A
+fxgit -c user.email=t@t.invalid -c user.name=t commit -qm 'fixture G (symlinked check-host)'
+SHA_G=$(fxgit rev-parse HEAD)
+fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
+allow_release "$SHA_G"
+printf 'sha=%s\n' "$SHA_G" > "$REQUEST"; fix_request
+run_script deploy >/dev/null 2>&1
+[ $? -ne 0 ] && ok "deploy of a release with a symlinked check-host.sh is refused (F4)" || bad "deploy of a release with a symlinked check-host.sh is refused (F4)"
+check "journal records the F4 symlink refusal" journal_has "reason=release-script-symlink"
+[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
+    && ok "F4 refusal leaves the current release untouched" || bad "F4 refusal leaves the current release untouched"
+[ ! -d "$FAKE/srv/tugpt-staging/releases/$SHA_G" ] \
+    && ok "refused symlinked release tree is removed (F4)" || bad "refused symlinked release tree is removed (F4)"
+
 # --- installer --------------------------------------------------------------------------
 
 FAKE2=$WORK/fakeroot2
@@ -263,6 +459,10 @@ if [ -n "$CHOWN_TO" ]; then chown -R "$CHOWN_TO" "$FAKE2" "$CLONE"; chmod 755 "$
     && ok "installer laid down the script and manifest" || bad "installer laid down the script and manifest"
 [ -f "$FAKE2/etc/sudoers.d/tugpt-staging-deploy" ] \
     && ok "installer laid down the sudoers drop-in" || bad "installer laid down the sudoers drop-in"
+[ -f "$FAKE2/etc/tugpt-staging-deploy/approved-releases.txt" ] \
+    && ok "installer created the approved-release allowlist" || bad "installer created the approved-release allowlist"
+[ "$(stat -c '%a' "$FAKE2/var/log/tugpt-staging-deploy" 2>/dev/null)" = "750" ] \
+    && ok "installer created the journal directory 0750" || bad "installer created the journal directory 0750"
 
 # Installer refuses a dirty checkout.
 printf 'dirty\n' >> "$CLONE/README.md"

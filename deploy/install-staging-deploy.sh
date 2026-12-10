@@ -17,7 +17,12 @@
 #     this installer never writes a secret value)
 #   * /srv/tugpt-staging/mirror.git                   (bare mirror)
 #   * /srv/tugpt-staging/releases/                    (release exports)
-#   * /var/log/tugpt-staging-deploy/                  (journal directory)
+#   * /var/log/tugpt-staging-deploy/                  (journal directory,
+#     root:root 0750; the journal itself is 0640 — not world-readable,
+#     see SSH-ACCESS-PACKAGE.md §14.4)
+#   * /etc/tugpt-staging-deploy/approved-releases.txt (created EMPTY if
+#     absent — the operator adds deployable SHAs; never overwritten.
+#     Covered by the integrity manifest, §14.2)
 #   * /etc/tugpt-staging-deploy/manifest.sha256       (integrity manifest,
 #     paths relative to /, plus a `# env: <name>` header line per file
 #     currently in /etc/tugpt-staging/)
@@ -103,7 +108,8 @@ regen_manifest() {
             usr/local/sbin/tugpt-staging-deploy \
             etc/tugpt-staging-deploy/compose/docker-compose.yml \
             etc/tugpt-staging-deploy/compose/docker-compose.staging.yml \
-            etc/tugpt-staging-deploy/compose/Caddyfile)
+            etc/tugpt-staging-deploy/compose/Caddyfile \
+            etc/tugpt-staging-deploy/approved-releases.txt)
     } > "$tmp"
     mv "$tmp" "$MANIFEST"
     chmod 644 "$MANIFEST"
@@ -117,6 +123,18 @@ fi
 
 # --- verify the source checkout -------------------------------------------------
 
+# git reads against the operator-supplied checkout run with the two
+# config settings that EXECUTE programs neutralised (review finding
+# F10): a hostile checkout's .git/config can name a core.fsmonitor
+# program (run by `git status`) or a hooks path. The checkout is
+# operator-cloned in the intended flow and git's dubious-ownership
+# guard already fails closed for foreign-owned trees, so this is
+# defence in depth — but the reads below are meant to be pure reads,
+# and now they are.
+sgit() {
+    git -c core.fsmonitor= -c core.hooksPath=/dev/null "$@"
+}
+
 if [ -z "$SOURCE" ] || [ -z "$PINNED" ]; then
     printf 'usage: install-staging-deploy.sh --source <checkout> --pinned <40-hex-sha> [--remote <url>] [--manifest-only]\n' >&2
     exit 2
@@ -125,21 +143,21 @@ if ! printf '%s' "$PINNED" | grep -Eq '^[0-9a-f]{40}$'; then
     printf 'install-staging-deploy: --pinned must be a full 40-char lowercase hex SHA\n' >&2
     exit 2
 fi
-if [ ! -d "$SOURCE/.git" ] && ! git -C "$SOURCE" rev-parse --git-dir >/dev/null 2>&1; then
+if [ ! -d "$SOURCE/.git" ] && ! sgit -C "$SOURCE" rev-parse --git-dir >/dev/null 2>&1; then
     printf 'install-staging-deploy: %s is not a git checkout\n' "$SOURCE" >&2
     exit 1
 fi
-head_sha=$(git -C "$SOURCE" rev-parse HEAD)
+head_sha=$(sgit -C "$SOURCE" rev-parse HEAD)
 if [ "$head_sha" != "$PINNED" ]; then
     printf 'install-staging-deploy: refusing: checkout HEAD is %s, not the pinned %s\n' "$head_sha" "$PINNED" >&2
     exit 1
 fi
-if [ -n "$(git -C "$SOURCE" status --porcelain)" ]; then
+if [ -n "$(sgit -C "$SOURCE" status --porcelain)" ]; then
     printf 'install-staging-deploy: refusing: checkout %s is dirty; the install must come from a clean tree at the pinned commit\n' "$SOURCE" >&2
-    git -C "$SOURCE" status --porcelain >&2
+    sgit -C "$SOURCE" status --porcelain >&2
     exit 1
 fi
-if ! git -C "$SOURCE" cat-file -e "$PINNED^{commit}"; then
+if ! sgit -C "$SOURCE" cat-file -e "$PINNED^{commit}"; then
     printf 'install-staging-deploy: pinned commit not present in checkout\n' >&2
     exit 1
 fi
@@ -157,14 +175,14 @@ install -d -m 755 "$COMPOSE_DIR"
 install -d -m 700 "$ENV_DIR"
 install -d -m 755 "$ROOT/srv/tugpt-staging"
 install -d -m 755 "$ROOT/srv/tugpt-staging/releases"
-install -d -m 755 "$ROOT/var/log/tugpt-staging-deploy"
+install -d -m 750 "$ROOT/var/log/tugpt-staging-deploy"
 install -d -m 755 "$ROOT/usr/local/sbin"
 
 # --- files from the pinned commit ---------------------------------------------------
 
 extract() {
     # extract <repo-path> <dest> <mode>
-    git -C "$SOURCE" show "$PINNED:$1" > "$2.tmp"
+    sgit -C "$SOURCE" show "$PINNED:$1" > "$2.tmp"
     chmod "$3" "$2.tmp"
     mv "$2.tmp" "$2"
     printf 'installed %s (from %s)\n' "$2" "$1"
@@ -217,6 +235,27 @@ else
     printf 'warning: visudo not found; sudoers file installed unvalidated — run visudo -cf %s before relying on it\n' "$SUDOERS_DEST" >&2
 fi
 printf 'installed %s\n' "$SUDOERS_DEST"
+
+# --- approved-release allowlist (§14.2) -------------------------------------------------
+# Operator data, not repo content: created empty (header only) if
+# absent and NEVER overwritten — adding a deployable release SHA is a
+# deliberate root act, and the manifest regeneration below then covers
+# the new content.
+
+ALLOWLIST=$CONFIG_DIR/approved-releases.txt
+if [ ! -f "$ALLOWLIST" ]; then
+    {
+        printf '# TuGPT staging — approved-release allowlist.\n'
+        printf '# One deployable release SHA per line. A commit must be BOTH\n'
+        printf '# reachable from a5/rc6-candidate AND listed here before the\n'
+        printf '# deploy script will deploy (or roll back to) it. Adding a\n'
+        printf '# SHA is an operator act: edit as root, then regenerate the\n'
+        printf '# manifest (install-staging-deploy.sh --manifest-only).\n'
+    } > "$ALLOWLIST.tmp"
+    chmod 644 "$ALLOWLIST.tmp"
+    mv "$ALLOWLIST.tmp" "$ALLOWLIST"
+    printf 'created empty allowlist: %s (no release is deployable until the operator adds one)\n' "$ALLOWLIST"
+fi
 
 # --- manifest + report --------------------------------------------------------------------
 

@@ -40,29 +40,64 @@
 
 set -u   # deliberately NOT -e: one failing check must not end the run
 
-# --- test seams --------------------------------------------------------------
-# Each is a command line, word-split on use. Leave them unset in real use.
+# --- environment hardening -----------------------------------------------------
+# In real use this script runs as root against exactly the production
+# layout: system binaries resolved through a pinned PATH, the canonical
+# config paths, the production repo/env directories. Inherited
+# *_CMD / RESOLV_CONF / SSHD_CONFIG* / REPO_DIR / ENV_DIR values are
+# DISCARDED, so no inherited environment can substitute a command this
+# script executes or redirect what it inspects. (Review finding F2:
+# these seams used to be honoured unconditionally — the only guard was
+# a comment. The deploy mechanism also invokes this script under a
+# scrubbed environment, but the script no longer relies on its caller
+# for that property.)
+#
+# The seams survive only behind the explicit test opt-in
+# (TUGPT_CHECK_HOST_TEST_SEAMS=1), which the fixture test sets and
+# which prints a warning when active. It is never set by the runbook
+# invocation, and there is no reason to set it on the host.
 #
 # Assigned in two steps rather than with ${VAR:-default}: a default value
 # containing `}` (a Go template, e.g. {{.Names}}) terminates the expansion
 # early and silently mangles the command. That bug was in the first draft of
 # this file and produced `--format {{.Names}` - a template Docker rejects.
-[ -n "${SSHD_T_CMD:-}" ]    || SSHD_T_CMD='sshd -T'
-[ -n "${SS_CMD:-}" ]        || SS_CMD='ss -H -tlnp'
-[ -n "${DOCKER_PS_CMD:-}" ] || DOCKER_PS_CMD='docker ps --format {{.Names}}\t{{.Ports}}'
-[ -n "${SYSTEMCTL_CMD:-}" ] || SYSTEMCTL_CMD='systemctl'
-[ -n "${UFW_CMD:-}" ]       || UFW_CMD='ufw'
-[ -n "${DOCKER_CMD:-}" ]    || DOCKER_CMD='docker'
-[ -n "${RESOLV_CONF:-}" ]   || RESOLV_CONF='/etc/resolv.conf'
-[ -n "${SSHD_CONFIG:-}" ]   || SSHD_CONFIG='/etc/ssh/sshd_config'
-[ -n "${SSHD_CONFIG_D:-}" ] || SSHD_CONFIG_D='/etc/ssh/sshd_config.d'
-[ -n "${ID_CMD:-}" ]        || ID_CMD='id'
-[ -n "${STAT_CMD:-}" ]      || STAT_CMD='stat'
-
-REPO_DIR="${REPO_DIR:-/opt/tugpt}"
-ENV_DIR="${ENV_DIR:-/etc/tugpt}"
-COMPOSE_PROJECT="${COMPOSE_PROJECT:-tugpt}"
-ACME_HOST="${ACME_HOST:-acme-v02.api.letsencrypt.org}"
+if [ "${TUGPT_CHECK_HOST_TEST_SEAMS:-}" = "1" ]; then
+    printf 'check-host: WARNING: test seams enabled; not for host use\n' >&2
+    # Each is a command line, word-split on use.
+    [ -n "${SSHD_T_CMD:-}" ]    || SSHD_T_CMD='sshd -T'
+    [ -n "${SS_CMD:-}" ]        || SS_CMD='ss -H -tlnp'
+    [ -n "${DOCKER_PS_CMD:-}" ] || DOCKER_PS_CMD='docker ps --format {{.Names}}\t{{.Ports}}'
+    [ -n "${SYSTEMCTL_CMD:-}" ] || SYSTEMCTL_CMD='systemctl'
+    [ -n "${UFW_CMD:-}" ]       || UFW_CMD='ufw'
+    [ -n "${DOCKER_CMD:-}" ]    || DOCKER_CMD='docker'
+    [ -n "${RESOLV_CONF:-}" ]   || RESOLV_CONF='/etc/resolv.conf'
+    [ -n "${SSHD_CONFIG:-}" ]   || SSHD_CONFIG='/etc/ssh/sshd_config'
+    [ -n "${SSHD_CONFIG_D:-}" ] || SSHD_CONFIG_D='/etc/ssh/sshd_config.d'
+    [ -n "${ID_CMD:-}" ]        || ID_CMD='id'
+    [ -n "${STAT_CMD:-}" ]      || STAT_CMD='stat'
+    REPO_DIR="${REPO_DIR:-/opt/tugpt}"
+    ENV_DIR="${ENV_DIR:-/etc/tugpt}"
+    COMPOSE_PROJECT="${COMPOSE_PROJECT:-tugpt}"
+    ACME_HOST="${ACME_HOST:-acme-v02.api.letsencrypt.org}"
+else
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
+    SSHD_T_CMD='sshd -T'
+    SS_CMD='ss -H -tlnp'
+    DOCKER_PS_CMD='docker ps --format {{.Names}}\t{{.Ports}}'
+    SYSTEMCTL_CMD='systemctl'
+    UFW_CMD='ufw'
+    DOCKER_CMD='docker'
+    RESOLV_CONF='/etc/resolv.conf'
+    SSHD_CONFIG='/etc/ssh/sshd_config'
+    SSHD_CONFIG_D='/etc/ssh/sshd_config.d'
+    ID_CMD='id'
+    STAT_CMD='stat'
+    REPO_DIR='/opt/tugpt'
+    ENV_DIR='/etc/tugpt'
+    COMPOSE_PROJECT='tugpt'
+    ACME_HOST='acme-v02.api.letsencrypt.org'
+fi
 
 # Ports that are allowed to face the internet. Everything else must be bound to
 # loopback and reached through the proxy.

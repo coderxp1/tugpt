@@ -12,9 +12,14 @@
 #     is a refusal: non-zero exit, journal entry.
 #   * No free-form privileged input. The deploy target arrives ONLY via
 #     the one-line request file in the account's home (sha=<40 hex>),
-#     read once, strictly validated, required to exist in the root-owned
-#     mirror and to be reachable from refs/heads/a5/rc6-candidate, then
-#     consumed (deleted) whether the deploy succeeds or fails.
+#     strictly validated, required to exist in the root-owned mirror,
+#     to be reachable from refs/heads/a5/rc6-candidate AND to appear on
+#     the root-owned approved-release allowlist (ancestry alone is not
+#     sufficient), then consumed whether the deploy succeeds or fails.
+#     The request file itself is hardened (package addendum §14.1):
+#     symlinks, wrong ownership, group/other-writable modes, a drifted
+#     home directory, or content that changes between the pre-read and
+#     post-read stat are all refusals.
 #   * Before every operation except `status`, the script verifies the
 #     SHA-256 checksums, ownership and modes of itself, the Compose
 #     definitions, the Caddyfile, the manifest and the env directory
@@ -23,10 +28,25 @@
 #   * Releases are immutable root-owned exports under
 #     /srv/tugpt-staging/releases/<sha>/. A failed deploy or health check
 #     automatically rolls back to the previous recorded release through
-#     the same validated path.
+#     the same validated path. The two scripts a release contributes to
+#     privileged execution (deploy/staging-preflight.sh and
+#     deploy/check-host.sh) are checksummed at materialisation time
+#     into root-owned state and re-verified immediately before EVERY
+#     execution (§14.3): a release exported by this script is exactly
+#     the validated commit at creation, but only the recorded checksums
+#     prove it is still those bytes when a later rollback runs it.
 #   * Every invocation — success, failure, refusal — appends one or more
 #     lines to the deployment journal. The journal never contains secret
-#     values; this script never reads an env file's contents at all.
+#     values; this script never reads an env file's contents itself.
+#     The one sanctioned exception is Compose interpolation (F7):
+#     compose() hands the staging web.env to the Compose client via
+#     --env-file so the base file's ${NEXT_PUBLIC_*:?} guards resolve —
+#     the values are consumed by that client, never printed or
+#     journaled by this script.
+#     The journal directory is root-owned 0750 and the journal 0640 —
+#     NOT world-readable (§14.4): the account's read access to the
+#     journal is the `status` operation's tail, so every path by which
+#     the account sees anything continues to run through this script.
 #   * Production is never modified. The only production-adjacent acts are
 #     read-only: deploy/check-host.sh runs as a guardrail, and
 #     caddy-reload reloads the production Caddy container with the
@@ -90,6 +110,15 @@ fi
 export PATH
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG
 
+# Expected owner of the account-writable deploy-request file and of the
+# account home it lives in: the account itself in production; in test
+# mode the invoking user owns the whole fake layout.
+if [ "$TEST_MODE" -eq 1 ]; then
+    REQ_OWNER=$EXPECTED_OWNER
+else
+    REQ_OWNER=tugpt-staging-deploy
+fi
+
 SELF_PATH=$ROOT/usr/local/sbin/tugpt-staging-deploy
 CONFIG_DIR=$ROOT/etc/tugpt-staging-deploy
 MANIFEST=$CONFIG_DIR/manifest.sha256
@@ -102,7 +131,9 @@ RELEASES_DIR=$ROOT/srv/tugpt-staging/releases
 LOG_DIR=$ROOT/var/log/tugpt-staging-deploy
 JOURNAL=$LOG_DIR/journal.log
 ACCOUNT_HOME=$ROOT/home/tugpt-staging-deploy
+ACCOUNT_USER=tugpt-staging-deploy
 REQUEST_FILE=$ACCOUNT_HOME/deploy-request
+ALLOWLIST=$CONFIG_DIR/approved-releases.txt
 DEPLOY_KEY=$CONFIG_DIR/github_deploy_key
 RC6_REF=refs/heads/a5/rc6-candidate
 PROJECT=tugpt-staging
@@ -114,13 +145,15 @@ BROKER_HEALTH_CMD='wget -q -O /dev/null http://127.0.0.1:8080/healthz || curl -f
 COVERED_FILES="usr/local/sbin/tugpt-staging-deploy
 etc/tugpt-staging-deploy/compose/docker-compose.yml
 etc/tugpt-staging-deploy/compose/docker-compose.staging.yml
-etc/tugpt-staging-deploy/compose/Caddyfile"
+etc/tugpt-staging-deploy/compose/Caddyfile
+etc/tugpt-staging-deploy/approved-releases.txt"
 
 # Expected modes for covered paths and key directories.
 expected_mode() {
     case "$1" in
         usr/local/sbin/tugpt-staging-deploy) printf '755' ;;
         etc/tugpt-staging-deploy/manifest.sha256) printf '644' ;;
+        etc/tugpt-staging-deploy/approved-releases.txt) printf '644' ;;
         etc/tugpt-staging-deploy/compose/*) printf '644' ;;
         etc/tugpt-staging-deploy/state) printf '700' ;;
         etc/tugpt-staging) printf '700' ;;
@@ -137,7 +170,14 @@ journal() {
     local line
     line="$(date -u '+%Y-%m-%dT%H:%M:%SZ') user=${SUDO_USER:-$(id -un)} $*"
     if [ -d "$LOG_DIR" ] || mkdir -p "$LOG_DIR" 2>/dev/null; then
+        # Enforce the directory mode at creation too (F9): a journal
+        # dir recreated under a loose umask must not stay loose.
+        chmod 750 "$LOG_DIR" 2>/dev/null || true
         printf '%s\n' "$line" >> "$JOURNAL" 2>/dev/null || true
+        # The journal is 0640 root-owned (§14.4), never world-readable;
+        # enforce the mode on every append in case the file was created
+        # loosely. The account reads it only via `status`.
+        chmod 640 "$JOURNAL" 2>/dev/null || true
     fi
     printf '%s\n' "$line" >&2
 }
@@ -193,8 +233,16 @@ integrity_mismatches() {
         fi
     done
 
-    # State directory ownership/mode.
-    if [ -d "$STATE_DIR" ]; then
+    # State directory ownership/mode. A MISSING state dir is a
+    # mismatch, not a skip (review finding F9): state_write and
+    # journal recreate their directories, and now re-assert the modes
+    # at creation — but the gate must not wave through the first
+    # operation that would run against a state dir nobody created to
+    # spec.
+    if [ ! -d "$STATE_DIR" ]; then
+        printf 'state dir missing: %s\n' "$STATE_DIR"
+        mismatches=$((mismatches + 1))
+    else
         owner=$(stat -c '%U' "$STATE_DIR" 2>/dev/null || printf '?')
         mode=$(stat -c '%a' "$STATE_DIR" 2>/dev/null || printf '?')
         if [ "$owner" != "$EXPECTED_OWNER" ] || [ "$mode" != "700" ]; then
@@ -264,8 +312,169 @@ state_read() {
 state_write() {
     # state_write <name> <sha>
     mkdir -p "$STATE_DIR"
+    chmod 700 "$STATE_DIR" 2>/dev/null || true
     printf '%s\n' "$2" > "$STATE_DIR/$1.tmp"
     mv "$STATE_DIR/$1.tmp" "$STATE_DIR/$1"
+}
+
+# --- deploy request (§14.1: symlink / race hardening) ----------------------------
+
+REQUEST_CONTENT=""
+
+request_fingerprint() {
+    stat -c '%d:%i:%s:%Y:%a:%U' "$REQUEST_FILE" 2>/dev/null || printf 'missing'
+}
+
+consume_request() {
+    rm -f "$REQUEST_FILE" 2>/dev/null || true
+}
+
+read_deploy_request() {
+    # Validates and reads the deploy request into $REQUEST_CONTENT.
+    # Every path — success, malformed, raced — consumes the request
+    # file where one exists, and every refusal goes through refuse().
+    #
+    # The threat is a request that is not what it appears to be at the
+    # moment it is used: a symlink planted in place of the file, a file
+    # owned by someone else, a group/other-writable file a second local
+    # user could rewrite, a home directory whose ownership or mode has
+    # drifted so the file could have been planted, or content swapped
+    # between the check and the read. Each is checked, and the file is
+    # re-stated after the read: if the fingerprint (device, inode,
+    # size, mtime, mode, owner) moved, the bytes in memory may not be
+    # one consistent request and the run refuses rather than guesses.
+    local owner mode fp_before fp_after
+
+    if [ -L "$ACCOUNT_HOME" ] || [ ! -d "$ACCOUNT_HOME" ]; then
+        refuse "account home is missing or a symlink"
+    fi
+    owner=$(stat -c '%U' "$ACCOUNT_HOME" 2>/dev/null || printf '?')
+    mode=$(stat -c '%a' "$ACCOUNT_HOME" 2>/dev/null || printf '?')
+    if [ "$owner" != "$REQ_OWNER" ] || [ $((8#$mode & 8#022)) -ne 0 ]; then
+        refuse "account home owner/mode is $owner/$mode; expected $REQ_OWNER with no group/other write"
+    fi
+
+    if [ -L "$REQUEST_FILE" ]; then
+        consume_request
+        refuse "deploy request is a symlink; refusing"
+    fi
+    if [ ! -f "$REQUEST_FILE" ]; then
+        refuse "no deploy request file at $REQUEST_FILE"
+    fi
+    owner=$(stat -c '%U' "$REQUEST_FILE" 2>/dev/null || printf '?')
+    mode=$(stat -c '%a' "$REQUEST_FILE" 2>/dev/null || printf '?')
+    if [ "$owner" != "$REQ_OWNER" ] || [ $((8#$mode & 8#022)) -ne 0 ]; then
+        consume_request
+        refuse "deploy request owner/mode is $owner/$mode; expected $REQ_OWNER with no group/other write"
+    fi
+
+    fp_before=$(request_fingerprint)
+    REQUEST_CONTENT=$(cat "$REQUEST_FILE")
+    if [ -L "$REQUEST_FILE" ]; then
+        consume_request
+        refuse "deploy request became a symlink while being read"
+    fi
+    fp_after=$(request_fingerprint)
+    consume_request
+    if [ "$fp_before" != "$fp_after" ]; then
+        refuse "deploy request changed while being read (stat $fp_before -> $fp_after)"
+    fi
+}
+
+# --- approved-release allowlist (§14.2) -------------------------------------------
+
+require_allowlisted() {
+    # require_allowlisted <sha> — ancestry proves a commit sits on the
+    # integration line; it does not prove anyone approved deploying
+    # THAT commit. The allowlist is the explicit approval: a root-owned
+    # file, covered by the integrity manifest (so the account cannot
+    # alter it undetected), naming deployable release SHAs one per
+    # line ('#' comments allowed). Adding a SHA is an operator act.
+    local sha=$1
+    if [ ! -f "$ALLOWLIST" ]; then
+        refuse "approved-release allowlist missing at $ALLOWLIST"
+    fi
+    if ! sed 's/#.*$//' "$ALLOWLIST" | grep -qx "$sha"; then
+        refuse "commit $sha is not on the approved-release allowlist"
+    fi
+    journal "op=$OP allowlist=ok sha=$sha"
+}
+
+# --- release script integrity (§14.3) ----------------------------------------------
+# The deploy path executes two scripts from inside each release tree as
+# root: deploy/staging-preflight.sh and deploy/check-host.sh. The
+# release export is created by THIS script from the root-owned mirror
+# at the validated SHA, so at creation the bytes are exactly the
+# commit's — but the tree then sits on disk, and a later rollback may
+# execute it long afterwards. Checksums recorded at materialisation
+# time (into root-owned state) and re-verified immediately before
+# every execution close that gap: what runs is provably what was
+# exported. Both scripts must additionally be REGULAR files in the
+# tree: a symlink out of the release is refused at record time and at
+# verify time (F4) — a checksum records a link target's bytes just as
+# happily as a file's, and the target may live in writable storage.
+
+RELEASE_SCRIPTS="deploy/staging-preflight.sh deploy/check-host.sh"
+
+record_release_scripts() {
+    # record_release_scripts <sha> — checksum a fresh release's
+    # privileged scripts into root-owned state.
+    local sha=$1 release=$RELEASES_DIR/$1 rel sumfile tmp
+    sumfile=$STATE_DIR/release-scripts-$sha.sha256
+    mkdir -p "$STATE_DIR"
+    chmod 700 "$STATE_DIR" 2>/dev/null || true
+    tmp=$sumfile.tmp
+    : > "$tmp"
+    for rel in $RELEASE_SCRIPTS; do
+        if [ -L "$release/$rel" ]; then
+            # A privileged script must be a file IN the release tree,
+            # never a link out of it (review finding F4): the checksum
+            # alone would happily record whatever the link points at —
+            # including account-writable storage — and leave a
+            # verify-to-execute race against that target.
+            rm -f "$tmp"
+            journal "op=$OP result=failed reason=release-script-symlink sha=$sha script=$rel"
+            return 1
+        fi
+        if [ ! -f "$release/$rel" ]; then
+            rm -f "$tmp"
+            journal "op=$OP result=failed reason=release-script-missing sha=$sha script=$rel"
+            return 1
+        fi
+        if ! (cd "$release" && sha256sum "$rel") >> "$tmp"; then
+            rm -f "$tmp"
+            journal "op=$OP result=failed reason=release-checksum-failed sha=$sha script=$rel"
+            return 1
+        fi
+    done
+    chmod 600 "$tmp"
+    mv "$tmp" "$sumfile"
+    return 0
+}
+
+verify_release_scripts() {
+    # verify_release_scripts <sha> — the release's privileged scripts
+    # must still be the bytes recorded at materialisation time.
+    local sha=$1 release=$RELEASES_DIR/$1 sumfile rel
+    sumfile=$STATE_DIR/release-scripts-$sha.sha256
+    if [ ! -f "$sumfile" ]; then
+        journal "op=$OP result=failed reason=release-checksums-missing sha=$sha"
+        return 1
+    fi
+    # Symlink rejection (F4) is repeated here, not only at record time:
+    # a tree materialised before this rule existed — or tampered with
+    # since — must not reach execution through the verify path either.
+    for rel in $RELEASE_SCRIPTS; do
+        if [ -L "$release/$rel" ]; then
+            journal "op=$OP result=failed reason=release-script-symlink sha=$sha script=$rel"
+            return 1
+        fi
+    done
+    if ! (cd "$release" && sha256sum -c "$sumfile" >/dev/null 2>&1); then
+        journal "op=$OP result=failed reason=release-scripts-mismatch sha=$sha"
+        return 1
+    fi
+    return 0
 }
 
 # --- compose / docker helpers ----------------------------------------------------
@@ -274,11 +483,51 @@ compose() {
     # compose <release-dir> <args...> — the one fixed Compose invocation
     # shape: hard-coded project name, root-owned definition files,
     # release directory as project directory (build context).
+    #
+    # --env-file (review finding F7): the base Compose file guards
+    # web's build args with ${NEXT_PUBLIC_*:?missing …}, and EVERY
+    # Compose invocation that loads the project — up, ps, logs, down —
+    # resolves interpolation, so without a source for those variables
+    # the mechanism's first real deploy would refuse at render time.
+    # The staging web.env is the single source of truth for them (the
+    # same file production's runbook sources before invoking Compose):
+    # the Compose client reads it for interpolation only — this script
+    # never opens it, never prints its values, and no value from it
+    # reaches the journal (the deploy harness's capture case proves
+    # both halves). The alternative, a separate operator-provisioned
+    # interpolation file holding only the NEXT_PUBLIC_* values, was
+    # rejected: a second copy of those values can silently diverge
+    # from web.env and bake a wrong public URL into the build while
+    # the runtime uses the right one.
     local release=$1
     shift
-    docker compose --project-directory "$release" -p "$PROJECT" \
+    docker compose --env-file "$ENV_DIR/web.env" \
+        --project-directory "$release" -p "$PROJECT" \
         -f "$COMPOSE_DIR/docker-compose.yml" \
         -f "$COMPOSE_DIR/docker-compose.staging.yml" "$@"
+}
+
+run_release_script() {
+    # run_release_script <abs path> — execute one of a release's two
+    # privileged scripts (staging-preflight.sh / check-host.sh) under a
+    # SCRUBBED environment (review finding F2). The recorded checksums
+    # prove the scripts' bytes; their behaviour must not be selectable
+    # through the environment they inherit. env -i plus exactly what
+    # the mechanism itself sets:
+    #   PATH — this script's own PATH (the fixed production PATH; the
+    #          fakebin PATH in test mode, so harness stubs still work);
+    #   TUGPT_STAGING_DEFINITIONS_DIR — the installed definitions the
+    #          preflight must validate (F3; check-host ignores it).
+    # Nothing else survives: no *_CMD command seams, no test-seam
+    # opt-ins (TUGPT_STAGING_PREFLIGHT_TEST_SEAMS /
+    # TUGPT_CHECK_HOST_TEST_SEAMS), no Docker target variables. Both
+    # scripts additionally pin their own PATH and gate their seams
+    # behind their test opt-ins — defence in depth, so neither layer
+    # relies on the other.
+    local script=$1
+    env -i PATH="$PATH" \
+        TUGPT_STAGING_DEFINITIONS_DIR="$COMPOSE_DIR" \
+        sh "$script"
 }
 
 release_preflight() {
@@ -287,8 +536,9 @@ release_preflight() {
     # by the production guardrail, read-only. Returns non-zero if either
     # fails.
     local release=$1
-    sh "$release/deploy/staging-preflight.sh" || return 1
-    sh "$release/deploy/check-host.sh" || return 1
+    verify_release_scripts "${release##*/}" || return 1
+    run_release_script "$release/deploy/staging-preflight.sh" || return 1
+    run_release_script "$release/deploy/check-host.sh" || return 1
     return 0
 }
 
@@ -312,7 +562,11 @@ health_checks() {
         journal "op=$OP health=broker-failed"
         return 1
     fi
-    if ! sh "$release/deploy/check-host.sh" >/dev/null 2>&1; then
+    if ! verify_release_scripts "${release##*/}"; then
+        journal "op=$OP health=release-scripts-unverified"
+        return 1
+    fi
+    if ! run_release_script "$release/deploy/check-host.sh" >/dev/null 2>&1; then
         journal "op=$OP health=check-host-failed"
         return 1
     fi
@@ -333,7 +587,7 @@ activate_release() {
         journal "op=$OP result=failed reason=preflight-failed sha=$sha"
         return 1
     fi
-    if ! compose "$release" up -d --build; then
+    if ! compose_up_build "$release"; then
         journal "op=$OP result=failed reason=compose-up-failed sha=$sha"
         return 1
     fi
@@ -343,12 +597,45 @@ activate_release() {
     return 0
 }
 
+compose_up_build() {
+    # compose_up_build <release-dir> — `up -d --build`, with the build
+    # bounded where the tooling allows (§14.5). Image builds execute
+    # inside the Docker daemon, so no client-side flag bounds daemon
+    # work directly; what CAN be bounded is this client tree, via a
+    # systemd scope when systemd is present (probed first; a failed
+    # probe falls back to the plain invocation rather than failing the
+    # deploy). The substantive resource control is the per-service
+    # limits in the Compose definitions, which staging-preflight
+    # asserts for every service. The journal records which form ran.
+    local release=$1
+    if [ "$TEST_MODE" -eq 0 ] && [ -d /run/systemd/system ] \
+        && command -v systemd-run >/dev/null 2>&1 \
+        && systemd-run --scope -q -p MemoryMax=8G -p CPUQuota=600% -- true 2>/dev/null; then
+        journal "op=$OP build-scope=systemd-run memorymax=8G cpuquota=600%"
+        systemd-run --scope -q -p MemoryMax=8G -p CPUQuota=600% -- \
+            docker compose --env-file "$ENV_DIR/web.env" \
+            --project-directory "$release" -p "$PROJECT" \
+            -f "$COMPOSE_DIR/docker-compose.yml" \
+            -f "$COMPOSE_DIR/docker-compose.staging.yml" up -d --build
+        return $?
+    fi
+    journal "op=$OP build-scope=none"
+    compose "$release" up -d --build
+}
+
 materialise_release() {
     # materialise_release <sha> — export the commit from the mirror into
-    # an immutable release directory (no-op if it already exists).
+    # an immutable release directory (no-op if it already exists), and
+    # record the privileged-script checksums for the new release (§14.3).
+    # An existing release whose checksums were never recorded has no
+    # provenance: refuse rather than trust it.
     local sha=$1 dest=$RELEASES_DIR/$1 tmp
     if [ -d "$dest" ]; then
-        return 0
+        if [ -f "$STATE_DIR/release-scripts-$sha.sha256" ]; then
+            return 0
+        fi
+        journal "op=$OP result=failed reason=release-checksums-missing sha=$sha"
+        return 1
     fi
     mkdir -p "$RELEASES_DIR"
     tmp=$RELEASES_DIR/.tmp-$sha-$$
@@ -360,19 +647,20 @@ materialise_release() {
     fi
     chmod -R a+rX "$tmp"
     mv "$tmp" "$dest"
+    if ! record_release_scripts "$sha"; then
+        rm -rf "$dest"
+        return 1
+    fi
     return 0
 }
 
 # --- operations ------------------------------------------------------------------
 
 op_deploy() {
-    # 1. Read the request file ONCE, then consume it whatever happens.
-    if [ ! -f "$REQUEST_FILE" ]; then
-        refuse "no deploy request file at $REQUEST_FILE"
-    fi
-    local content
-    content=$(cat "$REQUEST_FILE")
-    rm -f "$REQUEST_FILE"
+    # 1. Read the request file under the §14.1 hardening rules; the
+    #    reader consumes it on every path.
+    read_deploy_request
+    local content=$REQUEST_CONTENT
     case "$content" in
         *"
 "*) refuse "deploy request is not exactly one line" ;;
@@ -402,6 +690,7 @@ op_deploy() {
     if ! git -C "$MIRROR" merge-base --is-ancestor "$sha" "$RC6_REF" 2>/dev/null; then
         refuse "commit $sha is not reachable from $RC6_REF"
     fi
+    require_allowlisted "$sha"
 
     # 4. Materialise, activate, record — or roll back.
     local previous current
@@ -446,6 +735,9 @@ op_rollback() {
         refuse "no previous release recorded"
     fi
     journal "op=rollback from=${current:-none} to=$previous"
+    # A release removed from the allowlist (e.g. found defective) must
+    # not come back via rollback either; revocation has to mean it.
+    require_allowlisted "$previous"
     if ! materialise_release "$previous"; then
         exit 1
     fi
@@ -491,6 +783,12 @@ op_status() {
         compose "$RELEASES_DIR/$current" ps || true
         compose "$RELEASES_DIR/$current" logs --tail=50 web credential-broker 2>/dev/null || true
     fi
+    # The journal itself is root-only on disk (§14.4); this tail is the
+    # account's audited read access to it.
+    if [ -f "$JOURNAL" ]; then
+        printf '\nrecent journal entries:\n'
+        tail -n 50 "$JOURNAL" || true
+    fi
     journal "op=status result=ok current=${current:-none} previous=${previous:-none}"
 }
 
@@ -513,10 +811,14 @@ op_inspect() {
         if [ -n "$current" ]; then
             release=$RELEASES_DIR/$current
             printf '\n## check-host (release %s)\n' "$current"
-            sh "$release/deploy/check-host.sh" 2>&1 || true
+            if verify_release_scripts "$current"; then
+                run_release_script "$release/deploy/check-host.sh" 2>&1 || true
+            else
+                printf 'check-host NOT run: release scripts failed integrity verification\n'
+            fi
         fi
     } > "$out"
-    chmod 644 "$out" 2>/dev/null || true
+    chmod 640 "$out" 2>/dev/null || true
     journal "op=inspect result=ok file=$out"
     printf 'inspection written to %s\n' "$out"
 }
@@ -560,9 +862,15 @@ if [ $# -ne 1 ]; then
 fi
 
 OP=$1
-# Sanitised copy for journal lines (the case below is the real gate).
+# Dispatch is on the RAW argument (review finding F8). OP_LOG is a
+# sanitised copy used ONLY where the raw value would be written to the
+# journal (the unknown-operation line below): a privileged dispatcher
+# must gate on exactly what it was given — sanitising first would let
+# a mutated string ("dep loy" -> "deploy") reach an operation it does
+# not name. Through the sudoers grant this was unreachable (sudo
+# matches the argument exactly before the script starts); the gate is
+# now correct regardless of the caller.
 OP_LOG=$(printf '%s' "$OP" | tr -cd 'a-zA-Z0-9-' | head -c 40)
-OP=$OP_LOG
 
 case "$OP" in
     deploy)       op_deploy ;;
@@ -572,7 +880,7 @@ case "$OP" in
     inspect)      op_inspect ;;
     caddy-reload) op_caddy_reload ;;
     *)
-        journal "op=${OP:-empty} result=refused reason=unknown-operation"
+        journal "op=${OP_LOG:-empty} result=refused reason=unknown-operation"
         printf 'tugpt-staging-deploy: unknown operation\n' >&2
         exit 2
         ;;
