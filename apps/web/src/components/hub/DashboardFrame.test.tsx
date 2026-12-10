@@ -28,7 +28,7 @@ describe('DashboardFrame navigation', () => {
     const links = within(side()).getAllByRole('link');
     expect(links[1]).toBe(pill); // right after the TuGPT logo
     const hrefs = links.map((a) => a.getAttribute('href'));
-    for (const h of ['/dashboard', '/workspace', '/workspace/library', '/workspace/approvals', '/workspace/images', '/workspace/agents', '/dashboard/connect', '/dashboard/settings', '/dashboard/analytics', '/dashboard/inbox', '/dashboard/drafts', '/dashboard/knowledge', '/dashboard/media'])
+    for (const h of ['/dashboard', '/workspace', '/workspace/library', '/workspace/approvals', '/workspace/images', '/workspace/agents', '/dashboard/connect', '/dashboard/settings', '/dashboard/analytics', '/dashboard/inbox', '/dashboard/drafts', '/dashboard/knowledge', '/dashboard/crm', '/dashboard/media'])
       expect(hrefs, h).toContain(h);
     // No dead ends: nothing points at a page that does not exist, and no non-link "planned" items.
     expect(hrefs).not.toContain('/dashboard/agents');
@@ -40,7 +40,8 @@ describe('DashboardFrame navigation', () => {
     render(<DashboardFrame email="anna@example.test" features={ALL_ON}><p>x</p></DashboardFrame>);
     expect(within(screen.getByRole('navigation', { name: 'Workspace' })).getAllByRole('link').map((a) => a.textContent)).toEqual(['Chat', 'Library', 'Approvals', 'Images', 'Agents']);
     expect(within(screen.getByRole('navigation', { name: 'Your organization' })).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/dashboard/connect', '/dashboard/settings', '/dashboard/analytics']);
-    expect(within(screen.getByRole('navigation', { name: 'Customer messaging' })).getAllByRole('link')).toHaveLength(4);
+    expect(within(screen.getByRole('navigation', { name: 'Customer messaging' })).getAllByRole('link')).toHaveLength(5);
+    expect(within(screen.getByRole('navigation', { name: 'Customer messaging' })).getAllByRole('link').map((a) => a.getAttribute('href'))).toContain('/dashboard/crm');
   });
 
   it('tags entries with the real state, with the state separated for assistive tech', () => {
@@ -71,9 +72,16 @@ describe('DashboardFrame navigation', () => {
     nav.path = '/dashboard/connect';
   });
 
-  it('shows the active organization and role when the session has one', () => {
+  it('keeps the identity block to the person: no organization or role label duplicates the switcher (paul §3, 2026-12-09)', () => {
     render(<DashboardFrame fullName="Ben Kraus" email="ben@nordwind.example" organizationName="Nordwind Spedition (test)" role="owner" features={ALL_ON}><p>x</p></DashboardFrame>);
-    expect(screen.getByTestId('active-org').textContent).toBe('Nordwind Spedition (test) · Owner');
+    expect(screen.queryByTestId('active-org')).toBeNull();
+    const profile = within(side()).getByRole('link', { name: /Ben Kraus/ });
+    expect(profile?.textContent).toContain('Ben Kraus');
+    expect(profile?.textContent).toContain('ben@nordwind.example');
+    expect(profile?.textContent).not.toContain('Nordwind');
+    expect(profile?.textContent).not.toContain('Owner');
+    // The organization is named exactly once in the account area: the switcher trigger.
+    expect(screen.getByRole('button', { name: 'Nordwind Spedition (test)' })).toBeTruthy();
   });
 
   it('falls back to the email when the person has no display name', () => {
@@ -82,8 +90,8 @@ describe('DashboardFrame navigation', () => {
   });
 });
 
-describe('DashboardFrame organization switcher (F-3)', () => {
-  it('mounts the switcher under the identity block, labelled with the active organization and role, lazy until clicked', async () => {
+describe('DashboardFrame organization switcher (F-3; single location per paul §3, 2026-12-09)', () => {
+  it('mounts the switcher in the account area, labelled with the active organization only, lazy until clicked', async () => {
     const fetcher = vi.fn(async () => ({ ok: true, json: async () => ({ organizations: [
       { organizationId: 'org-a', organizationName: 'Nordwind Spedition (test)', role: 'owner' },
       { organizationId: 'org-b', organizationName: 'Zweite GmbH', role: 'admin' },
@@ -91,7 +99,7 @@ describe('DashboardFrame organization switcher (F-3)', () => {
     vi.stubGlobal('fetch', fetcher);
     try {
       render(<DashboardFrame fullName="Ben Kraus" email="ben@nordwind.example" organizationName="Nordwind Spedition (test)" organizationId="org-a" role="owner" features={ALL_ON}><p>x</p></DashboardFrame>);
-      const trigger = screen.getByRole('button', { name: 'Nordwind Spedition (test) · Owner' });
+      const trigger = screen.getByRole('button', { name: 'Nordwind Spedition (test)' });
       expect(fetcher).not.toHaveBeenCalled();
       fireEvent.click(trigger);
       expect(await screen.findByText('Current')).toBeTruthy();

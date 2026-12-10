@@ -18,10 +18,6 @@ import s from './workspace.module.css';
 export interface WorkspaceFrameProps {
   readonly fullName?: string | null;
   readonly email: string | null;
-  /** The active organization (from the session), for the account menu's switcher section. */
-  readonly organizationName?: string | null;
-  readonly organizationRole?: string | null;
-  readonly organizationId?: string | null;
   /** Owner/admin of the active organization (UI hint; the approvals API checks the role again). */
   readonly canDecide?: boolean;
   readonly children: React.ReactNode;
@@ -36,7 +32,7 @@ const FOCUSABLE = 'a[href]:not([aria-disabled="true"]),button:not([disabled]),in
  * collapsed; below that it is a drawer behind a menu button, with a focus trap.
  * Like the Dashboard it shows the signed-in person, never the organization's name.
  */
-export function WorkspaceFrame({ fullName = null, email, organizationName = null, organizationRole = null, organizationId = null, canDecide = false, children }: WorkspaceFrameProps) {
+export function WorkspaceFrame({ fullName = null, email, canDecide = false, children }: WorkspaceFrameProps) {
   const t = useT();
   const pathname = usePathname() ?? WORKSPACE_HOME;
   const { threads, failed, retry, busy } = useThreads();
@@ -155,7 +151,7 @@ export function WorkspaceFrame({ fullName = null, email, organizationName = null
           <Link href="/dashboard" prefetch={false} className={s.toDashboard}>
             <Icon name="dashboard" /><span>{t('workspace.openDashboard')}</span><span className={s.footHint}>{t('workspace.dashboardHint')}</span>
           </Link>
-          <ProfileMenu fullName={fullName} email={email} organizationName={organizationName} organizationRole={organizationRole} organizationId={organizationId} />
+          <ProfileMenu fullName={fullName} email={email} />
         </div>
       </aside>
       {open && <button type="button" className={s.backdrop} aria-label={t('workspace.closeMenu')} onClick={close} tabIndex={-1} />}

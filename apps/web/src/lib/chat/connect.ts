@@ -36,6 +36,7 @@ import {
   builtinRegistry, MCP_NO_CREDENTIAL, MCP_PROVIDER, mcpDirectory, verifyMcpTool,
   type ChatToolRegistry, type McpDeps, type McpToolEntry, type StaticSecretSource,
 } from './mcp';
+import { CRM_PROVIDER_KEY } from '@/lib/crm-api/tools';
 
 export interface ChatToolContext {
   readonly organizationId: string;
@@ -285,7 +286,20 @@ export function buildChatToolset(db: ChatDb, ctx: ChatToolContext, attached: rea
   const authKindFor = (endpointId: string) => mcpEntries.find((c) => c.row.connectionId === endpointId)?.mcp?.authKind ?? null;
   const tokens: AccessTokenSource = {
     async getAccessToken(scope) {
-      if (!isMcp(scope.connectionId)) return inner.getAccessToken(scope);
+      if (!isMcp(scope.connectionId)) {
+        // First-party connections (TuGPT CRM) hold no broker credential —
+        // their data never leaves the database, and the tool reads it
+        // through the caller's own client, ignoring the token. The
+        // runtime still asks for one after authorization; answer it the
+        // way anonymous MCP endpoints are answered. The provider check
+        // runs against the server-side connection row, and authorization
+        // (authorize + grants) has already passed by this point.
+        try {
+          const conn = await connections.getConnection(scope.organizationId, scope.connectionId);
+          if (conn?.provider === CRM_PROVIDER_KEY) return MCP_NO_CREDENTIAL.getAccessToken(scope);
+        } catch { /* fall through to the broker: fail closed there, not here */ }
+        return inner.getAccessToken(scope);
+      }
       const auth = authConnectionFor(scope.connectionId);
       if (auth === null) return MCP_NO_CREDENTIAL.getAccessToken(scope);
       if (authKindFor(scope.connectionId) === 'oauth') {

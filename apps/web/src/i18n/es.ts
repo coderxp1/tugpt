@@ -141,6 +141,7 @@ export const es = {
   'workspace.files.refusedUnreadable': 'no se pudo leer el archivo.',
   'workspace.capability.unavailable': 'Capacidad no disponible',
   'workspace.model.button': 'Capacidad del asistente: {model}',
+  'workspace.model.capability': 'Capacidad',
   'workspace.model.choose': 'Elegir una capacidad del asistente',
   'workspace.model.none': 'No disponible',
   'workspace.model.private': 'Privado',

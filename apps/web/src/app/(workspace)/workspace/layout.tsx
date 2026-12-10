@@ -25,7 +25,7 @@ export default async function WorkspaceLayout({ children }: Readonly<{ children:
   const locale = (await cookies()).get('tugpt_workspace_locale')?.value === 'es' ? 'es' : 'en';
   return (
     <I18nProvider locale={locale}><ThreadsProvider initialThreads={threads}>
-      <WorkspaceFrame fullName={session.fullName ?? null} email={session.email || null} organizationName={session.tenant.organizationName} organizationRole={session.tenant.role} organizationId={session.tenant.organizationId} canDecide={canApproveMcpCalls(session)}>{children}</WorkspaceFrame>
+      <WorkspaceFrame fullName={session.fullName ?? null} email={session.email || null} canDecide={canApproveMcpCalls(session)}>{children}</WorkspaceFrame>
     </ThreadsProvider></I18nProvider>
   );
 }

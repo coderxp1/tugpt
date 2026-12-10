@@ -1,0 +1,13 @@
+# TuGPT staging deployment — grants ONE root-owned script, fixed operations only.
+# The script takes no free-form input; the deploy target arrives via a
+# validated request file (see SSH-ACCESS-PACKAGE.md §4.3).
+# No wildcards, no env_keep: sudo resets the environment, so no variable
+# set by the account (including the script's unprivileged-only test
+# override, TUGPT_STAGING_ROOT) can reach the script through this grant.
+tugpt-staging-deploy ALL=(root) NOPASSWD: \
+    /usr/local/sbin/tugpt-staging-deploy deploy, \
+    /usr/local/sbin/tugpt-staging-deploy rollback, \
+    /usr/local/sbin/tugpt-staging-deploy preflight, \
+    /usr/local/sbin/tugpt-staging-deploy status, \
+    /usr/local/sbin/tugpt-staging-deploy inspect, \
+    /usr/local/sbin/tugpt-staging-deploy caddy-reload

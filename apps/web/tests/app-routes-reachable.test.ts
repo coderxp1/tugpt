@@ -38,6 +38,12 @@ import { NAV_ITEMS, isActive } from '../src/components/shell/nav-items';
 /** Pages that are arrived at some way other than the primary navigation. */
 const REACHED_BY: ReadonlyArray<{ path: string; by: string }> = [
   { path: '/dashboard/connect', by: 'DashboardFrame sidebar "Connect" link, the Chat @ picker empty state, and Settings "Manage connections".' },
+  { path: '/dashboard/crm', by: 'DashboardFrame sidebar "CRM" link (components/hub/DashboardFrame.tsx org navigation), on every dashboard page.' },
+  { path: '/dashboard/crm/contacts', by: 'The CRM section tabs (components/crm/CrmTabs.tsx) rendered by the CRM layout on every CRM page, and the contacts count on the CRM overview.' },
+  { path: '/dashboard/crm/contacts/[contactId]', by: 'Every row of the CRM contacts list links to its detail page (components/crm/ContactsManager.tsx), and company detail lists its linked contacts the same way. A dynamic route has no single URL.' },
+  { path: '/dashboard/crm/companies', by: 'The CRM section tabs (components/crm/CrmTabs.tsx) rendered by the CRM layout on every CRM page, and the companies count on the CRM overview.' },
+  { path: '/dashboard/crm/companies/[companyId]', by: 'Every row of the CRM companies list links to its detail page (components/crm/CompaniesManager.tsx), and a contact detail links to its company. A dynamic route has no single URL.' },
+  { path: '/dashboard/crm/pipeline', by: 'The CRM section tabs (components/crm/CrmTabs.tsx) rendered by the CRM layout on every CRM page, and the open-deals count on the CRM overview.' },
   { path: '/dashboard/create', by: 'DashboardFrame sidebar "Create" link (components/hub/DashboardFrame.tsx), on every dashboard page.' },
   { path: '/dashboard/settings', by: 'DashboardFrame profile block in the sidebar footer and the account mark in the top bar both link here.' },
   { path: '/dashboard/welcome', by: 'Tenant-less sessions are redirected here by the dashboard hub page, the (tools) layout and the Workspace layout (create an organization, F-4); Settings > Organization also links here with "Create another organization".' },

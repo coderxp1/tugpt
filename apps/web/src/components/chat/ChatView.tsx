@@ -30,7 +30,7 @@ export function ChatView({ models: configured, canApprove = false, firstName = n
   const models = c.models;
   const t = useT();
   const { threads, manage } = useThreads();
-  const title = (c.activeId && threads?.find((x) => x.id === c.activeId)?.title) || 'New chat';
+  const title = (c.activeId && threads?.find((x) => x.id === c.activeId)?.title) || t('workspace.newChat');
   const fresh = c.activeId === null && c.messages.length === 0 && c.live === null && c.approvals.length === 0;
 
   function pickStarter(text: string) {

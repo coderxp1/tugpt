@@ -2,11 +2,14 @@
 /** M4 Chat: @ button, picker search/grouping/count, stored tool results, readable chips, Spanish. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-// RC4 integration (Agent 5): ChatWorkspace was removed in RC2 (chat lives in the Workspace ChatView, Agent 3).
-// Tests that rendered it are skipped until re-targeted to ChatView - tracked as A1-M4 (Agents 1 + 3).
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const ChatWorkspace = (_props: any): null => null;
-type PublicModel = { key: string; label: string; description?: string; private?: boolean; toolCalling?: boolean; [k: string]: unknown };
+// A1-M4 resolved (2026-12-10): ChatWorkspace was removed in RC2; these scenarios now render the
+// Workspace ChatView (inside ThreadsProvider, thread opened via the /workspace/c/<id> route),
+// which is where the @ picker, stored tool results and mention chips actually live.
+const nav = vi.hoisted(() => ({ path: '/workspace', search: '' }));
+vi.mock('next/navigation', () => ({ usePathname: () => nav.path, useSearchParams: () => new URLSearchParams(nav.search) }));
+import { ChatView } from './ChatView';
+import { ThreadsProvider } from '@/components/workspace/ThreadsProvider';
+import type { PublicModel, Thread } from './types';
 import { matchCapabilities, type Capability } from './MentionPicker';
 import { ToolResult } from './ToolResult';
 import { I18nProvider } from '@/i18n/provider';
@@ -22,14 +25,18 @@ const CAPS: Capability[] = [
 const verified: PublicModel[] = [{ key: 'scout', label: 'TuGPT Scout', description: 'Private model', private: true, toolCalling: true }];
 
 let messagesBody: unknown = null;
+const THREAD_ID = 'a0000000-0000-4000-8000-000000000001';
+const renderChat = (threads: Thread[] = []) =>
+  render(<ThreadsProvider initialThreads={threads}><ChatView models={verified} uploadScope="test-owner" /></ThreadsProvider>);
 beforeEach(() => {
+  nav.path = '/workspace'; nav.search = ''; sessionStorage.clear(); localStorage.clear();
   Element.prototype.scrollTo = vi.fn() as unknown as typeof Element.prototype.scrollTo;
   messagesBody = null;
   vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => { f(0); return 0; });
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     const u = String(url);
     if (u.endsWith('/capabilities')) return ok({ capabilities: CAPS });
-    if (u === '/api/v1/chat/threads/t1' && messagesBody) return ok(messagesBody);
+    if (messagesBody && /^\/api\/v1\/chat\/threads\/[^/]+$/.test(u)) return ok(messagesBody);
     return ok({ threads: [] });
   }));
 });
@@ -48,22 +55,23 @@ describe('matchCapabilities', () => {
 });
 
 describe('Chat @ picker', () => {
-  it.skip('[A1-M4 retarget to ChatView] opens from the @ button (mouse/touch), groups ready vs unavailable, and announces the count', async () => {
-    render(<ChatWorkspace models={verified} initialThreads={[]} />);
+  it('opens from the @ button (mouse/touch), groups ready vs unavailable, and announces the count', async () => {
+    renderChat();
     await settle();
-    fireEvent.click(screen.getByTestId('chat-at-button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use an app (@)' }));
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('@');
     const list = await screen.findByRole('listbox', { name: 'Apps you can use' });
+    const opts = await within(list).findAllByRole('option');
+    expect(opts).toHaveLength(3);
     expect(list.textContent).toMatch(/Ready to use.*Google Calendar.*Not available right now/);
-    const opts = within(list).getAllByRole('option');
     expect(opts[0].getAttribute('aria-disabled')).toBe('false');
     expect(opts.slice(1).every((o) => o.getAttribute('aria-disabled') === 'true')).toBe(true);
     expect(list.textContent).toContain('running custom tools from chat is switched off');
     expect(screen.getByTestId('picker-count').textContent).toBe('3 apps found; ready to use: 1.');
   });
 
-  it.skip('[A1-M4 retarget to ChatView] filters while typing and says what had no match', async () => {
-    render(<ChatWorkspace models={verified} initialThreads={[]} />);
+  it('filters while typing and says what had no match', async () => {
+    renderChat();
     await settle();
     const box = screen.getByLabelText('Message');
     fireEvent.change(box, { target: { value: 'hi @tick' } });
@@ -73,8 +81,8 @@ describe('Chat @ picker', () => {
     expect(screen.getByTestId('picker-count').textContent).toBe('No apps found.');
   });
 
-  it.skip('[A1-M4 retarget to ChatView] attaches with the keyboard and shows the app by name and purpose', async () => {
-    render(<ChatWorkspace models={verified} initialThreads={[]} />);
+  it('attaches with the keyboard and shows the app by name and purpose', async () => {
+    renderChat();
     await settle();
     const box = screen.getByLabelText('Message');
     fireEvent.change(box, { target: { value: '@' } });
@@ -108,6 +116,16 @@ describe('Stored tool results', () => {
     expect(block.querySelector('details')?.textContent).toContain('No output was used');
   });
 
+  it('a stopped run is reported as not run, never as failed, and offers no fix', () => {
+    render(<ToolResult content="Google Calendar failed: TIMEOUT" status="stopped" capabilityKey="calendar.find_availability" />);
+    const block = screen.getByRole('region', { name: 'Tool result: Google Calendar' });
+    expect(block.getAttribute('data-tool-state')).toBe('not_run');
+    expect(block.textContent).toContain('was stopped');
+    expect(block.textContent).not.toContain('did not complete');
+    // The persisted facts stay visible in the details even so.
+    expect(block.querySelector('details')?.textContent).toContain('TIMEOUT');
+  });
+
   it('an approved call says it was approved before it ran', () => {
     render(<ToolResult content="Acme Docs responded (approved call)" status="complete" capabilityKey={null} />);
     const block = screen.getByRole('region', { name: 'Tool result: Acme Docs' });
@@ -124,14 +142,13 @@ describe('Stored tool results', () => {
     expect(block.querySelector('details')?.textContent).toContain('Custom tool (MCP)');
   });
 
-  it.skip('[A1-M4 retarget to ChatView] a reloaded chat shows tool blocks and readable mention chips', async () => {
-    messagesBody = { thread: { id: 't1', title: 'Plan', modelKey: 'scout', updatedAt: '2026-11-15T09:00:00Z' }, messages: [
+  it('a reloaded chat shows tool blocks and readable mention chips', async () => {
+    messagesBody = { thread: { id: THREAD_ID, title: 'Plan', modelKey: 'scout', updatedAt: '2026-11-15T09:00:00Z' }, messages: [
       { id: 'm1', role: 'user', content: 'When am I free?', status: 'complete', mentions: [{ capability: 'calendar.find_availability', provider: 'google' }], capabilityKey: null },
       { id: 'm2', role: 'tool', content: 'Google Calendar failed: PROVIDER_UNAVAILABLE', status: 'error', mentions: [], capabilityKey: 'calendar.find_availability' },
     ] };
-    render(<ChatWorkspace models={verified} initialThreads={[{ id: 't1', title: 'Plan', modelKey: 'scout', updatedAt: '2026-11-15T09:00:00Z' }]} />);
-    await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
+    nav.path = `/workspace/c/${THREAD_ID}`;
+    renderChat([{ id: THREAD_ID, title: 'Plan', modelKey: 'scout', updatedAt: '2026-11-15T09:00:00Z' }]);
     const block = await screen.findByRole('region', { name: 'Tool result: Google Calendar' });
     expect(block.textContent).toContain('could not be reached');
     expect(block.textContent).not.toContain('Outlook');
@@ -141,18 +158,20 @@ describe('Stored tool results', () => {
 });
 
 describe('Chat in Spanish', () => {
-  it.skip('[A1-M4 retarget to ChatView] renders the workspace, picker and tool result with no English UI text', async () => {
-    render(<I18nProvider locale="es"><ChatWorkspace models={verified} initialThreads={[]} /></I18nProvider>);
+  it('renders the workspace, picker and tool result with no English UI text', async () => {
+    render(<I18nProvider locale="es"><ThreadsProvider initialThreads={[]}><ChatView models={verified} uploadScope="test-owner" /></ThreadsProvider></I18nProvider>);
     await settle();
-    expect(screen.getByRole('heading', { name: '¿En qué trabajamos?' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Nuevo chat' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: /^(Buenos días|Buenas tardes|Buenas noches)$/ })).toBeTruthy();
+    expect(screen.getByText('¿En qué trabajamos hoy?')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Añadir una app a este mensaje' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Usar una app (@)' }));
     const list = await screen.findByRole('listbox', { name: 'Apps que puede usar' });
     expect(list.textContent).toContain('Listas para usar');
     expect(list.textContent).toContain('Conéctela primero');
     expect(screen.getByTestId('picker-count').textContent).toBe('3 apps encontradas; listas para usar: 1.');
     const ui = document.body.textContent ?? '';
-    for (const en of ['Send', 'Ready to use', 'Connect first', 'Your chats', 'Enter to send', 'New chat']) expect(ui).not.toContain(en);
+    for (const en of ['Send', 'Ready to use', 'Connect first', 'Your chats', 'Enter to send', 'New chat', 'Good morning', 'Good afternoon', 'Good evening']) expect(ui).not.toContain(en);
     expect(ui).not.toMatch(/\bModel\b/);
     cleanup();
     render(<I18nProvider locale="es"><ToolResult content="Outlook failed: SCOPE_MISSING" status="error" capabilityKey={null} /></I18nProvider>);

@@ -26,6 +26,7 @@ const P: Record<string, React.ReactNode> = {
   lock: <><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></>,
   tool: <path d="M14.5 5.5a4 4 0 0 0 4.9 5L13 17l-3 3-3.5-.5L6 16l3-3 6.5-6.4a4 4 0 0 0-1-1.1z" />,
   sparkle: <path d="M12 3.5l2 6.5 6.5 2-6.5 2-2 6.5-2-6.5-6.5-2 6.5-2z" />,
+  chip: <><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M10 7V4M14 7V4M10 20v-3M14 20v-3M7 10H4M7 14H4M20 10h-3M20 14h-3" /></>,
   email: <><rect x="3.5" y="5.5" width="17" height="13" rx="2" /><path d="M4 7l8 6 8-6" /></>,
   summarize: <path d="M5 6.5h14M5 10.5h14M5 14.5h9M5 18.5h6" />,
   plan: <><rect x="4" y="5.5" width="16" height="14" rx="2" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4M8 14h3M8 17h6" /></>,

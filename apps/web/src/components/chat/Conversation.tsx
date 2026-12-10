@@ -78,7 +78,12 @@ export function Conversation({ messages, approvals, live, busy, canApprove, logR
       {messages.map((m) => <Fragment key={m.id}>{m.role === 'tool'
         ? <ToolMessage m={m} capabilities={capabilities} />
         : <article className={m.role === 'user' ? s.user : s.assistant} aria-label={m.role === 'user' ? t('chat.you') : 'TuGPT'}>
-            {m.mentions.length > 0 && <div className={s.mentions}>{m.mentions.map((x) => <span key={x.capability + x.provider} className={s.chip}>@{x.provider} {x.capability}</span>)}</div>}
+            {m.mentions.length > 0 && <div className={s.mentions}>{m.mentions.map((x) => {
+              // A saved mention stores only keys; name the app for the reader when its catalogue
+              // row is still listed (same wording as the composer's attached chips), else raw keys.
+              const row = capabilities.find((c) => c.capabilityKey === x.capability && c.providerKey === x.provider);
+              return <span key={x.capability + x.provider} className={s.chip}>{row ? `@${row.providerName} · ${row.description}` : `@${x.provider} ${x.capability}`}</span>;
+            })}</div>}
             {m.role === 'assistant' && m.content ? <Markdown text={m.content} /> : <UserText content={m.content} stopped={m.status === 'stopped'} />}
             {m.citations && m.citations.length > 0 && <details><summary>{t('workspace.agent.sources')}</summary><ol>{m.citations.map((c) => <li key={`${c.documentId}:${c.ordinal}:${c.n}`} value={c.n}><strong>{c.title}</strong><p>{c.snippet}</p></li>)}</ol></details>}
             {m.knowledgeUnavailable && <p>{t('workspace.agent.knowledgeUnavailable')}</p>}

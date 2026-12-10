@@ -53,6 +53,12 @@
 .rowBody .who{margin-top:4px}
 .rowLink{font-size:14px;text-decoration:underline!important;text-underline-offset:3px;white-space:nowrap;display:inline-block;min-height:24px;padding:2px 0}
 
+.facts{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.fact{background:white;border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+.fact dt{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 4px}
+.fact dd{margin:0;font-size:15px;overflow-wrap:anywhere}
+.fact dd small{display:block;font-size:13px;color:#4d4e48;margin-top:2px}
+
 .names{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
 .names li{border:1px dashed #b9bab1;border-radius:100px;padding:5px 12px;font-size:13px;color:#4a4b45;background:transparent}
 

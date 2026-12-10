@@ -32,6 +32,7 @@ import {
 } from '@/lib/chat/store';
 import { createUsageMeter } from '@/lib/chat/usage-meter';
 import { agentSystemPrompt, loadAgentForRun, retrieveForAgent, toCitations, type AgentTool } from './agents';
+import { attachAgentTools, partitionAgentTools } from './agent-tools';
 import type { SearchHit } from './contracts';
 import { asWorkspaceDb, check, type WorkspaceDb } from './db';
 import { configuredQueryEmbedder } from './embeddings';
@@ -162,23 +163,15 @@ export async function runAgentTurn(o: AgentTurnOptions): Promise<Response> {
         .filter((c): c is CapabilityRow => c !== undefined);
       if (mentioned.some((c) => c.state !== 'connected')) throw new Refusal(409, 'INTEGRATION_NOT_CONNECTED', 'An attached integration is not connected');
       // The agent's tools, intersected with what THIS caller has connected; the rest is reported, not fatal.
-      const candidates: CapabilityRow[] = [];
-      for (const t of agent.tools) {
-        const row = caps.find((c) => c.capabilityKey === t.capability && c.providerKey === t.provider);
-        if (!row) unavailable.push({ ...t, reason: 'not_available' });
-        else if (row.state !== 'connected') unavailable.push({ ...t, reason: row.state });
-        else if (!mentioned.includes(row)) candidates.push(row);
-      }
+      const partition = partitionAgentTools(agent.tools, caps, mentioned);
+      unavailable.push(...partition.unavailable);
+      const candidates = partition.candidates;
       if (candidates.length > 0 || mentioned.length > 0) registry = await loadChatToolRegistry(ctx.db, orgId, { serviceDb: await createSsoControlClient() });
       if (mentioned.some((c) => !toolAvailable(c, registry))) throw new Refusal(409, 'INTEGRATION_UNAVAILABLE', 'This integration is not available in chat yet');
       if (mentioned.length > 0 && !model.toolCalling) throw new Refusal(409, 'MODEL_WITHOUT_TOOLS', 'This model cannot use integrations');
-      attached.push(...mentioned);
-      for (const row of candidates) {
-        const t = { capability: row.capabilityKey, provider: row.providerKey };
-        if (!toolAvailable(row, registry)) unavailable.push({ ...t, reason: 'not_available_in_chat' });
-        else if (!model.toolCalling) unavailable.push({ ...t, reason: 'model_without_tools' });
-        else attached.push(row);
-      }
+      const attach = attachAgentTools(candidates, registry, model.toolCalling);
+      attached.push(...mentioned, ...attach.attached);
+      unavailable.push(...attach.unavailable);
       const conflict = conflictingAttachments(attached, registry);
       if (conflict) {
         throw new Refusal(409, 'AGENT_TOOL_CONFLICT', conflict.toolName === 'calendar_find_availability'

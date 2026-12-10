@@ -128,6 +128,7 @@ export const en: Dictionary = {
   'workspace.files.refusedUnreadable': 'the file could not be read.',
   'workspace.capability.unavailable': 'Unavailable capability',
   'workspace.model.button': 'Assistant capability: {model}',
+  'workspace.model.capability': 'Capability',
   'workspace.model.choose': 'Choose an assistant capability',
   'workspace.model.none': 'Unavailable',
   'workspace.model.private': 'Private',

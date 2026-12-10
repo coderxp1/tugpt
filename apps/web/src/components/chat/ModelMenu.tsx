@@ -4,6 +4,7 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { useT } from '@/i18n/provider';
 import { Icon } from '@/components/workspace/icons';
 import { useDismiss } from '@/components/workspace/useDismiss';
+import { modelLabel } from './modelDescriptor';
 import type { PublicModel } from './types';
 import s from './chat.module.css';
 
@@ -17,8 +18,13 @@ export interface ModelMenuProps {
 /**
  * The model picker in the composer: a button that opens a listbox (WAI-ARIA "select-only combobox"
  * pattern, simplified to button + listbox). Only models whose endpoint is configured on the server
- * are listed (lib/chat/models.ts), each with what matters for the choice: private or hosted, and
- * whether it may use apps. Switching model never changes the layout; the next message uses it.
+ * are listed (lib/chat/models.ts), each with what matters for the choice: its customer tier where
+ * the backend supplies one, and whether it may use apps. Switching model never changes the layout;
+ * the next message uses it.
+ *
+ * The button carries a chip glyph and names the MODEL (see modelDescriptor.ts) — never the
+ * agent's name, which is what the neighbouring agent menu is for. The two selectors must not
+ * read as duplicates of each other (paul, 2026-12-09).
  */
 export function ModelMenu({ models, value, disabled, onChange }: ModelMenuProps) {
   const t = useT();
@@ -29,6 +35,7 @@ export function ModelMenu({ models, value, disabled, onChange }: ModelMenuProps)
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
   const current = models.find((m) => m.key === value) ?? null;
+  const display = (m: PublicModel) => modelLabel(m, t('workspace.model.capability'));
 
   const close = useCallback((restore: boolean) => { setOpen(false); if (restore) button.current?.focus(); }, []);
   useDismiss(open, root, close);
@@ -53,11 +60,12 @@ export function ModelMenu({ models, value, disabled, onChange }: ModelMenuProps)
     <div className={s.menuRoot} ref={root}>
       <button ref={button} type="button" className={s.tool} disabled={disabled || models.length === 0}
         aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined}
-        aria-label={t('workspace.model.button', { model: current?.label ?? t('workspace.model.none') })}
+        aria-label={t('workspace.model.button', { model: current ? display(current) : t('workspace.model.none') })}
         onClick={() => (open ? close(false) : show())}
         onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); show(); } }}>
 
-        <span className={s.toolText}>{current?.label ?? t('workspace.model.none')}</span>
+        <Icon name="chip" size={15} />
+        <span className={s.toolText}>{current ? display(current) : t('workspace.model.none')}</span>
         <Icon name="chevronDown" size={15} />
       </button>
       {open && (
@@ -67,7 +75,7 @@ export function ModelMenu({ models, value, disabled, onChange }: ModelMenuProps)
             <li key={m.key} id={`${id}-${i}`} role="option" aria-selected={m.key === value} aria-disabled={m.available === false}
               className={`${s.modelOption} ${i === index ? s.modelActive : ''}`}
               onMouseEnter={() => setIndex(i)} onMouseDown={(e) => { e.preventDefault(); pick(i); }}>
-              <span className={s.modelName}>{m.label}
+              <span className={s.modelName}>{display(m)}
                 {m.available === false && <em>{t('workspace.capability.unavailable')}</em>}
                 {m.toolCalling && <em className={s.badgeTools}>{t('workspace.model.apps')}</em>}
               </span>
