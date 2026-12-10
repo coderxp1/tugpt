@@ -81,14 +81,22 @@ export function CreateOrganizationForm() {
     }
   }
 
-  const errorText = error === 'name' ? t('onboarding.error.name')
-    : error === 'slugFormat' ? t('onboarding.error.slugFormat')
-    : error === 'slugTaken' ? t('onboarding.error.slugTaken')
-    : error === 'generic' ? t('onboarding.error.generic')
+  // Live format feedback: once the person edits the slug by hand, an invalid
+  // shape is called out as they type instead of only on submit. Availability
+  // cannot be checked live — no endpoint answers "is this slug free?" (GET
+  // /api/v1/organizations lists only the caller's own memberships) — so the
+  // authoritative availability answer remains the submit's SLUG_TAKEN.
+  const slugLiveInvalid = slugTouched && slug.length > 0 && !SLUG_PATTERN.test(slug);
+  const shownError = error ?? (slugLiveInvalid ? 'slugFormat' : null);
+
+  const errorText = shownError === 'name' ? t('onboarding.error.name')
+    : shownError === 'slugFormat' ? t('onboarding.error.slugFormat')
+    : shownError === 'slugTaken' ? t('onboarding.error.slugTaken')
+    : shownError === 'generic' ? t('onboarding.error.generic')
     : null;
 
   return (
-    <form className={s.form} onSubmit={onSubmit} noValidate>
+    <form className={s.form} onSubmit={onSubmit} noValidate aria-busy={busy}>
       <label>
         {t('onboarding.name')}
         <input
@@ -98,7 +106,7 @@ export function CreateOrganizationForm() {
           placeholder={t('onboarding.namePlaceholder')}
           maxLength={120}
           autoComplete="organization"
-          aria-invalid={error === 'name'}
+          aria-invalid={shownError === 'name'}
           disabled={busy}
         />
       </label>
@@ -107,17 +115,18 @@ export function CreateOrganizationForm() {
         <input
           data-testid="onboarding-slug"
           value={slug}
-          onChange={(e) => { setSlugTouched(true); setSlug(e.target.value); }}
+          onChange={(e) => { setSlugTouched(true); setSlug(e.target.value); if (error === 'slugTaken') setError(null); }}
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={error === 'slugFormat' || error === 'slugTaken'}
+          aria-invalid={shownError === 'slugFormat' || shownError === 'slugTaken'}
           aria-describedby="onboarding-slug-hint"
           disabled={busy}
         />
       </label>
+      <p className={s.preview} aria-live="polite"><span>{t('onboarding.preview')}</span><code data-testid="onboarding-slug-preview">{slug || '—'}</code></p>
       <p className={s.hint} id="onboarding-slug-hint">{t('onboarding.slugHint')}</p>
       {errorText && (
-        <p className={error === 'generic' ? c.error : s.fieldError} role="alert">{errorText}</p>
+        <p className={shownError === 'generic' ? c.error : s.fieldError} role="alert">{errorText}</p>
       )}
       <div>
         <button type="submit" className={c.primary} disabled={busy}>

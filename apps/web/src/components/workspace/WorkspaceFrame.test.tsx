@@ -213,37 +213,20 @@ describe('WorkspaceFrame: drawer (below 1024px)', () => {
   });
 });
 
-describe('WorkspaceFrame: organization switcher (F-3)', () => {
-  it('carries the switcher in the account menu, labelled with the active organization, lazy until clicked', async () => {
-    fetchMock.mockImplementation((url: unknown) => String(url) === '/api/v1/organizations/active'
-      ? ok({ organizations: [
-          { organizationId: 'org-a', organizationName: 'Clara Org A', role: 'owner' },
-          { organizationId: 'org-b', organizationName: 'Clara Org B', role: 'member' },
-        ] })
-      : ok({ threads }));
-    render(
-      <ThreadsProvider initialThreads={threads}>
-        <WorkspaceFrame fullName="Clara Vidal" email="clara@example.test" organizationName="Clara Org A" organizationRole="owner" organizationId="org-a"><p>content</p></WorkspaceFrame>
-      </ThreadsProvider>,
-    );
-    const person = within(sidebar()).getByRole('button', { name: /Clara Vidal/ });
-    fireEvent.click(person);
-    const menu = await screen.findByRole('menu', { name: 'Account' });
-    const trigger = within(menu).getByRole('button', { name: 'Clara Org A · Owner' });
-    // Lazy: opening the menu did not discover organizations.
-    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/organizations/active')).toBe(false);
-    fireEvent.click(trigger);
-    expect(await screen.findByText('Current')).toBeTruthy();
-    expect(within(menu).getByRole('button', { name: 'Switch to Clara Org B' })).toBeTruthy();
-  });
-
-  it('shows no organization section in the account menu when no organization is passed', async () => {
+describe('WorkspaceFrame: organization switcher (F-3, reconciled by paul §3, 2026-12-09)', () => {
+  // Superseded: round 2 mounted the switcher in this menu as well as in the
+  // Dashboard. Paul §3 (2026-12-09) gives the switcher ONE location — the
+  // Dashboard shell's account area — so this menu carries account actions only.
+  it('carries no switcher in the account menu; the Dashboard account area is the single switcher location', async () => {
     renderFrame();
     const person = within(sidebar()).getByRole('button', { name: /Clara Vidal/ });
     fireEvent.click(person);
     const menu = await screen.findByRole('menu', { name: 'Account' });
     expect(within(menu).queryByRole('button', { name: /Switch/ })).toBeNull();
+    expect(within(menu).queryByRole('list', { name: 'Your organizations' })).toBeNull();
     expect(menu.textContent).not.toContain('Clara Org');
+    // Opening the menu never discovers organizations.
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/organizations/active')).toBe(false);
   });
 
   it('offers Connect from the account menu, so integrations are reachable before an error prompts for them (F-6)', async () => {

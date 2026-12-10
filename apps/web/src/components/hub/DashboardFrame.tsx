@@ -9,7 +9,6 @@ import type { ProductGlyph } from '@/lib/hub/products';
 import { stateLabel, type FeatureKey, type FeatureState } from '@/lib/hub/features';
 import s from './reference.module.css';
 import type { MessageKey } from '@/i18n/types';
-import { roleLabel } from '@/lib/team/roles';
 import { OrganizationSwitcher } from '@/components/shell/OrganizationSwitcher';
 
 type NavItem = { href: string; title: MessageKey; icon: ProductGlyph; feature?: FeatureKey };
@@ -30,6 +29,10 @@ const messagingNav: readonly NavItem[] = [
   { href: '/dashboard/inbox', title: 'shell.item.inbox', icon: 'chat', feature: 'inbox' },
   { href: '/dashboard/drafts', title: 'shell.item.drafts', icon: 'draft', feature: 'drafts' },
   { href: '/dashboard/knowledge', title: 'shell.item.knowledge', icon: 'book', feature: 'knowledge' },
+  // CRM carries no feature-flag key: its gate is the first-party
+  // provider availability (lib/crm-api/access.ts), enforced by the
+  // section's own layout, which renders the honest not-enabled state.
+  { href: '/dashboard/crm', title: 'shell.item.crm', icon: 'phone' },
   { href: '/dashboard/media', title: 'shell.item.media', icon: 'film', feature: 'media' },
 ];
 /** Dashboard pages, for the breadcrumb and aria-current (Workspace pages have their own frame). */
@@ -53,7 +56,7 @@ export interface DashboardFrameProps {
   features?: Partial<Record<FeatureKey, FeatureState>>;
   children: React.ReactNode; overview?: boolean;
 }
-export function DashboardFrame({ fullName = null, email, organizationName = null, role = null, organizationId = null, features = {}, children, overview = false }: DashboardFrameProps) {
+export function DashboardFrame({ fullName = null, email, organizationName = null, organizationId = null, features = {}, children, overview = false }: DashboardFrameProps) {
   const t = useT();
   const pathname = usePathname() ?? '/dashboard';
   const current = destinations.find(m => pathname === m.href || pathname.startsWith(m.href + '/'));
@@ -111,12 +114,16 @@ export function DashboardFrame({ fullName = null, email, organizationName = null
       <div className={s.sideBottom}>
         <Link href="/dashboard/settings" prefetch={false} onClick={follow} className={s.profile} aria-current={is('/dashboard/settings') ? 'page' : undefined}>
           <span className={s.avatar} aria-hidden="true">{initial}</span>
-          <span className={s.identity}><strong className={s.personName}>{displayName}</strong>{fullName && email && <small className={s.personEmail} title={email}>{email}</small>}{organizationName && <small className={s.personEmail} data-testid="active-org" title={organizationName}>{organizationName}{role ? ` · ${roleLabel(role, t)}` : ''}</small>}<small>{t('shell.profileSettings')}</small></span>
+          <span className={s.identity}><strong className={s.personName}>{displayName}</strong>{fullName && email && <small className={s.personEmail} title={email}>{email}</small>}<small>{t('shell.profileSettings')}</small></span>
         </Link>
         <Link href="/auth/logout" prefetch={false} className={s.signOut}>{t('shell.signOut')} ↗</Link>
+        {/* The organization is named exactly once in this account area: by the
+            switcher below, the single switcher location in either shell
+            (paul §3, 2026-12-09). The identity block above carries only the
+            person — no organization or role label duplicates the switcher. */}
         {organizationName && (
           <div className={s.orgSwitch}>
-            <OrganizationSwitcher label={`${organizationName}${role ? ` · ${roleLabel(role, t)}` : ''}`} currentId={organizationId} />
+            <OrganizationSwitcher label={organizationName} currentId={organizationId} />
           </div>
         )}
       </div>

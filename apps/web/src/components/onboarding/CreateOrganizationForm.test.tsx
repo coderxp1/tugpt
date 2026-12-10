@@ -75,6 +75,35 @@ describe('CreateOrganizationForm', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('previews the short address live as the name is typed', () => {
+    renderForm();
+    expect(screen.getByTestId('onboarding-slug-preview').textContent).toBe('—');
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Crème Brûlée SL' } });
+    expect(screen.getByTestId('onboarding-slug-preview').textContent).toBe('creme-brulee-sl');
+    fireEvent.change(screen.getByTestId('onboarding-slug'), { target: { value: 'brulee-custom' } });
+    expect(screen.getByTestId('onboarding-slug-preview').textContent).toBe('brulee-custom');
+  });
+
+  it('flags an invalid hand-edited slug live, without submitting', async () => {
+    renderForm();
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Acme Corp' } });
+    fireEvent.change(screen.getByTestId('onboarding-slug'), { target: { value: 'Acme Corp!' } });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not in a valid format/);
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('onboarding-slug'), { target: { value: 'acme-corp' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('clears the taken error as soon as the slug is edited', async () => {
+    fetcher.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: 'Organization slug is already taken', code: 'SLUG_TAKEN' }) });
+    renderForm();
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Acme Corp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create organization' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/already in use/);
+    fireEvent.change(screen.getByTestId('onboarding-slug'), { target: { value: 'acme-corp-2' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('shows the generic error when creation fails without a code', async () => {
     fetcher.mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'Failed to create organization' }) });
     renderForm('es');
