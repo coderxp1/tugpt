@@ -20,6 +20,13 @@ export interface ConnectionRecord {
   readonly provider: string;
   readonly status: 'connected' | 'disconnected' | 'expired' | 'requires_authorization' | 'error';
   readonly grantedScopes: readonly string[];
+  /**
+   * Vendor's stable account id (connected_accounts.external_account_id, e.g. a
+   * Microsoft UPN or a Google `sub`). Null until the OAuth completion captured
+   * it. Identity is data, not authorization: the connection is always resolved
+   * strictly by (organization_id, id) before this is read.
+   */
+  readonly externalAccountId: string | null;
 }
 
 export interface ToolExecutionContext {
@@ -30,6 +37,25 @@ export interface ToolExecutionContext {
   /** Chosen by the user via `@`-mention or by agent configuration — never by the model. */
   readonly connectionId: string;
   readonly requestId: string;
+  /**
+   * Optional turn deadline (epoch ms). When set, executeCall refuses —
+   * audited as DEADLINE_EXCEEDED — once the deadline passes, and races
+   * every long await against it, so a tool (or token fetch) that ignores
+   * its own timeouts cannot hold the caller past the deadline.
+   * DEADLINE_EXCEEDED is part of the database audit vocabulary since
+   * migration 20261129000010 (before that, deadline refusals were
+   * recorded as TOOL_ERROR, the closest code then available).
+   * Absent = unbounded, the pre-existing behaviour for single-shot
+   * callers (approved-call route, worker jobs with their own bounds).
+   */
+  readonly deadlineAt?: number;
+  /**
+   * Optional caller abort (e.g. the HTTP request's signal). Abortion is
+   * treated exactly like deadline expiry: the in-flight stage is raced
+   * off, the call is refused as DEADLINE_EXCEEDED, and the refusal is
+   * audited.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** Must query strictly by (organization_id, id). */
@@ -82,6 +108,7 @@ export type ToolErrorCode =
   | 'INVALID_ARGUMENTS'
   | 'PROVIDER_UNAVAILABLE'
   | 'TOOL_ERROR'
+  | 'DEADLINE_EXCEEDED'
   | 'OUTPUT_TOO_LARGE'
   | 'CALL_BUDGET_EXCEEDED'
   | 'INTERNAL';
@@ -95,6 +122,21 @@ export type ValidationOutcome<A> = { readonly ok: true; readonly value: A } | { 
 export interface ToolHandlerDeps {
   readonly accessToken: string;
   readonly now: () => number;
+  /**
+   * The call's combined abort signal (caller signal + turn deadline),
+   * present when the execution context carried either. Handlers that
+   * can cancel SHOULD pass it to their fetches; handlers that ignore it
+   * are still bounded, because the runtime races the execution against
+   * the same deadline and discards a late result.
+   */
+  readonly signal?: AbortSignal;
+  /**
+   * The connection's vendor account id (see ConnectionRecord.externalAccountId).
+   * Tools address the vendor account with this — never with a model-supplied
+   * identifier. Null when identity capture has not populated it; tools fall
+   * back to the vendor's "self" addressing (e.g. Graph `/me`).
+   */
+  readonly externalAccountId: string | null;
 }
 
 export interface ConnectTool<A = unknown> {

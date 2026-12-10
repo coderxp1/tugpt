@@ -69,10 +69,11 @@ export function createOutlookFindAvailabilityTool(
         window: { start: args.start, end: args.end },
         durationMinutes: args.durationMinutes,
         timeZone: args.timeZone,
-        // Graph `getSchedule` schedules[] is the owner's UPN/email; the
-        // signed-in user's own schedule is resolved by `/me`. Populate from
-        // the connection's external_account_id once that is wired through.
-        calendarId: 'me',
+        // Graph `getSchedule` schedules[] is the owner's UPN/email, wired
+        // from the connection's external_account_id via the runtime deps.
+        // 'me' remains the fallback for a connection whose identity capture
+        // has not populated it (Graph resolves it to the token's account).
+        calendarId: deps.externalAccountId ?? 'me',
         limit: args.limit,
       });
       if (!result.ok) {

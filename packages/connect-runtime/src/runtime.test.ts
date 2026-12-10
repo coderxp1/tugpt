@@ -17,6 +17,7 @@ import {
   encryptCredential,
   InMemoryCredentialStore,
   MemoryAuditSink,
+  RefreshRejectedError,
   type Caller,
   type KeyRing,
 } from '@tugpt/credential-broker';
@@ -40,6 +41,8 @@ const CONN_PERSONAL = 'aaaaaaaa-0000-4000-8000-000000000003';
 const CONN_EXPIRED = 'aaaaaaaa-0000-4000-8000-000000000004';
 const CONN_NOSCOPE = 'aaaaaaaa-0000-4000-8000-000000000005';
 const CONN_SLACK = 'aaaaaaaa-0000-4000-8000-000000000006';
+const CONN_REFRESH_FAIL = 'aaaaaaaa-0000-4000-8000-000000000007';
+const CONN_REFRESH_REJECTED = 'aaaaaaaa-0000-4000-8000-000000000008';
 const USER_1 = 'cccccccc-0000-4000-8000-000000000001';
 const USER_2 = 'cccccccc-0000-4000-8000-000000000002';
 const AGENT = 'dddddddd-0000-4000-8000-000000000001';
@@ -69,7 +72,33 @@ beforeAll(async () => {
       ),
     });
   }
-  const service = new BrokerService({ store, keyRing: ring, writeKeyId: 'org.v1', refresher: async () => { throw new Error('unused'); } });
+  // Connections with an already-expired token set force a refresh on first
+  // use. The refresher's behaviour keys off the refresh token so one broker
+  // serves both failure shapes: 'rt-permanent' is a permanent vendor
+  // rejection (invalid_grant), anything else is a transient vendor failure.
+  for (const [connectionId, refreshToken] of [[CONN_REFRESH_FAIL, 'rt-transient'], [CONN_REFRESH_REJECTED, 'rt-permanent']] as const) {
+    const id = { organizationId: ORG_A, connectionId, provider: 'google', kind: 'oauth_token_set', credentialVersion: 1 };
+    store.seed({
+      ...id,
+      status: 'connected',
+      expiresAt: '2020-01-01T00:00:00Z',
+      encrypted: encryptCredential(
+        JSON.stringify({ access_token: `AT-EXPIRED-${connectionId.slice(-1)}`, refresh_token: refreshToken, expires_at: '2020-01-01T00:00:00Z' }),
+        id,
+        'org.v1',
+        ring
+      ),
+    });
+  }
+  const service = new BrokerService({
+    store,
+    keyRing: ring,
+    writeKeyId: 'org.v1',
+    refresher: async (_provider, refreshToken) => {
+      if (refreshToken === 'rt-permanent') throw new RefreshRejectedError(true);
+      throw new Error('vendor temporarily down');
+    },
+  });
   server = createBrokerServer({ service, audit: brokerAudit, callerKeys: new Map<Caller, Buffer[]>([['worker', [workerKey]]]) });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   broker = new BrokerClient({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, caller: 'worker', key: workerKey });
@@ -85,6 +114,7 @@ const conn = (id: string, extra: Partial<ConnectionRecord> = {}): ConnectionReco
   provider: 'google',
   status: 'connected',
   grantedScopes: [FREEBUSY],
+  externalAccountId: null,
   ...extra,
 });
 const CONNECTIONS: ConnectionRecord[] = [
@@ -94,6 +124,8 @@ const CONNECTIONS: ConnectionRecord[] = [
   conn(CONN_EXPIRED, { status: 'expired' }),
   conn(CONN_NOSCOPE, { grantedScopes: ['https://www.googleapis.com/auth/calendar.events'] }),
   conn(CONN_SLACK, { provider: 'slack' }),
+  conn(CONN_REFRESH_FAIL),
+  conn(CONN_REFRESH_REJECTED),
 ];
 
 interface Harness {
@@ -138,7 +170,7 @@ function harness(over: {
       return broker.getAccessToken(scope);
     },
   };
-  const grants = over.grants ?? new Set([`${CONN}|${USER_1}`, `${CONN}|${AGENT}`, `${CONN_REVOKED}|${USER_1}`, `${CONN_PERSONAL}|${USER_1}`, `${CONN_PERSONAL}|${USER_2}`, `${CONN_EXPIRED}|${USER_1}`, `${CONN_NOSCOPE}|${USER_1}`, `${CONN_SLACK}|${USER_1}`]);
+  const grants = over.grants ?? new Set([`${CONN}|${USER_1}`, `${CONN}|${AGENT}`, `${CONN_REVOKED}|${USER_1}`, `${CONN_PERSONAL}|${USER_1}`, `${CONN_PERSONAL}|${USER_2}`, `${CONN_EXPIRED}|${USER_1}`, `${CONN_NOSCOPE}|${USER_1}`, `${CONN_SLACK}|${USER_1}`, `${CONN_REFRESH_FAIL}|${USER_1}`, `${CONN_REFRESH_REJECTED}|${USER_1}`]);
   h.runtime = new ConnectToolRuntime({
     tools: over.tools ?? [createCalendarFindAvailabilityTool({ fetchFn }) as ConnectTool<never>],
     connections: {
@@ -288,6 +320,24 @@ describe('credential and provider failures', () => {
     const r = await h.runtime.executeCall(ctx({ connectionId: CONN_REVOKED }), call());
     expect(r).toMatchObject({ ok: false, code: 'REAUTHORIZATION_REQUIRED' });
     expect(h.tokenCalls).toBe(1);
+    expect(h.googleCalls).toHaveLength(0);
+  });
+
+  it('C1-G4: a transient broker REFRESH_FAILED → PROVIDER_UNAVAILABLE with try-again copy, never re-authorization copy', async () => {
+    const h = harness();
+    const r = await h.runtime.executeCall(ctx({ connectionId: CONN_REFRESH_FAIL }), call());
+    expect(r).toMatchObject({ ok: false, code: 'PROVIDER_UNAVAILABLE' });
+    expect(r.content).toContain('The external service is unavailable. Try again later.');
+    expect(r.content).not.toContain('re-authorized');
+    expect(h.audit[0]).toMatchObject({ outcome: 'PROVIDER_UNAVAILABLE' });
+    expect(h.googleCalls).toHaveLength(0);
+  });
+
+  it('C1-G4: a permanent vendor rejection still → REAUTHORIZATION_REQUIRED (broker maps it at the source)', async () => {
+    const h = harness();
+    const r = await h.runtime.executeCall(ctx({ connectionId: CONN_REFRESH_REJECTED }), call());
+    expect(r).toMatchObject({ ok: false, code: 'REAUTHORIZATION_REQUIRED' });
+    expect(r.content).toContain('needs to be re-authorized');
     expect(h.googleCalls).toHaveLength(0);
   });
 

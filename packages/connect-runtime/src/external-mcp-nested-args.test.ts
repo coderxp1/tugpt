@@ -79,7 +79,7 @@ function harness(opts: { def?: ExternalMcpToolDef; claim?: boolean } = {}) {
   const audits: ToolAuditEvent[] = [];
   const rt = new ConnectToolRuntime({
     tools: [tool as unknown as ConnectTool<never>],
-    connections: { getConnection: async () => ({ id: 'conn1', organizationId: 'org1', ownerUserId: null, provider: 'mcp', status: 'connected', grantedScopes: [] }) },
+    connections: { getConnection: async () => ({ id: 'conn1', organizationId: 'org1', ownerUserId: null, provider: 'mcp', status: 'connected', grantedScopes: [], externalAccountId: null }) },
     policy: { isCapabilityEnabled: async () => true },
     grants: { isGranted: async () => true },
     tokens: { getAccessToken: async () => ({ ok: true, value: { accessToken: '', expiresAt: 'x' } }) },

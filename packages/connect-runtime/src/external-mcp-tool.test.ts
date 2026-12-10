@@ -49,7 +49,7 @@ describe('createExternalMcpTool', () => {
     );
     expect(tool.provider).toBe('mcp');
     expect(tool.risk).toBe('read');
-    const result = await tool.execute({ id: 'abc' }, { accessToken: 'x', now: () => 0 });
+    const result = await tool.execute({ id: 'abc' }, { accessToken: 'x', now: () => 0, externalAccountId: null });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect((result.data as { content: string }).content).toBe('result:{"id":"abc"}');
@@ -64,7 +64,7 @@ describe('createExternalMcpTool', () => {
       },
       TOOL_DEF,
     );
-    const result = await tool.execute({}, { accessToken: 'x', now: () => 0 });
+    const result = await tool.execute({}, { accessToken: 'x', now: () => 0, externalAccountId: null });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('PROVIDER_UNAVAILABLE');
@@ -75,7 +75,7 @@ describe('createExternalMcpTool', () => {
       { url: 'https://customer.example.com/mcp', resolveHostname: async () => ['10.0.0.1'], fetchFn: fakeMcpFetch() },
       TOOL_DEF,
     );
-    const result = await tool.execute({}, { accessToken: 'x', now: () => 0 });
+    const result = await tool.execute({}, { accessToken: 'x', now: () => 0, externalAccountId: null });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('PROVIDER_UNAVAILABLE');
@@ -157,7 +157,7 @@ describe('tools/call protocol and size caps (M6)', () => {
     const endpoint = { url: 'https://customer.example.com/mcp', fetchFn, resolveHostname: PUBLIC };
     return { sent, fetchFn, endpoint, tool: createExternalMcpTool(endpoint, TOOL_DEF) };
   }
-  const run = (t: ReturnType<typeof createExternalMcpTool>) => t.execute({ id: 'x' }, { accessToken: '', now: () => 0 });
+  const run = (t: ReturnType<typeof createExternalMcpTool>) => t.execute({ id: 'x' }, { accessToken: '', now: () => 0, externalAccountId: null });
 
   it('exports the caps and supported revisions it enforces', async () => {
     const m = await import('./external-mcp-tool.js');

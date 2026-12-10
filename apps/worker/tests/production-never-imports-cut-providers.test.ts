@@ -74,6 +74,7 @@ export const PRODUCTION_ROOTS = [
   'packages/database/src',
   'packages/feature-flags/src',
   'packages/jobs/src',
+  'packages/microsoft-graph/src',
   'packages/observability/src',
   'packages/security/src',
   'packages/workspace-core/src',
