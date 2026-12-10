@@ -5,7 +5,7 @@ import { saveChatRecovery, loadChatRecovery, clearChatRecovery, hasRecoveredAnsw
 import { uploadSafely } from '@/lib/workspace/file-upload';
 import { customerModels } from '@/lib/workspace/assistant-capabilities';
 import { usePathname, useSearchParams } from 'next/navigation';
-import type { Capability } from './MentionPicker';
+import { matchCapabilities, type Capability } from './MentionPicker';
 import type { ApprovalItem, Live, Message, PublicModel, RunResult, Thread } from './types';
 import { pickerBlock, requestProblem, turnProblem, type ChatProblem } from '@/lib/connect-ui/chat-errors';
 import { readTurnStream, type TurnStreamEvent } from '@/lib/chat/stream';
@@ -20,7 +20,7 @@ import { findStarter } from '@/lib/workspace/starters';
 import {
   composeContent, MAX_FILES, MESSAGE_LIMIT, refusalFor, safeName, type AttachmentRefusal, type TextAttachment,
 } from '@/lib/workspace/attachments';
-import { mediaTypeFor, routeFile, MAX_UPLOADS, UPLOAD_MAX_BYTES, formatBytes, type UploadRefusal } from '@/lib/workspace/uploads';
+import { kindOf, mediaTypeFor, routeFile, MAX_UPLOADS, UPLOAD_MAX_BYTES, formatBytes, type UploadRefusal } from '@/lib/workspace/uploads';
 import { workspaceApi } from '@/lib/workspace/service';
 
 /** Same-origin JSON + non-simple header: what isSameOriginMutation() requires. */
@@ -61,6 +61,18 @@ export interface UploadItem {
   /** The chat it is linked to, once linked. */
   readonly attachedTo: string | null;
   readonly message: string | null;
+  /**
+   * A local object URL for an image the person just picked, so the composer
+   * can show a thumbnail of their own file before it is sent. Created from
+   * the File itself (never a server URL — the Files API serves downloads,
+   * not inline previews) and revoked when the item leaves the composer.
+   */
+  readonly previewUrl?: string | null;
+}
+
+/** Release an item's local preview URL, if it has one. Idempotent. */
+function revokePreview(u: UploadItem) {
+  if (u.previewUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(u.previewUrl);
 }
 
 export function useChatSession(configured: PublicModel[], uploadScope?: string) {
@@ -125,6 +137,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     if (routeThread !== activeId) {
       setRecovery(null); setActiveId(routeThread); setTurnAgent(null); setToolsUnavailable(false); setMessages([]); setApprovals([]); setError(null);
       setThreadOpenFailed(false); setThreadLoading(routeThread !== null);
+      uploads.forEach(revokePreview);
       setUploads([]);
       if (routeThread === null) { setAttached([]); setFiles([]); setFileNotice(null); setUploads([]); }
     }
@@ -208,10 +221,11 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [messages, live]);
 
   const matches = useMemo(() => {
-    const q = picker.query.toLowerCase();
-    return (capabilities ?? []).filter((c) => !attached.some((a) => a.capabilityKey === c.capabilityKey && a.providerKey === c.providerKey))
-      .filter((c) => !q || `${c.providerName} ${c.description}`.toLowerCase().includes(q));
-  }, [capabilities, picker.query, attached]);
+    // The tested picker matching: per-word, accent-folded, ready apps first. The picker's
+    // grouping slices this list at the ready count, so the ordering is part of its contract.
+    const matched = matchCapabilities(capabilities ?? [], picker.query, model?.toolCalling ?? false, t);
+    return matched.filter((c) => !attached.some((a) => a.capabilityKey === c.capabilityKey && a.providerKey === c.providerKey));
+  }, [capabilities, picker.query, attached, model?.toolCalling, t]);
 
   function onDraft(value: string) {
     setDraft(value);
@@ -268,7 +282,8 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
       if (route.kind === 'refuse') { refused.push(`${safeName(f.name)}: ${UPLOAD_REFUSAL[route.why]}`); continue; }
       if (route.kind === 'upload') {
         if (uploadCap === 'unavailable') { refused.push(`${safeName(f.name)}: ${t('workspace.upload.unavailable')}`); continue; }
-        queued.push({ file: f, item: { id: `${f.name}:${f.size}:${f.lastModified}:${Math.random().toString(36).slice(2, 8)}`, name: f.name, size: f.size, status: 'uploading', fileId: null, attachedTo: null, message: null } });
+        const previewUrl = kindOf(f.name) === 'image' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(f) : null;
+        queued.push({ file: f, item: { id: `${f.name}:${f.size}:${f.lastModified}:${Math.random().toString(36).slice(2, 8)}`, name: f.name, size: f.size, status: 'uploading', fileId: null, attachedTo: null, message: null, previewUrl } });
         continue;
       }
       const why = refusalFor(f, files.length + accepted.length);
@@ -284,7 +299,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
 
   async function upload(item: UploadItem, file: File) {
     if (uploadRequests.current.has(item.id)) return;
-    if (!uploadScope) { setFileNotice(t('workspace.upload.unavailable')); setUploads(x => x.filter(u => u.id !== item.id)); return; }
+    if (!uploadScope) { setFileNotice(t('workspace.upload.unavailable')); revokePreview(item); setUploads(x => x.filter(u => u.id !== item.id)); return; }
     const controller = new AbortController(); uploadRequests.current.set(item.id, controller); uploadFiles.current.set(item.id, file);
     const targetThread = activeRef.current;
     setUploads(x => x.map(u => u.id === item.id ? { ...u, status: 'uploading', message: null } : u));
@@ -321,7 +336,7 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     if (results.some((x) => x.ok)) setFilesVersion((n) => n + 1);
     if (results.some((x) => !x.ok)) setFileNotice(t('workspace.upload.attachFailed'));
   }
-  function removeUpload(id: string) { uploadRequests.current.get(id)?.abort(); uploadFiles.current.delete(id); setUploads((x) => x.filter((u) => u.id !== id)); }
+  function removeUpload(id: string) { uploadRequests.current.get(id)?.abort(); uploadFiles.current.delete(id); const item = uploads.find((u) => u.id === id); if (item) revokePreview(item); setUploads((x) => x.filter((u) => u.id !== id)); }
 
   function removeFile(id: string) { setFiles((x) => x.filter((f) => f.id !== id)); setFileNotice(null); }
 
@@ -477,7 +492,10 @@ export function useChatSession(configured: PublicModel[], uploadScope?: string) 
     if (!saveChatRecovery(uploadScope, pending)) { clearChatRecovery(uploadScope, id, pending.attemptId); sending.current = false; fail(t('workspace.chat.storageUnavailable')); return; }
     void attachPending(id);
     const controller = begin();
-    setDraft(''); setFiles([]); setFileNotice(null); setUploads((x) => x.filter((u) => u.status === 'failed'));
+    setDraft(''); setFiles([]); setFileNotice(null);
+    // Sent uploads leave the composer; failed ones stay (with their preview) for an explicit retry.
+    uploads.forEach((u) => { if (u.status !== 'failed') revokePreview(u); });
+    setUploads((x) => x.filter((u) => u.status === 'failed'));
     const mentions = attached.map((c) => ({ capability: c.capabilityKey, provider: c.providerKey }));
     try {
       const res = await fetch(`/api/v1/chat/threads/${id}/messages`, {

@@ -53,6 +53,7 @@
 .fileChips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .fileChip{display:inline-flex;align-items:center;gap:6px;max-width:100%;background:#f6f5f0;border:1px solid #e2e0d6;border-radius:10px;padding:4px 4px 4px 9px;font-size:12.5px}
 .fileName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;font-weight:600}
+.fileThumb{width:28px;height:28px;object-fit:cover;border-radius:6px;flex:none;background:#e9e7dd}
 .fileChip small{color:#6f706a}
 .fileChip button{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:#5d5e57;cursor:pointer}
 .fileChip button:hover{background:#e9e7dd;color:#171715}

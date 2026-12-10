@@ -169,3 +169,23 @@ button.secondary{border:1px solid #d7d7cf}
 .policyRow{display:grid;gap:6px;font-size:13px;font-weight:700;margin:0 0 14px}
 .policyRow small{font-weight:400;color:#686963}
 .policyRow input{width:auto;min-height:0;margin-right:8px}
+
+/* Integrations marketplace: compact cards, search, category sections. */
+.marketSearch{display:flex;flex-direction:column;gap:6px;margin:18px 0 4px;max-width:440px}
+.marketSearch label{font-size:13px;font-weight:700;color:#171715}
+.marketSearch .searchBox input{display:block;box-sizing:border-box;width:100%;min-height:44px;border:1px solid #d7d7cf;border-radius:9px;background:#fff;font:inherit;font-size:16px;padding:10px 13px;color:#171715}
+.marketSearch .searchBox input:focus-visible{outline:3px solid #ffe436;outline-offset:2px;border-color:#171715}
+.marketSection{margin-top:28px}
+.marketSection>h2{font:normal clamp(22px,2.2vw,30px)/1.1 Gravity,Arial,sans-serif;margin:0 0 6px}
+.marketSection .lead{margin:0 0 4px}
+.marketCat{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#686963;margin:18px 0 10px}
+.mpCard{background:#fff;border:1px solid #e1e1d8;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:10px}
+.mpHead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.mpName{font:normal 20px/1.15 Gravity,Arial,sans-serif;margin:0}
+.mpBlurb{margin:0;font-size:14px;color:#4e4f49;line-height:1.45}
+.mpDetails{border-top:1px solid #f1f1ec;padding-top:4px;display:flex;flex-direction:column;gap:10px}
+.mpDetails .linkButton{align-self:flex-start}
+.logoTile{display:inline-flex;align-items:center;height:42px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;letter-spacing:.01em;white-space:nowrap}
+.logoAsset{display:inline-flex;align-items:center;height:42px}
+.logoAsset img{max-height:42px;max-width:140px;object-fit:contain}
+@media (max-width:720px){.marketSearch{max-width:none}}

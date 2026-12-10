@@ -21,6 +21,7 @@ import { resolveProducts } from '@/lib/hub/products';
 import { ProductHub } from '@/components/hub/ProductHub';
 import { HubCapabilities } from '@/components/hub/HubCapabilities';
 import { HubMcpActivity } from '@/components/hub/HubMcpActivity';
+import { OverviewPanels } from '@/components/hub/OverviewPanels';
 import { loadOrgFeatures } from '@/lib/hub/features.server';
 import { featureMap } from '@/lib/hub/features';
 
@@ -56,6 +57,7 @@ export default async function DashboardHubPage() {
   // Integrations page uses. Only for a resolved organization.
   const extras = session?.tenant ? (
     <>
+      <OverviewPanels locale={locale} statuses={statuses} />
       <HubCapabilities organizationId={session.tenant.organizationId} locale={locale} />
       <HubMcpActivity organizationId={session.tenant.organizationId} locale={locale} />
     </>

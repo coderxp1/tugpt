@@ -643,7 +643,9 @@ it('does not silently replace an unavailable saved model', async () => {
  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Choose deliberately' } });
  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
  fireEvent.click(screen.getByRole('button', { name: /^Assistant capability:/ }));
- fireEvent.mouseDown(await screen.findByRole('option', { name: /TuGPT Assistant/ }));
+ // The model option is named for the MODEL, not the agent (paul, 2026-12-09): the single
+ // untiered route shows as "Capability", never as "TuGPT Assistant".
+ fireEvent.mouseDown(await screen.findByRole('option', { name: /Capability/ }));
  expect(screen.queryByText('The saved assistant capability is unavailable. Choose an available capability before sending.')).toBeNull();
  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false);
 });

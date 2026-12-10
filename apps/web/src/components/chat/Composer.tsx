@@ -1,13 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useT } from '@/i18n/provider';
 import { Icon } from '@/components/workspace/icons';
 import { ACCEPT_ATTRIBUTE, MESSAGE_LIMIT, type TextAttachment } from '@/lib/workspace/attachments';
 import { UPLOAD_ACCEPT, formatBytes } from '@/lib/workspace/uploads';
 import type { UploadItem } from './useChatSession';
 import { WORKSPACE_IMAGES } from '@/lib/workspace/routes';
+import { autoGrowHeight } from './autoGrow';
 import { AgentMenu } from './AgentMenu';
 import { AgentIdentity } from './AgentIdentity';
 import { MentionPicker, type Capability } from './MentionPicker';
@@ -67,6 +68,23 @@ export function Composer({ inputRef, ...p }: ComposerProps) {
   const counterId = useId();
   const uploads = p.uploads ?? [];
   const uploading = uploads.some((x) => x.status === 'uploading');
+
+  // Auto-grow (F-9): the box grows with the draft up to 8 rows, then scrolls.
+  // The height decision is the pure autoGrowHeight(); here we only measure.
+  // CSS field-sizing already grows the box in Chromium — pinning an explicit
+  // height (with field-sizing fixed) makes every browser behave the same.
+  // Where no real line-height can be measured (e.g. jsdom), nothing is set.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const cs = window.getComputedStyle(el);
+    const lineHeight = Number.parseFloat(cs.lineHeight);
+    const paddingY = Number.parseFloat(cs.paddingTop) + Number.parseFloat(cs.paddingBottom);
+    if (!Number.isFinite(lineHeight) || lineHeight <= 0 || !Number.isFinite(paddingY)) { el.style.height = ''; return; }
+    el.style.setProperty('field-sizing', 'fixed');
+    el.style.height = `${autoGrowHeight(el.scrollHeight, { lineHeight, maxRows: 8, minRows: p.hero ? 3 : 1, paddingY })}px`;
+  }, [p.draft, p.hero, inputRef]);
   const docs = p.uploadCap !== 'unavailable';
   const canSend = !p.disabled && (p.draft.trim().length > 0 || p.files.length > 0) && !!p.model && !p.overLimit && !uploading;
   const nearLimit = p.files.length > 0 || p.length > MESSAGE_LIMIT * 0.8;
@@ -90,7 +108,9 @@ export function Composer({ inputRef, ...p }: ComposerProps) {
             ))}</ul>}
             {uploads.length > 0 && <ul className={s.fileChips} aria-label={t('workspace.upload.listLabel')}>{uploads.map((f) => (
               <li key={f.id} className={`${s.fileChip} ${f.status === 'failed' ? s.fileChipFailed : ''}`}>
-                <Icon name={f.status === 'failed' ? 'alert' : f.status === 'ready' ? 'check' : 'upload'} size={15} />
+                {f.previewUrl
+                  ? <img className={s.fileThumb} src={f.previewUrl} alt="" width={28} height={28} />
+                  : <Icon name={f.status === 'failed' ? 'alert' : f.status === 'ready' ? 'check' : 'upload'} size={15} />}
                 <span className={s.fileName} title={f.message ? `${f.name}: ${f.message}` : f.name}>{f.name}</span>
                 <small>{f.status === 'uploading' ? (f.percent === 100 ? t('workspace.upload.confirming') : `${t('workspace.upload.uploading')}${f.percent != null ? ` ${f.percent}%` : ''}`) : f.status === 'failed' ? t('workspace.upload.failed') : formatBytes(f.size, t.locale)}</small>
                 {f.status === 'uploading' && <progress aria-label={f.name} max={100} value={f.percent ?? undefined} />}
