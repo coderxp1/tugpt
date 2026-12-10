@@ -1,7 +1,9 @@
 // CRM companies — list and create.
 //
 // GET  /api/v1/crm/companies — the active organization's companies,
-//      name order. Members may read.
+//      name order. Members may read. ?q=<text> searches server-side
+//      over name and email with the shared CRM sanitizer (see the
+//      contacts list); a q that sanitizes to nothing is ignored.
 // POST /api/v1/crm/companies — create a company. Owner/admin only
 //      (RLS companies_write, 20261129000012). Unlike contacts — which
 //      are born from the ingest path — a company exists because
@@ -18,6 +20,7 @@ import {
   parseEmail,
   parseNullableText,
   privateJson,
+  sanitizeSearchPattern,
   type CompanyRow,
 } from '@/lib/crm-api/context';
 
@@ -30,13 +33,20 @@ export async function GET(request: Request) {
   if ('response' in resolved) return resolved.response;
   const { supabase, organizationId, requestId } = resolved.context;
 
+  const q = new URL(request.url).searchParams.get('q');
+  const pattern = q === null ? '' : sanitizeSearchPattern(q);
+
   try {
-    const { data, error } = await supabase
+    let query = supabase
       .from('companies')
       .select(COMPANY_COLUMNS)
       .eq('organization_id', organizationId)
       .order('name', { ascending: true })
       .limit(LIST_LIMIT);
+    if (pattern.length > 0) {
+      query = query.or(`name.ilike.%${pattern}%,email.ilike.%${pattern}%`);
+    }
+    const { data, error } = await query;
 
     if (error) {
       defaultLogger.warn('CRM company list failed', {

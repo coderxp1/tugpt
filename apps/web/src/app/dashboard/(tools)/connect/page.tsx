@@ -10,6 +10,8 @@ import { customerMcpEnabled } from '@/lib/connect-ui/flags.server';
 import { CHAT_MCP_EXECUTION_ENV } from '@/lib/chat/mcp';
 import { routeAvailability } from '@/lib/connect-ui/routes.server';
 import { CatalogueEmptyState } from '@/components/connect/CatalogueEmptyState';
+import { Marketplace } from '@/components/connect/Marketplace';
+import { PROVIDER_BRAND, PROVIDER_CATEGORY } from '@/lib/connect-ui/catalogue';
 import { McpPanel } from '@/components/connect/McpPanel';
 import { PlatformCapabilities } from '@/components/connect/PlatformCapabilities';
 import { RecentActivity } from '@/components/connect/RecentActivity';
@@ -85,48 +87,37 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
       {rows !== null && providers.length === 0 && (
         <CatalogueEmptyState title={t('connect.empty.title')} body={t('connect.empty.body')} />
       )}
-      <ul className={s.grid}>
-        {providers.map((p) => {
-          const known = isConnectProvider(p.key) ? p.key : null;
-          const name = known ? PROVIDER_NAME[known] : p.name;
-          const notInChat = p.caps.filter((c) => !hasRegisteredTool(c.capabilityKey, c.providerKey));
-          return (
-            <li key={p.key} id={`provider-${p.key}`} className={s.card} data-provider={p.key} data-state={p.state}>
-              <div className={s.cardHead}>
-                <span className={s.logo} aria-hidden="true">{p.name.charAt(0)}</span>
-                <div><h2>{p.name}</h2>{known && <p>{t(`connect.provider.${known}.blurb`)}</p>}</div>
-                <span className={`${s.badge} ${TONE[p.state]}`}>{t(`connect.state.${p.state}`)}</span>
-              </div>
-              <h3 className={s.sub}>{p.state === 'connected' ? t('connect.provider.canDo') : t('connect.provider.willProvide')}</h3>
-              <ul className={s.caps}>
-                {p.caps.map((c) => (
-                  <li key={c.capabilityKey}>
-                    <span>{capText(c)}{!hasRegisteredTool(c.capabilityKey, c.providerKey) && <em className={s.soon}> · {t('connect.provider.notInChatYet')}</em>}</span>
-                    <small>{c.permissionClass === 'read' ? t('connect.perm.read') : t('connect.perm.changes')}</small>
-                    {known === 'microsoft' && (
-                      <CapabilityActions
-                        provider="microsoft"
-                        capabilityKey={c.capabilityKey}
-                        state={c.state}
-                        canManage={canManage}
-                        hasConnection={c.connectionId !== null || p.state === 'connected'}
-                        start={routes.microsoftStart}
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {known && <p className={s.muted}>{t(`connect.provider.${known}.later`)}</p>}
-              {known && p.state !== 'connected' && <>
-                <h3 className={s.sub}>{t('connect.provider.how')}</h3>
-                <ol className={s.howList}>
-                  <li>{p.state === 'not_available' ? t('connect.provider.how1Later') : t('connect.provider.how1')}</li>
-                  <li>{t('connect.provider.how2', { provider: name })}</li>
-                  <li>{t('connect.provider.how3', { provider: name })}</li>
-                </ol>
-              </>}
-              <p className={s.next}><strong>{t('connect.provider.status')} </strong>{t(`connect.provider.next.${p.state}`, { provider: name })}</p>
-              {known && (
+      {rows !== null && (
+        <Marketplace
+          providers={providers.map((p) => {
+            const known = isConnectProvider(p.key) ? p.key : null;
+            const name = known ? PROVIDER_NAME[known] : p.name;
+            const notInChat = p.caps.filter((c) => !hasRegisteredTool(c.capabilityKey, c.providerKey));
+            return {
+              key: p.key,
+              name: p.name,
+              known,
+              state: p.state,
+              brand: known ? PROVIDER_BRAND[known] : { wordmark: p.name, color: '#171715' },
+              category: known ? PROVIDER_CATEGORY[known] : null,
+              blurb: known ? t(`connect.provider.${known}.blurb`) : null,
+              caps: p.caps.map((c) => ({
+                capabilityKey: c.capabilityKey,
+                label: capText(c),
+                permissionClass: c.permissionClass,
+                inChat: hasRegisteredTool(c.capabilityKey, c.providerKey),
+              })),
+              later: known ? t(`connect.provider.${known}.later`) : null,
+              how: known && p.state !== 'connected'
+                ? [
+                    p.state === 'not_available' ? t('connect.provider.how1Later') : t('connect.provider.how1'),
+                    t('connect.provider.how2', { provider: name }),
+                    t('connect.provider.how3', { provider: name }),
+                  ]
+                : null,
+              next: t(`connect.provider.next.${p.state}`, { provider: name }),
+              noChatList: notInChat.length > 0 ? t('connect.provider.noChatTool', { list: notInChat.map(capText).join(', ') }) : null,
+              actions: known ? (
                 <ProviderActions
                   provider={known}
                   state={p.state}
@@ -134,12 +125,28 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
                   start={known === 'google' ? routes.googleStart : routes.microsoftStart}
                   disconnect={known === 'google' ? routes.googleDisconnect : routes.microsoftDisconnect}
                 />
-              )}
-              {notInChat.length > 0 && <p className={s.muted}>{t('connect.provider.noChatTool', { list: notInChat.map(capText).join(', ') })}</p>}
-            </li>
-          );
-        })}
-      </ul>
+              ) : null,
+              // Batch 03 integration: the feat/m365-tasks per-capability
+              // Connect/Reconnect actions (landed in Batch 02) are wired into
+              // the Marketplace details panel via its capabilityActions slot,
+              // built exactly as the pre-marketplace page built them.
+              capabilityActions: known === 'microsoft'
+                ? Object.fromEntries(p.caps.map((c) => [c.capabilityKey, (
+                    <CapabilityActions
+                      key={c.capabilityKey}
+                      provider="microsoft"
+                      capabilityKey={c.capabilityKey}
+                      state={c.state}
+                      canManage={canManage}
+                      hasConnection={c.connectionId !== null || p.state === 'connected'}
+                      start={routes.microsoftStart}
+                    />
+                  )]))
+                : undefined,
+            };
+          })}
+        />
+      )}
       {session?.tenant && <PlatformCapabilities organizationId={session.tenant.organizationId} locale={locale} />}
       <McpPanel canManage={canManage} routes={routes} enabled={customerMcpEnabled()} chatEnabled={process.env[CHAT_MCP_EXECUTION_ENV]?.trim() === 'true'} />
       {session?.tenant && <RecentActivity organizationId={session.tenant.organizationId} locale={locale} />}
