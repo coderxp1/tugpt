@@ -36,6 +36,7 @@ import { createPlatformMediaRepository } from './platform-media-repo.js';
 import { createPlatformCaller } from './platform-media-resolver.js';
 import { createPlatformMediaJobsPort, MEDIA_BUCKET } from './platform-media-jobs.js';
 import { createEgressBinaryFetch, createEgressMcpFetch, parseEgressProxy, EGRESS_PROXY_ENV } from './platform-media-egress.js';
+import { createFfprobeProbe } from './platform-media-probe.js';
 import { PlatformMediaNotConfiguredError, type PlatformMediaDepsFactory } from './platform-media-worker.js';
 import type { PlatformMediaExecutorDeps } from './platform-media-executor.js';
 
@@ -88,6 +89,9 @@ export function buildPlatformMediaDepsFactory(
       caller,
       jobs,
       fetchBinary,
+      // Ingest verification is always wired in production: an artifact
+      // that cannot be ffprobe-verified never completes a job.
+      probe: createFfprobeProbe(),
       store: async (path, bytes, contentType) => {
         // The media bucket has no customer-facing storage policies by
         // design; the service-role client writes the tenant key directly.

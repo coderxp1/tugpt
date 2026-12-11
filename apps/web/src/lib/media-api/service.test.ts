@@ -419,6 +419,26 @@ describe('MediaApiService', () => {
       expect(RESULT_URL_EXPIRES_IN).toBe(300);
     });
 
+    it('S12b: passes the download file name through when one is requested', async () => {
+      mockCreateSignedUrl.mockResolvedValueOnce({
+        data: { signedUrl: 'https://signed.example/dl' },
+        error: null,
+      });
+
+      const service = new MediaApiService(
+        createUserClient().client,
+        createAdminClient()
+      );
+      const url = await service.createResultSignedUrl('org-1/job-1.png', {
+        downloadFileName: 'tugpt-image-job-1.png',
+      });
+
+      expect(mockCreateSignedUrl).toHaveBeenCalledWith('org-1/job-1.png', 300, {
+        download: 'tugpt-image-job-1.png',
+      });
+      expect(url).toBe('https://signed.example/dl');
+    });
+
     it('S13: throws when signing fails', async () => {
       mockCreateSignedUrl.mockResolvedValueOnce({
         data: null,
@@ -432,6 +452,74 @@ describe('MediaApiService', () => {
       await expect(service.createResultSignedUrl('org-1/job-1.png')).rejects.toEqual({
         message: 'boom',
       });
+    });
+  });
+
+  describe('creator scoping (Image Studio owner-privacy)', () => {
+    it('S14: listMediaJobs applies kind + created_by filters only when scoped', async () => {
+      const scoped = createUserClient({
+        rangeResult: { data: [JOB_ROW], error: null, count: 1 },
+      });
+      const service = new MediaApiService(scoped.client, createAdminClient());
+      await service.listMediaJobs('org-1', 'all', 1, 24, {
+        kind: 'image',
+        createdBy: 'user-1',
+      });
+
+      const eqCalls = (scoped.chain.eq as ReturnType<typeof vi.fn>).mock.calls;
+      expect(eqCalls).toContainEqual(['organization_id', 'org-1']);
+      expect(eqCalls).toContainEqual(['kind', 'image']);
+      expect(eqCalls).toContainEqual(['created_by', 'user-1']);
+      const selectArg = (scoped.chain.select as ReturnType<typeof vi.fn>).mock
+        .calls[0][0] as string;
+      expect(selectArg).toContain('created_by');
+
+      const unscoped = createUserClient({
+        rangeResult: { data: [JOB_ROW], error: null, count: 1 },
+      });
+      const plain = new MediaApiService(unscoped.client, createAdminClient());
+      await plain.listMediaJobs('org-1');
+      const plainEq = (unscoped.chain.eq as ReturnType<typeof vi.fn>).mock.calls;
+      expect(plainEq).not.toContainEqual(['created_by', 'user-1']);
+      expect(plainEq.some((c) => c[0] === 'kind')).toBe(false);
+      const plainSelect = (unscoped.chain.select as ReturnType<typeof vi.fn>)
+        .mock.calls[0][0] as string;
+      expect(plainSelect).not.toContain('created_by');
+    });
+
+    it('S15: getMediaJob with a creator scope filters by created_by and never widens the DTO', async () => {
+      const { client, chain } = createUserClient({
+        singleResult: { data: { ...JOB_ROW, created_by: 'user-1' }, error: null },
+      });
+      const service = new MediaApiService(client, createAdminClient());
+      const job = await service.getMediaJob('org-1', 'job-1', {
+        createdBy: 'user-1',
+      });
+
+      const eqCalls = (chain.eq as ReturnType<typeof vi.fn>).mock.calls;
+      expect(eqCalls).toContainEqual(['created_by', 'user-1']);
+      expect(job?.id).toBe('job-1');
+      // created_by is a filter input only: it must not leak into the DTO.
+      expect(job as unknown as Record<string, unknown>).not.toHaveProperty(
+        'createdBy'
+      );
+    });
+
+    it('S16: hasExplicitMediaLimits mirrors the quotas read, failing closed', async () => {
+      const service = new MediaApiService(
+        createUserClient().client,
+        createAdminClient()
+      );
+      await expect(service.hasExplicitMediaLimits('org-1')).resolves.toBe(true);
+
+      mockQuotasMaybeSingle.mockResolvedValueOnce({ data: null, error: null });
+      await expect(service.hasExplicitMediaLimits('org-1')).resolves.toBe(false);
+
+      mockQuotasMaybeSingle.mockResolvedValueOnce({
+        data: null,
+        error: { message: 'boom' },
+      });
+      await expect(service.hasExplicitMediaLimits('org-1')).resolves.toBe(false);
     });
   });
 });

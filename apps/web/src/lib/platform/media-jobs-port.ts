@@ -8,13 +8,38 @@
  * while the capability flag is off.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { MediaJobRow, MediaJobsPort } from './media-bridge';
+import {
+  reconciliationFromPersisted, submissionAttemptFromPersisted,
+  type MediaJobRow, type MediaJobsPort,
+} from './media-bridge';
 import {
   assertMediaPromptAllowed,
   mediaPromptFilterConfigFromEnv,
 } from '@/lib/media-api/prompt-filter';
 
 interface RpcRow { job_id?: unknown; already_exists?: unknown; pgmq_msg_id?: unknown }
+
+function toRow(d: Record<string, unknown>): MediaJobRow {
+  return {
+    id: String(d.id),
+    organizationId: String(d.organization_id),
+    createdBy: String(d.created_by ?? d.requested_by ?? ''),
+    status: String(d.status),
+    prompt: String(d.prompt ?? ''),
+    params: (d.params && typeof d.params === 'object' ? d.params : {}) as Record<string, unknown>,
+    promptId: typeof d.prompt_id === 'string' ? d.prompt_id : null,
+    pgmqMsgId: typeof d.pgmq_msg_id === 'number' ? d.pgmq_msg_id : null,
+    progressPercent: typeof d.progress_percent === 'number' ? d.progress_percent : null,
+    progressStage: typeof d.progress_stage === 'string' ? d.progress_stage : null,
+    // Through the mapping seams (media-bridge.ts): the persisted
+    // JSONB mixes the executor's camelCase writes with SQL's
+    // snake_case merges — a raw cast reads the SQL-written fields
+    // (authorized_resubmit, attempted_at, last_attempt_at, …) back
+    // as undefined.
+    submissionAttempt: submissionAttemptFromPersisted(d.submission_attempt),
+    reconciliation: reconciliationFromPersisted(d.reconciliation),
+  };
+}
 
 export function createMediaJobsPort(db: SupabaseClient): MediaJobsPort {
   return {
@@ -46,22 +71,81 @@ export function createMediaJobsPort(db: SupabaseClient): MediaJobsPort {
       const { data, error } = await db.from('media_generation_jobs').select('*').eq('id', jobId).maybeSingle();
       if (error) throw new Error(`media job read failed: ${error.message}`);
       if (!data) return null;
-      const d = data as Record<string, unknown>;
-      const row: MediaJobRow = {
-        id: String(d.id),
-        organizationId: String(d.organization_id),
-        createdBy: String(d.created_by ?? d.requested_by ?? ''),
-        status: String(d.status),
-        prompt: String(d.prompt ?? ''),
-        params: (d.params && typeof d.params === 'object' ? d.params : {}) as Record<string, unknown>,
-        promptId: typeof d.prompt_id === 'string' ? d.prompt_id : null,
-        pgmqMsgId: typeof d.pgmq_msg_id === 'number' ? d.pgmq_msg_id : null,
-      };
-      return row;
+      return toRow(data as Record<string, unknown>);
+    },
+    async beginSubmission(jobId, attempt) {
+      const { error } = await db.rpc('begin_media_submission', {
+        p_job_id: jobId,
+        p_attempt: {
+          endpointId: attempt.endpointId, toolName: attempt.toolName,
+          capability: attempt.capability, args: attempt.args,
+          ...(attempt.correlationId ? { correlationId: attempt.correlationId } : {}),
+        },
+      });
+      if (error) throw new Error(`begin_media_submission failed: ${error.message}`);
     },
     async recordSubmission(jobId, externalId) {
       const { error } = await db.rpc('record_media_submission', { p_job_id: jobId, p_prompt_id: externalId });
       if (error) throw new Error(`record_media_submission failed: ${error.message}`);
+    },
+    async markSubmissionUncertain(jobId, detail) {
+      const { error } = await db.rpc('mark_media_submission_uncertain', {
+        p_job_id: jobId, p_detail: detail ?? null,
+      });
+      if (error) throw new Error(`mark_media_submission_uncertain failed: ${error.message}`);
+    },
+    async recordReconciliation(jobId, attempt) {
+      const { error } = await db.rpc('record_media_reconciliation', {
+        p_job_id: jobId,
+        p_attempt: {
+          tool: attempt.tool, outcome: attempt.outcome, candidate_count: attempt.candidateCount,
+          ...(attempt.pagesScanned !== undefined ? { pages_scanned: attempt.pagesScanned } : {}),
+          ...(attempt.matchBasis ? { match_basis: attempt.matchBasis } : {}),
+          ...(attempt.discoveredPromptId ? { discovered_prompt_id: attempt.discoveredPromptId } : {}),
+          ...(attempt.detail ? { detail: attempt.detail } : {}),
+        },
+      });
+      if (error) throw new Error(`record_media_reconciliation failed: ${error.message}`);
+    },
+    async resolveSubmissionUncertain(jobId, resolution) {
+      const { error } = await db.rpc('resolve_media_submission_uncertain', {
+        p_job_id: jobId,
+        p_resolution: resolution.resolution,
+        p_actor: resolution.actor,
+        p_note: resolution.note ?? null,
+        p_discovered_prompt_id: resolution.resolution === 'reconciled' ? resolution.discoveredPromptId : null,
+      });
+      if (error) throw new Error(`resolve_media_submission_uncertain failed: ${error.message}`);
+    },
+    async listUncertainJobs(limit) {
+      const { data, error } = await db.from('media_generation_jobs')
+        .select('*')
+        .eq('status', 'submission_uncertain')
+        .order('submission_uncertain_at', { ascending: true })
+        .limit(Math.max(1, Math.min(limit, 25)));
+      if (error) throw new Error(`uncertain media job read failed: ${error.message}`);
+      return ((data ?? []) as Record<string, unknown>[]).map(toRow);
+    },
+    async listResolvedJobs(limit) {
+      const { data, error } = await db.from('media_generation_jobs')
+        .select('*')
+        .eq('status', 'processing')
+        .not('uncertainty_resolution', 'is', null)
+        .order('updated_at', { ascending: true })
+        .limit(Math.max(1, Math.min(limit, 25)));
+      if (error) throw new Error(`resolved media job read failed: ${error.message}`);
+      return ((data ?? []) as Record<string, unknown>[]).map(toRow)
+        .filter((r) => r.status === 'processing');
+    },
+    async recordProgress(jobId, progressPercent, progressStage) {
+      const { error } = await db.rpc('record_media_progress', {
+        p_job_id: jobId, p_progress_percent: progressPercent, p_progress_stage: progressStage,
+      });
+      if (error) throw new Error(`record_media_progress failed: ${error.message}`);
+    },
+    async recordResultMetadata(jobId, metadata) {
+      const { error } = await db.rpc('record_media_result_metadata', { p_job_id: jobId, p_metadata: metadata });
+      if (error) throw new Error(`record_media_result_metadata failed: ${error.message}`);
     },
     async complete(jobId, resultPath) {
       const { error } = await db.rpc('complete_media_job', { p_job_id: jobId, p_result_path: resultPath });

@@ -31,14 +31,39 @@ export const PLATFORM_CAPABILITY_DEFINITIONS: readonly PlatformCapabilityDefinit
     key: 'video.generate',
     toolName: 'generate_video',
     displayName: 'Video generation',
-    description: 'Create a short AI-generated video from a written prompt. The video is produced asynchronously and appears in the workspace when it is ready.',
+    description: 'Create a short AI-generated video from a written prompt, with professional narration and background music unless the user asks otherwise. The video is produced asynchronously and appears in the conversation and the media library when it is ready.',
     parameters: {
       type: 'object',
       properties: {
         prompt: { type: 'string', minLength: 1, maxLength: 1000, description: 'What the video should show, including style and mood.' },
-        aspectRatio: { type: 'string', enum: ['16:9', '9:16', '1:1'], description: 'Video aspect ratio.' },
+        aspectRatio: { type: 'string', enum: ['16:9', '9:16', '1:1'], description: 'Video aspect ratio. Use 9:16 for vertical (portrait) videos and 16:9 for horizontal ones.' },
+        durationSeconds: { type: 'integer', minimum: 5, maximum: 120, description: 'Target duration in seconds, when the user states one.' },
+        narration: { type: 'boolean', description: 'Whether the video should include spoken narration/voiceover. Defaults to true; set false only when the user asks for no narration or voiceover.' },
+        music: { type: 'boolean', description: 'Whether the video should include background music. Defaults to true; set false only when the user asks for no music.' },
+        language: { type: 'string', maxLength: 40, description: 'Spoken language for the narration, when the user names one (e.g. "Spanish").' },
       },
       required: ['prompt'],
+      additionalProperties: false,
+    },
+    entitlementFlag: 'media_generation',
+  },
+  {
+    // Separate capability, separately bindable and disable-able: it
+    // stays unavailable until an operator registers an enabled binding
+    // for video.generate_from_avatar AND the org holds the flag —
+    // listEntitledCapabilities fails closed on either gate.
+    key: 'video.generate_from_avatar',
+    toolName: 'generate_video_from_avatar',
+    displayName: 'Avatar video',
+    description: 'Create a short AI-generated video presented by a chosen avatar delivering a written script. The video is produced asynchronously and appears in the conversation and the media library when it is ready.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', minLength: 1, maxLength: 1000, description: 'The script the avatar delivers, including tone and setting.' },
+        avatarId: { type: 'string', minLength: 1, maxLength: 200, description: 'The avatar that presents the video, as provided by the user or chosen from the avatar catalogue.' },
+        language: { type: 'string', maxLength: 40, description: 'Spoken language for the delivery, when the user names one (e.g. "Spanish").' },
+      },
+      required: ['prompt', 'avatarId'],
       additionalProperties: false,
     },
     entitlementFlag: 'media_generation',

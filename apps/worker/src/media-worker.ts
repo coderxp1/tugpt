@@ -36,6 +36,7 @@
 
 import { MediaQueueAdapter, MediaQueueMessage } from './media-queue-adapter.js';
 import { isPlatformMediaJob, VIDEO_CAPABILITY_KEY } from './platform-media-jobs.js';
+import { MediaScreeningService, type ScreeningDecision } from './media-screening.js';
 import { ComfyUIAdapter, MediaGenerationRequest, MediaOutputInfo } from '@tugpt/ai-providers';
 
 export interface MediaWorkerOptions {
@@ -46,7 +47,27 @@ export interface MediaWorkerOptions {
   readonly foreignReleaseSeconds?: number;
   /** How often a running render's job row is re-read for customer cancellation. */
   readonly statusCheckIntervalMs?: number;
+  /**
+   * Post-generation, pre-delivery automated image screening
+   * (media-screening.ts). Optional: a worker constructed without it
+   * behaves exactly as before the stage existed. When present, the
+   * service itself gates per organization on the screening flags
+   * (default off) — a null decision means "deliver as today".
+   */
+  readonly screening?: MediaScreeningService;
 }
+
+/**
+ * How a render ended at the completion boundary. `delivered` means the
+ * artifact was uploaded to the deliverable key and the job completed.
+ * A screening-settled completion means record_media_screening already
+ * parked (held) or dead-lettered (quarantined) the job AND settled its
+ * queue message inside the database — the caller must not delete the
+ * message again or complete the job.
+ */
+export type MediaCompletionResult =
+  | { readonly delivered: true }
+  | { readonly delivered: false; readonly screeningOutcome: string };
 
 interface MediaJobRow {
   id: string;
@@ -76,6 +97,10 @@ const ARCHIVE_CODE_ALLOWLIST = new Set([
   'MEDIA_INTERNAL_ERROR',
   'MEDIA_MODEL_UNAVAILABLE',
   'MEDIA_STORAGE_ERROR',
+  // Screening quarantine archives through record_media_screening, not
+  // through this worker's archiveFailed — the code is listed so the
+  // mapping knows it if a future path ever routes it here.
+  'MEDIA_SCREENING_QUARANTINED',
 ]);
 
 function mapToArchiveCode(code: string): string {
@@ -101,6 +126,7 @@ export class MediaWorker {
   private readonly maxWaitMs: number;
   private readonly foreignReleaseSeconds: number;
   private readonly statusCheckIntervalMs: number;
+  private readonly screening?: MediaScreeningService;
 
   constructor(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,6 +145,7 @@ export class MediaWorker {
     this.foreignReleaseSeconds = options?.foreignReleaseSeconds
       ?? Math.max(1, Math.ceil(this.pollIntervalMs / 1000));
     this.statusCheckIntervalMs = options?.statusCheckIntervalMs ?? 5000;
+    this.screening = options?.screening;
   }
 
   async run(signal: AbortSignal): Promise<void> {
@@ -361,10 +388,23 @@ export class MediaWorker {
           await this.finalizeCancellation(mediaJobId, msgId);
           return;
         }
-        await this.completeRender(jobRow, result.output, signal, Math.ceil(result.latencyMs / 1000));
+        const completion = await this.completeRender(
+          jobRow, result.output, signal, Math.ceil(result.latencyMs / 1000));
 
-        // Delete from PGMQ queue
-        await this.queue.deleteJob(msgId);
+        if (completion.delivered) {
+          // Delete from PGMQ queue
+          await this.queue.deleteJob(msgId);
+        } else {
+          // Screening settled the job and its queue message inside the
+          // database (held or quarantined): nothing to delete, and the
+          // job must not be completed or archived from here.
+          console.log(JSON.stringify({
+            service: 'media-worker',
+            status: 'screening-settled',
+            jobId: mediaJobId,
+            screeningOutcome: completion.screeningOutcome,
+          }));
+        }
       } else if (result.status === 'cancelled') {
         // Two different events share this adapter status: the customer
         // cancelled the job (the status check observed the row, or the
@@ -540,7 +580,14 @@ export class MediaWorker {
         if (peek.found && peek.status === 'completed' && peek.output) {
           console.log(JSON.stringify({ ...logBase, status: 'recovery-completed' }));
           // Recovery has no measured latency; the render predates this worker.
-          await this.completeRender(jobRow, peek.output, signal, 0);
+          const completion = await this.completeRender(jobRow, peek.output, signal, 0);
+          if (!completion.delivered) {
+            console.log(JSON.stringify({
+              ...logBase,
+              status: 'recovery-screening-settled',
+              screeningOutcome: completion.screeningOutcome,
+            }));
+          }
           continue;
         }
 
@@ -590,18 +637,38 @@ export class MediaWorker {
   }
 
   /**
-   * Shared completion flow: fetch output bytes, upload to the private media
-   * bucket, mark the job complete. Used by both the live path (with measured
-   * GPU seconds) and recovery (0 — the render predates this worker).
+   * Shared completion flow: fetch output bytes, run the screening stage
+   * when it applies, upload to the private media bucket, mark the job
+   * complete. Used by both the live path (with measured GPU seconds) and
+   * recovery (0 — the render predates this worker).
+   *
+   * Screening sits exactly here because this is the one point where the
+   * artifact exists and is not yet delivered: after fetchOutputBytes,
+   * before the deliverable upload and complete_media_job. A null
+   * decision (the organization's screening flag is off, or no screening
+   * service is configured) leaves the flow byte-for-byte the original.
    */
   private async completeRender(
     jobRow: MediaJobRow,
     output: MediaOutputInfo,
     signal: AbortSignal,
     gpuSeconds: number
-  ): Promise<void> {
+  ): Promise<MediaCompletionResult> {
     const adapter = this.adapterFactory();
     const fileBytes = await adapter.fetchOutputBytes(output, signal);
+
+    if (this.screening) {
+      const decision = jobRow.kind === 'image'
+        ? await this.screening.screenImage(jobRow.organization_id, fileBytes)
+        : await this.screening.screenVideo(jobRow.organization_id, fileBytes);
+      if (decision) {
+        const settled = await this.applyScreeningDecision(jobRow, decision, fileBytes);
+        if (settled) {
+          return { delivered: false, screeningOutcome: decision.outcome };
+        }
+        // Passed: the outcome is recorded; delivery proceeds unchanged.
+      }
+    }
 
     const ext = jobRow.kind === 'video' ? 'mp4' : 'png';
     const storagePath = `${jobRow.organization_id}/${jobRow.id}.${ext}`;
@@ -622,6 +689,108 @@ export class MediaWorker {
       p_result_path: storagePath,
       p_gpu_seconds: gpuSeconds,
     });
+
+    return { delivered: true };
+  }
+
+  /**
+   * Persist a screening decision through record_media_screening and
+   * report whether the job is settled (NOT delivered):
+   *
+   *   pass       -> record only; returns false, delivery proceeds. A
+   *                 recording failure here is logged, never blocking:
+   *                 the artifact WAS screened and passed; the outcome
+   *                 row is audit, not a delivery gate.
+   *   quarantine -> record only (the RPC dead-letters and archives the
+   *                 message); the bytes are discarded — never uploaded
+   *                 anywhere. An RPC failure throws, so the caller
+   *                 fails the job through the normal archive path
+   *                 instead of delivering an artifact screening
+   *                 condemned.
+   *   held /     -> preserve the bytes at the job's screening key
+   *   unavailable   (<org>/<job>.screening.<ext> — never the deliverable
+   *                 key, never completable, never signed for download),
+   *                 then record; the RPC parks the job 'held' and
+   *                 deletes its queue message. Upload or RPC failure
+   *                 throws for the same fail-closed reason.
+   */
+  private async applyScreeningDecision(
+    jobRow: MediaJobRow,
+    decision: ScreeningDecision,
+    fileBytes: Uint8Array
+  ): Promise<boolean> {
+    const recordArgs = {
+      p_job_id: jobRow.id,
+      p_msg_id: jobRow.pgmq_msg_id ?? null,
+      p_outcome: decision.outcome,
+      p_band: decision.band,
+      p_score: decision.score,
+      p_model: decision.model,
+    };
+
+    if (decision.band === 'pass') {
+      const { error } = await this.client.rpc('record_media_screening', {
+        ...recordArgs,
+        p_artifact_path: null,
+      });
+      if (error) {
+        console.error(JSON.stringify({
+          service: 'media-worker',
+          errorCode: 'SCREENING_RECORD_ERROR',
+          jobId: jobRow.id,
+          message: error.message,
+        }));
+      }
+      return false;
+    }
+
+    if (decision.outcome === 'MEDIA_SCREENING_QUARANTINED') {
+      const { error } = await this.client.rpc('record_media_screening', {
+        ...recordArgs,
+        p_artifact_path: null,
+      });
+      if (error) {
+        throw new Error(`Screening record failed: ${error.message}`);
+      }
+      console.log(JSON.stringify({
+        service: 'media-worker',
+        status: 'screening-quarantined',
+        jobId: jobRow.id,
+        screeningScore: decision.score,
+      }));
+      return true;
+    }
+
+    // HELD (review band) or UNAVAILABLE (the stage could not run): the
+    // artifact is preserved for review at the screening key only.
+    const ext = jobRow.kind === 'video' ? 'mp4' : 'png';
+    const screeningPath = `${jobRow.organization_id}/${jobRow.id}.screening.${ext}`;
+    const { error: uploadError } = await this.client.storage
+      .from('media')
+      .upload(screeningPath, fileBytes, {
+        contentType: jobRow.kind === 'video' ? 'video/mp4' : 'image/png',
+        upsert: true,
+      });
+    if (uploadError) {
+      throw new Error(`Storage upload failed: ${uploadError.message}`);
+    }
+
+    const { error } = await this.client.rpc('record_media_screening', {
+      ...recordArgs,
+      p_artifact_path: screeningPath,
+    });
+    if (error) {
+      throw new Error(`Screening record failed: ${error.message}`);
+    }
+    console.log(JSON.stringify({
+      service: 'media-worker',
+      status: decision.outcome === 'MEDIA_SCREENING_UNAVAILABLE'
+        ? 'screening-unavailable-held'
+        : 'screening-held',
+      jobId: jobRow.id,
+      screeningScore: decision.score,
+    }));
+    return true;
   }
 
   private async archiveFailed(

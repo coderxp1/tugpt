@@ -2,13 +2,32 @@
  * Image generation history through the caller's own RLS-bound client
  * (supabase/migrations/20261115000002_create_images.sql). No service role:
  * a user reads and updates exactly their own rows in their current organization.
+ *
+ * TRANSITION (Image Studio consolidation, 2026-12-10): the studio now runs
+ * on the platform media lane (lib/create/media-studio.ts) and no route
+ * reads or writes this table any more. The module is retained while the
+ * table exists because its RLS contract is still under test
+ * (lib/tenant-isolation.test.ts) and pre-consolidation history rows remain
+ * readable for support. Retiring the table is a separate migration.
  */
 import type { ChatDb, DbResult } from '@/lib/chat/store';
 import { ChatStoreError } from '@/lib/chat/store';
 
-export type ImageStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'expired';
-const STATUSES: readonly ImageStatus[] = ['queued', 'processing', 'completed', 'failed', 'cancelled', 'expired'];
-export const isTerminal = (s: ImageStatus) => s === 'completed' || s === 'failed' || s === 'cancelled' || s === 'expired';
+export type ImageStatus =
+  | 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'expired'
+  // Landing Batch 05 status correction: the two media-lane states get
+  // their own studio presentations instead of borrowing neighbours.
+  // `confirming` — the provider submission is being confirmed (the
+  // media lane's `submission_uncertain`); not a failure and not
+  // ordinary processing, and NOT terminal: the job may still complete.
+  // `held` — the artifact was produced but is held under review by
+  // automated screening (the media lane's `held`); not delivered and
+  // not a generation failure. Terminal for the pipeline: it changes
+  // only through operator review.
+  | 'confirming' | 'held';
+const STATUSES: readonly ImageStatus[] = ['queued', 'processing', 'completed', 'failed', 'cancelled', 'expired', 'confirming', 'held'];
+export const isTerminal = (s: ImageStatus) =>
+  s === 'completed' || s === 'failed' || s === 'cancelled' || s === 'expired' || s === 'held';
 
 export interface ImageGeneration {
   readonly id: string; readonly prompt: string; readonly width: number; readonly height: number;
