@@ -8,7 +8,9 @@
  * GOVERNANCE AND INVARIANTS (ADR-019 & Review 07/08):
  * 1. Loopback / Internal Network only: Connects to ComfyUI over internal network (default http://comfyui:8188).
  * 2. Parameter Allowlist & Typed Payloads: Callers submit typed requests, never raw workflow graphs.
- * 3. Parameter bounds: Fixed resolutions (1280x720, 720x1280, 832x480 for video; 1024x1024 for image);
+ * 3. Parameter bounds: Fixed resolutions (1280x720, 720x1280, 832x480 for video;
+ *    1024x1024, 1280x720, 720x1280 for image — the three Workspace Image Studio
+ *    sizes; the FLUX graph parameterises width/height, so no second graph);
  *    prompt <= 1000 chars; steps fixed per lane (4 for lightning / schnell, 20 for quality WAN).
  * 4. Output retrieval: Fetches output via GET /view?filename=... using metadata returned by /history.
  * 5. Interrupt/Cancel Mapping: Distinguishes execution_interrupted (CANCELLED) from execution_error (FAILED).
@@ -472,7 +474,7 @@ export class ComfyUIAdapter {
     }
 
     if (req.domain === 'image') {
-      const allowedRes = ['1024x1024'];
+      const allowedRes = ['1024x1024', '1280x720', '720x1280'];
       const resStr = `${req.width || 1024}x${req.height || 1024}`;
       if (!allowedRes.includes(resStr)) {
         throw new ProviderError(

@@ -154,5 +154,10 @@
   "20261129000011_microsoft_scope_least_privilege.sql": "99f493e09c85298d4c52f7d352ddf892b342166dfd1bca6b1c94d299ee89a675",
   "20261129000012_crm_foundation_expansion.sql": "11c1fa8f644d74c3aa5e8fbb59613473338d389f5366ab55f46ebbd9a428fc2c",
   "20261129000013_crm_first_party_enablement.sql": "6594e52bbad6b705374799a33be76d54c6205c6350b158c69311271d802e11d9",
-  "20261129000014_automation_trigger_foundation.sql": "3547817abab1a5347331d64685e8af0ab0ec0da14a4bc4f87bac07e9399a860a"
+  "20261129000014_automation_trigger_foundation.sql": "3547817abab1a5347331d64685e8af0ab0ec0da14a4bc4f87bac07e9399a860a",
+  "20261129000015_media_progress_and_result_metadata.sql": "878638c161a36d4745cf8b672e5523586fb5fbfeaf7df6fb8cb49444f773895a",
+  "20261129000016_media_worker_identity.sql": "301004d98df38d7fdbd51afe3d9ebc987be2411c8432437db1ee61aec096053a",
+  "20261129000017_media_submission_uncertainty.sql": "2cea21f3b47857114c0693831562ecff39d950bfc726c5dcb7869d182e8b525f",
+  "20261129000018_media_resolution_audit_immutability.sql": "d63c2bf56db98c2783aca2b6a472fab217ce38513db67019f575301250c6223a",
+  "20261129000019_media_screening.sql": "d3bfd66bbea6ad70321ee34b2c000b32e69461938736f4c5c24beddd7dc51158"
 }

@@ -5,7 +5,19 @@ import {
   createPlatformMediaJobsPort, isPlatformMediaJob, MEDIA_GENERATION_FLAG,
   type MediaJobRow, type PlatformMediaJobsPort,
 } from './platform-media-jobs.js';
-import { runPlatformVideoJob, type PlatformMediaExecutorDeps } from './platform-media-executor.js';
+import {
+  reconcilePlatformVideoJob, runPlatformVideoJob, type PlatformMediaExecutorDeps,
+} from './platform-media-executor.js';
+
+/**
+ * Reconciliation sweep policy for uncertain submissions: provider
+ * history can lag the submission by minutes, so passes repeat — but
+ * they are read-only and bounded. After the automatic budget the job
+ * simply waits for an explicit human resolution; it never degrades
+ * into a resubmission.
+ */
+export const RECONCILE_SWEEP_MIN_INTERVAL_MS = 120_000;
+export const RECONCILE_SWEEP_MAX_ATTEMPTS = 12;
 
 /**
  * @file platform-media-worker.ts
@@ -148,15 +160,114 @@ export class PlatformMediaWorker {
   }
 
   /**
-   * One claim cycle. The table pre-check comes first: with no platform
-   * work waiting, the shared queue is never touched, so foreign jobs keep
-   * every one of their deliveries.
+   * One claim cycle. Uncertain submissions are swept first — they hold
+   * no queue message (theirs was archived when they entered the state),
+   * so the table is their only driver. Resolved jobs are resumed next,
+   * off the table for the same reason. The queue pre-check comes last:
+   * with no platform work waiting, the shared queue is never touched,
+   * so foreign jobs keep every one of their deliveries.
    */
   async pollOnce(): Promise<void> {
+    await this.reconcileSweep();
+    await this.resumeResolvedJobs();
     if (!(await this.jobs.hasClaimablePlatformJob())) return;
     const messages = await this.queue.readJobs(1, this.visibilityTimeoutSeconds);
     for (const message of messages) {
       await this.processMessage(message);
+    }
+  }
+
+  /**
+   * One reconciliation pass per due uncertain job. A pass is read-only
+   * against the provider (history discovery) and can only complete the
+   * job with the discovered id or leave it uncertain — it can never
+   * submit. Jobs whose org flag is off, whose last pass is too recent,
+   * or whose automatic budget is spent are skipped: they wait for an
+   * explicit human resolution.
+   */
+  private async reconcileSweep(): Promise<void> {
+    let uncertain: MediaJobRow[];
+    try {
+      uncertain = await this.jobs.listUncertainJobs(5);
+    } catch (err) {
+      logger.error('Uncertain-job sweep read failed', err as Error, {});
+      return;
+    }
+    for (const job of uncertain) {
+      const attempts = job.reconciliation?.attempts.length ?? 0;
+      const lastAt = job.reconciliation?.lastAttemptAt ? Date.parse(job.reconciliation.lastAttemptAt) : NaN;
+      if (attempts >= RECONCILE_SWEEP_MAX_ATTEMPTS) continue;
+      if (!Number.isNaN(lastAt) && Date.now() - lastAt < RECONCILE_SWEEP_MIN_INTERVAL_MS) continue;
+      if ((await this.checkFlag(job.organizationId)) !== 'on') continue;
+      let deps: PlatformMediaExecutorDeps;
+      try {
+        deps = await this.buildDeps();
+      } catch {
+        // Unconfigured track: reconciliation cannot run either. Stay
+        // silent per-cycle; the queue path reports the configuration
+        // problem with its full diagnosis when real work arrives.
+        return;
+      }
+      try {
+        const result = await reconcilePlatformVideoJob(deps, job, true);
+        logger.info('Uncertain-job reconciliation pass', {
+          mediaJobId: job.id, organizationId: job.organizationId, outcome: result.outcome,
+        });
+      } catch (err) {
+        logger.error('Uncertain-job reconciliation pass failed', err as Error, { mediaJobId: job.id });
+      }
+    }
+  }
+
+  /**
+   * One resume pass per resolved job. A resolution (operator route,
+   * or the executor's own reconciliation) returns a job to
+   * 'processing', but its queue message was archived when it entered
+   * the uncertain state and no new message is ever sent — without a
+   * table-driven scan the job would strand in 'processing' forever
+   * (independent review, finding F2b). This scan is that driver: the
+   * same off-the-table discipline as the reconciliation sweep. The
+   * executor's entry routing does the rest — a reconciled job resumes
+   * polling its recorded id; a resubmit-authorized job submits
+   * exactly once under its authorization (the SQL begin gate
+   * serializes any concurrent driver and refuses a second spend).
+   * Jobs whose org flag is off are skipped, exactly as in the sweep:
+   * executing would spend against a gate the operator closed, and
+   * the job waits — visible and unresolved — rather than being
+   * destroyed by a gate it did not choose.
+   */
+  private async resumeResolvedJobs(): Promise<void> {
+    let resolved: MediaJobRow[];
+    try {
+      resolved = await this.jobs.listResolvedJobs(5);
+    } catch (err) {
+      logger.error('Resolved-job scan read failed', err as Error, {});
+      return;
+    }
+    for (const job of resolved) {
+      if ((await this.checkFlag(job.organizationId)) !== 'on') continue;
+      let deps: PlatformMediaExecutorDeps;
+      try {
+        deps = await this.buildDeps();
+      } catch {
+        // Unconfigured track: stay silent per-cycle, as the sweep
+        // does; the queue path reports the configuration problem
+        // with its full diagnosis when real work arrives.
+        return;
+      }
+      try {
+        const result = await runPlatformVideoJob(deps, job);
+        logger.info('Resolved-job resume pass', {
+          mediaJobId: job.id, organizationId: job.organizationId, outcome: result.outcome,
+        });
+      } catch (err) {
+        // The executor drives expected failures to a typed archive
+        // itself; an exception here is a defect or a dead database.
+        // The job stays 'processing' with its resolution record, so
+        // a later cycle retries the resume — never a resubmission
+        // the persisted state does not authorize.
+        logger.error('Resolved-job resume pass failed', err as Error, { mediaJobId: job.id });
+      }
     }
   }
 
@@ -262,7 +373,28 @@ export class PlatformMediaWorker {
 
     try {
       const result = await runPlatformVideoJob(deps, job);
-      if (result.outcome === 'completed') {
+      if (result.outcome === 'uncertain') {
+        // The job is in submission_uncertain: no archive, no failure,
+        // and above all no resubmission. When the mark RPC settled
+        // this message there is nothing to hand back; when the job
+        // arrived uncertain with a live message (defence in depth),
+        // hand it back on a long backoff so a later delivery runs
+        // another reconciliation pass.
+        logger.info('Platform media job submission uncertain; awaiting reconciliation or resolution', {
+          mediaJobId: job.id, organizationId: job.organizationId, attempt: readCt,
+          messageSettled: result.messageSettled,
+        });
+        if (!result.messageSettled) {
+          await this.release(msgId, Math.max(this.transientBackoffSeconds, 300));
+        }
+      } else if (result.outcome === 'cancelled') {
+        // The cancel RPC already wrote the terminal state and settled
+        // what it could; the executor stopped polling and submitted
+        // nothing further. Nothing to archive, complete or release.
+        logger.info('Platform media job cancelled; execution stopped', {
+          mediaJobId: job.id, organizationId: job.organizationId, attempt: readCt,
+        });
+      } else if (result.outcome === 'completed') {
         logger.info('Platform media job completed', {
           mediaJobId: job.id, organizationId: job.organizationId, resultPath: result.resultPath, attempt: readCt,
         });

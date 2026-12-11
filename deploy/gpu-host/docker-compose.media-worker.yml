@@ -12,7 +12,8 @@
 #
 # Security posture (all deliberate):
 # - No `ports:` — the worker is portless; it only makes outbound calls
-#   to ComfyUI (http://comfyui:8188) and Supabase.
+#   to ComfyUI (http://comfyui:8188), to Postgres as the scoped
+#   `tugpt_media_worker` role, and to the server-side upload gateway.
 # - No GPU device reservation — the worker never touches the GPU;
 #   only ComfyUI does.
 # - No Docker socket mount — the worker cannot manage containers.
@@ -23,12 +24,16 @@
 #
 # Secrets are NOT in this file. The container loads them at start via
 # `env_file` from /etc/tugpt/media-worker.env on the GPU host
-# (root-owned, 0600), containing:
-#   NEXT_PUBLIC_SUPABASE_URL=...
-#   SUPABASE_SERVICE_ROLE_KEY=...
+# (root-owned, 0600), containing the SCOPED worker identity
+# (migration 20261129000016) — no service-role key and no storage
+# credential ever reach the GPU host:
+#   MEDIA_WORKER_DATABASE_URL=postgres://tugpt_media_worker:<password>@<db-host>:5432/postgres
+#   MEDIA_UPLOAD_GATEWAY_URL=https://<staging-private-host>:8789
 #   COMFYUI_BASE_URL=http://comfyui:8188
 #   MEDIA_WORKER_POLL_INTERVAL_MS=5000
 #   MEDIA_WORKER_VISIBILITY_TIMEOUT_SECONDS=600
+# (Legacy fallback, only for non-GPU deployments: NEXT_PUBLIC_SUPABASE_URL
+# + SUPABASE_SERVICE_ROLE_KEY instead of the two scoped variables.)
 #
 # Build and run (after approval):
 #   docker compose -f docker-compose.media-worker.yml build

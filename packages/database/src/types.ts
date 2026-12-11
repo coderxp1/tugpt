@@ -699,12 +699,24 @@ interface DatabaseDefinition {
       media_generation_jobs: {
         Row: {
           id: string; organization_id: string; kind: 'image' | 'video';
-          status: 'queued' | 'processing' | 'completed' | 'skipped' | 'cancelled' | 'dead_lettered';
+          status: 'queued' | 'processing' | 'completed' | 'skipped' | 'cancelled' | 'dead_lettered' | 'submission_uncertain' | 'held';
           prompt: string; params: Record<string, unknown>; prompt_id: string | null;
           attempts: number; pgmq_msg_id: number | null; created_by: string;
           started_at: string | null; finished_at: string | null; gpu_seconds: number | null;
           idempotency_key: string | null; error_code: string | null; error_reason: string | null;
           cancel_reason: string | null; skip_reason: string | null; result_path: string | null;
+          progress_percent: number | null; progress_stage: string | null;
+          result_metadata: Record<string, unknown> | null;
+          submission_attempt: Record<string, unknown> | null;
+          submission_uncertain_at: string | null;
+          reconciliation: Record<string, unknown> | null;
+          uncertainty_resolution: Record<string, unknown> | null;
+          // Automated image screening outcome (20261129000019): code, band,
+          // score and model — never the screened artifact itself.
+          screening_outcome: string | null;
+          screening_band: 'pass' | 'review' | 'quarantine' | null;
+          screening_score: number | null; screening_model: string | null;
+          screening_artifact_path: string | null; screening_at: string | null;
           created_at: string; updated_at: string;
         };
         Insert: never;
