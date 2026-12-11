@@ -3,9 +3,15 @@
 BEGIN;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='60s';
+-- Bootstrap-owner guard: the executor must be the project owner login
+-- 'postgres' itself, holding the capability set this chain exercises:
+-- a true superuser (disposable stacks), or the hosted-Supabase owner
+-- property set (BYPASSRLS + CREATEROLE; hosted 'postgres' is never a
+-- superuser). No other login satisfies this: the identity check pins
+-- current_user, and the property check reads the 'postgres' row itself.
 DO $$ BEGIN
  IF current_user <> 'postgres' THEN RAISE EXCEPTION 'Reviewed disposable owner required'; END IF;
- IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='postgres' AND rolsuper) THEN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='postgres' AND (rolsuper OR (rolbypassrls AND rolcreaterole))) THEN
   RAISE EXCEPTION 'Reviewed bootstrap owner properties required'; END IF;
 END $$;
 -- Only existing business implementations are replaced. ACLs survive replacement.

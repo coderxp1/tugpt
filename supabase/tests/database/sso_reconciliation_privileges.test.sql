@@ -114,7 +114,47 @@ SELECT ok(NOT has_schema_privilege('sso_control','private','CREATE'),'no private
 SELECT ok(NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE n.nspname='sso' AND a.grantee=0 AND a.privilege_type='EXECUTE'),'PUBLIC has no SSO execute default/effective grant');
 SELECT is((SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname='sso'),'postgres','SSO schema has reviewed owner');
 SELECT ok(NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='sso' AND c.relkind IN ('r','p') AND c.relowner<>'postgres'::regrole),'all SSO tables have reviewed owner');
-SELECT ok((SELECT rolsuper AND rolbypassrls FROM pg_roles WHERE rolname='postgres'),'isolated definer owner can serve FORCE RLS tables');
+-- BEGIN hosted-owner FORCE-RLS verification (Batch 07 correction).
+-- The previous assertion required postgres.rolsuper, which the hosted
+-- Supabase owner never holds; the property this suite actually depends on
+-- is behavioral: a postgres-owned SECURITY DEFINER path over FORCE-RLS
+-- tables whose owner bypass comes from BYPASSRLS alone. Attribute checks
+-- are kept only where they state that contract; the rest is proven by
+-- execution, including negative cases for a throwaway unprivileged role.
+-- Assertion count: this block carries 9 tests (the single rolsuper
+-- attribute assertion it replaces carried 1).
+SELECT ok((SELECT rolbypassrls FROM pg_roles WHERE rolname='postgres'),'definer owner bypass is BYPASSRLS, not superuser (hosted owner property set)');
+SELECT ok(NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sso' AND p.prosecdef AND p.proowner<>'postgres'::regrole),'all SSO SECURITY DEFINER functions owned by bootstrap owner');
+SELECT ok(NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='sso' AND c.relkind IN ('r','p') AND NOT (c.relrowsecurity AND c.relforcerowsecurity)),'all SSO tables have RLS enabled and forced');
+CREATE ROLE pgtap_force_rls_probe NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+-- PG16 role memberships carry a SET option: the creator's automatic ADMIN
+-- grant does not include it, so SET ROLE to the probe must be opted in
+-- explicitly. (The platform roles used elsewhere in this suite hold
+-- platform-granted memberships that already include SET.)
+GRANT pgtap_force_rls_probe TO postgres WITH SET TRUE;
+-- Mirror the platform roles (anon et al. hold USAGE on extensions there):
+-- pgTAP must stay resolvable while the probe is impersonated, or every
+-- assertion below errors instead of testing. This grants nothing in the
+-- sso schema and no privilege on any SSO object.
+GRANT USAGE ON SCHEMA extensions TO pgtap_force_rls_probe;
+INSERT INTO sso.rate_limits(bucket,window_start,attempts) VALUES('pgtap-force-rls-sentinel',clock_timestamp(),1);
+SELECT is((SELECT count(*)::integer FROM sso.rate_limits WHERE bucket='pgtap-force-rls-sentinel'),1,'owner positive: postgres reads its FORCE RLS sentinel row via BYPASSRLS');
+SET LOCAL ROLE pgtap_force_rls_probe;
+SELECT throws_ok($q$SELECT * FROM sso.rate_limits$q$,'42501',NULL,'probe without grant: SELECT on FORCE RLS table denied');
+SELECT throws_ok($q$INSERT INTO sso.rate_limits VALUES('pgtap-probe-insert',clock_timestamp(),1)$q$,'42501',NULL,'probe without grant: INSERT on FORCE RLS table denied');
+SELECT throws_ok($q$SELECT sso.consume_ticket('pgtap-probe','pgtap-probe')$q$,'42501',NULL,'probe without grant: definer path not executable beyond EXECUTE grants');
+RESET ROLE;
+GRANT USAGE ON SCHEMA sso TO pgtap_force_rls_probe;
+GRANT SELECT,INSERT ON sso.rate_limits TO pgtap_force_rls_probe;
+SET LOCAL ROLE pgtap_force_rls_probe;
+SELECT is((SELECT count(*)::integer FROM sso.rate_limits),0,'probe with grant: FORCE RLS hides every row when no policy grants access');
+SELECT throws_ok($q$INSERT INTO sso.rate_limits VALUES('pgtap-probe-insert',clock_timestamp(),1)$q$,'42501',NULL,'probe with grant: INSERT rejected by FORCE RLS (no policy)');
+RESET ROLE;
+REVOKE SELECT,INSERT ON sso.rate_limits FROM pgtap_force_rls_probe;
+REVOKE USAGE ON SCHEMA sso FROM pgtap_force_rls_probe;
+REVOKE USAGE ON SCHEMA extensions FROM pgtap_force_rls_probe;
+DROP ROLE pgtap_force_rls_probe;
+-- END hosted-owner FORCE-RLS verification
 
 -- BEGIN P2-DB-01 effective ACL/owner/search-path/overload audit.
 SELECT is(has_function_privilege('anon','public.sso_get_outbound_delivery_for_draft(uuid,uuid)','EXECUTE'),false,'DB01_acl_anon_public.sso_get_outbound_delivery_for_draft(uuid,uuid)');
