@@ -28,7 +28,9 @@
 # sound limits with zero reservations pass); env_file sources are
 # captured in both rendered shapes (short string and the long form
 # whose path sits on the list dash line), as are dash-line volume
-# sources.
+# sources. The stub records every `docker run` invocation, and the
+# suite asserts caddy-validate runs under the pinned image digest
+# (Batch 06) — never the bare floating tag.
 #
 # Run: sh deploy/staging-preflight.test.sh   (exit 0 = all cases pass)
 
@@ -78,6 +80,7 @@ case "$1" in
         cat "$FIXTURE_DIR/render-$(cat "$FIXTURE_DIR/render").yml"
         ;;
     run)
+        printf '%s\n' "$*" >> "$FIXTURE_DIR/run-calls.log"
         [ "$(cat "$FIXTURE_DIR/caddy")" = "ok" ]
         ;;
     *)
@@ -797,8 +800,28 @@ run_case() {
 
 # Case 1: everything correct.
 printf 'ok\n' > "$TMP/net"; printf 'good\n' > "$TMP/render"; printf 'ok\n' > "$TMP/caddy"
+rm -f "$TMP/run-calls.log"
 out=$(run_case); rc=$?
 expect "all-good passes" 0 "$rc" "all checks passed" "$out"
+
+# Case 1b (Batch 06): the caddy-validate run must use the pinned image
+# digest — the same digest pinned in tugpt-staging-deploy.sh — and no
+# run invocation may carry the bare floating tag. The digest is
+# hardcoded here on purpose: changing the pin must be a deliberate act
+# that updates this expectation too.
+CADDY_PIN_EXPECT='caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0'
+if grep -q "$CADDY_PIN_EXPECT caddy validate" "$TMP/run-calls.log" 2>/dev/null; then
+    printf 'ok   %s\n' "caddy-validate runs under the pinned image digest (Batch 06)"
+else
+    printf 'FAIL %s\n' "caddy-validate runs under the pinned image digest (Batch 06)"
+    failures=$((failures + 1))
+fi
+if grep -Eq 'caddy:2-alpine( |$)' "$TMP/run-calls.log" 2>/dev/null; then
+    printf 'FAIL %s\n' "no run invocation uses the bare floating caddy tag (Batch 06)"
+    failures=$((failures + 1))
+else
+    printf 'ok   %s\n' "no run invocation uses the bare floating caddy tag (Batch 06)"
+fi
 
 # Case 2: staging env points at the production project.
 printf 'NEXT_PUBLIC_SUPABASE_URL=https://prodref.supabase.co\n' > "$TMP/staging.env"
@@ -1076,6 +1099,15 @@ printf 'voldashbad\n' > "$TMP/render"
 out=$(run_case); rc=$?
 expect "dash-line volume source to production env fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
 printf 'good\n' > "$TMP/render"
+
+# Final (Batch 06): across EVERY case above, no `docker run` invocation
+# may have used the bare floating tag — the pin has no fallback path.
+if grep -Eq 'caddy:2-alpine( |$)' "$TMP/run-calls.log" 2>/dev/null; then
+    printf 'FAIL %s\n' "no case fell back to the bare floating caddy tag (Batch 06)"
+    failures=$((failures + 1))
+else
+    printf 'ok   %s\n' "no case fell back to the bare floating caddy tag (Batch 06)"
+fi
 
 if [ "$failures" -gt 0 ]; then
     printf 'staging-preflight.test: %s case(s) FAILED\n' "$failures"

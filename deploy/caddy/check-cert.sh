@@ -83,8 +83,9 @@ if ! docker compose -p "$PROJECT" --profile proxy ps --status running --services
 fi
 
 # --- 1. DNS from inside the container -----------------------------------------
-# nslookup is in the busybox that caddy:2-alpine ships, so nothing extra is
-# needed inside the container.
+# nslookup is in the busybox that the Caddy image ships (the pinned
+# caddy:2-alpine digest — CADDY_IMAGE_PIN in tugpt-staging-deploy.sh and
+# staging-preflight.sh), so nothing extra is needed inside the container.
 if docker compose -p "$PROJECT" --profile proxy exec -T caddy \
      nslookup "$ACME_HOST" >/dev/null 2>&1; then
   echo "ok    dns   caddy resolves $ACME_HOST"
