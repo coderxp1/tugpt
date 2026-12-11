@@ -69,13 +69,29 @@ export function resolveMediaLane(
 const JOB_COLUMNS = `
   id, kind, status, prompt, params, prompt_id,
   attempts, idempotency_key, error_code, error_reason,
-  cancel_reason, result_path, gpu_seconds,
+  cancel_reason, screening_outcome, screening_band, screening_score,
+  result_path, gpu_seconds,
+  progress_percent, progress_stage, result_metadata,
+  submission_uncertain_at,
   created_at, updated_at, started_at, finished_at
 `;
 
 export interface MediaApiServiceOptions {
   /** Prompt-moderation configuration; defaults to the environment-derived one. */
   readonly promptFilterConfig?: PromptFilterConfig;
+}
+
+/**
+ * Optional narrowing for job reads. `createdBy` restricts results to one
+ * creator inside the organization — the Workspace Image Studio is
+ * owner-private (a member sees only their own generations) even though
+ * media jobs are organization-scoped everywhere else. `created_by` is
+ * selected only when scoping is requested and is never projected into
+ * the MediaJob DTO, so the Dashboard media API's wire shape is unchanged.
+ */
+export interface MediaJobReadScope {
+  readonly kind?: MediaJobKind;
+  readonly createdBy?: string;
 }
 
 export class MediaApiService {
@@ -181,7 +197,14 @@ export class MediaApiService {
    * thrown message for server logs. A read error refuses too (fail
    * closed), mirroring checkMediaFeatureGate.
    */
-  private async assertExplicitMediaLimits(organizationId: string): Promise<void> {
+  /**
+   * Whether explicit media limits exist for the organization (the same
+   * read the submission guard performs). Surfaces that need to report
+   * "configured but not yet submittable" — the Image Studio's
+   * availability badge — use this instead of duplicating the query.
+   * A read error answers false (fail closed), mirroring the guard.
+   */
+  async hasExplicitMediaLimits(organizationId: string): Promise<boolean> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (this.admin as any)
       .from(QUOTAS_TABLE)
@@ -189,7 +212,11 @@ export class MediaApiService {
       .eq('organization_id', organizationId)
       .maybeSingle();
 
-    if (error || !data) {
+    return !error && Boolean(data);
+  }
+
+  private async assertExplicitMediaLimits(organizationId: string): Promise<void> {
+    if (!(await this.hasExplicitMediaLimits(organizationId))) {
       throw {
         code: 'P3M10',
         message: 'media limits are not configured for this organization',
@@ -205,19 +232,28 @@ export class MediaApiService {
     organizationId: string,
     status: 'all' | MediaJobStatus = 'all',
     page: number = 1,
-    limit: number = DEFAULT_LIST_LIMIT
+    limit: number = DEFAULT_LIST_LIMIT,
+    scope?: MediaJobReadScope
   ): Promise<{ jobs: MediaJob[]; total: number }> {
     const offset = (page - 1) * limit;
     const clampedLimit = Math.min(Math.max(limit, 1), MAX_LIST_LIMIT);
 
+    const columns = scope?.createdBy ? `${JOB_COLUMNS}, created_by` : JOB_COLUMNS;
+
     let query = this.supabase
       .from(JOBS_TABLE)
-      .select(JOB_COLUMNS, { count: 'exact' })
+      .select(columns, { count: 'exact' })
       .eq('organization_id', organizationId)
       .order('created_at', { ascending: false });
 
     if (status !== 'all') {
       query = query.eq('status', status);
+    }
+    if (scope?.kind) {
+      query = query.eq('kind', scope.kind);
+    }
+    if (scope?.createdBy) {
+      query = query.eq('created_by', scope.createdBy);
     }
 
     // .range() is last: it resolves the builder (the mock's range returns
@@ -244,14 +280,22 @@ export class MediaApiService {
    */
   async getMediaJob(
     organizationId: string,
-    jobId: string
+    jobId: string,
+    scope?: MediaJobReadScope
   ): Promise<MediaJob | null> {
-    const { data, error } = await this.supabase
+    const columns = scope?.createdBy ? `${JOB_COLUMNS}, created_by` : JOB_COLUMNS;
+
+    let query = this.supabase
       .from(JOBS_TABLE)
-      .select(JOB_COLUMNS)
+      .select(columns)
       .eq('id', jobId)
-      .eq('organization_id', organizationId)
-      .single();
+      .eq('organization_id', organizationId);
+
+    if (scope?.createdBy) {
+      query = query.eq('created_by', scope.createdBy);
+    }
+
+    const { data, error } = await query.single();
 
     if (error || !data) {
       return null;
@@ -268,14 +312,17 @@ export class MediaApiService {
     organizationId: string,
     userId: string,
     jobId: string,
-    reason?: string
+    reason?: string,
+    scope?: MediaJobReadScope
   ): Promise<MediaJob | null> {
     // The RPC raises P3M01 for an unknown job and P3M13 when the caller is
     // not a member of the job's org — both map to 404/403 without leaking
     // which one it was. But the org-scoped read below already refuses
     // cross-org jobs, so check existence in this org first and answer null
-    // (→ 404) rather than letting the RPC's tenant check speak.
-    const existing = await this.getMediaJob(organizationId, jobId);
+    // (→ 404) rather than letting the RPC's tenant check speak. A creator
+    // scope narrows existence the same way: another member's job is
+    // indistinguishable from an unknown one.
+    const existing = await this.getMediaJob(organizationId, jobId, scope);
     if (!existing) {
       return null;
     }
@@ -290,7 +337,7 @@ export class MediaApiService {
       throw cancelled.error;
     }
 
-    return this.getMediaJob(organizationId, jobId);
+    return this.getMediaJob(organizationId, jobId, scope);
   }
 
   /**
@@ -299,12 +346,20 @@ export class MediaApiService {
    * policies on the private `media` bucket by design, so the API mints
    * the URL after the org-scoped read above has authorized the caller.
    */
-  async createResultSignedUrl(resultPath: string): Promise<string> {
+  async createResultSignedUrl(
+    resultPath: string,
+    options?: { downloadFileName?: string }
+  ): Promise<string> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const storage = (this.admin as any).storage;
-    const { data, error } = await storage
-      .from(MEDIA_BUCKET)
-      .createSignedUrl(resultPath, RESULT_URL_EXPIRES_IN);
+    const bucket = storage.from(MEDIA_BUCKET);
+    // The two-argument call is the established shape; the download
+    // variant is used only when a caller names the downloaded file.
+    const { data, error } = options?.downloadFileName
+      ? await bucket.createSignedUrl(resultPath, RESULT_URL_EXPIRES_IN, {
+          download: options.downloadFileName,
+        })
+      : await bucket.createSignedUrl(resultPath, RESULT_URL_EXPIRES_IN);
 
     if (error || !data?.signedUrl) {
       throw error ?? new Error('could not mint a signed URL for the result');

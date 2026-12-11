@@ -16,7 +16,7 @@ import { asChatDb, listCapabilities, type CapabilityRow } from '@/lib/chat/store
 import { customerMcpEnabled } from '@/lib/connect-ui/flags.server';
 import { canManageConnections } from '@/lib/connect-ui/contract';
 import { CHAT_MCP_EXECUTION_ENV } from '@/lib/chat/mcp';
-import { configuredImageService } from '@/lib/create/image-service';
+import { mediaLaneConfigured } from '@/lib/create/media-studio';
 import { configuredModels } from '@/lib/chat/models';
 import { agentsApiAvailable } from '@/lib/workspace/agents';
 import { isMissingColumn, isMissingTable } from '@/lib/supabase/schema-compat';
@@ -69,7 +69,7 @@ export const loadOrgFeatures = cache(async (): Promise<FeatureStatus[]> => {
     } catch { rows = null; }
   }
   let imagesConfigured = false;
-  try { imagesConfigured = configuredImageService() !== null; } catch { imagesConfigured = false; }
+  try { imagesConfigured = mediaLaneConfigured(); } catch { imagesConfigured = false; }
   let hasChatModel = false;
   try { hasChatModel = configuredModels().length > 0; } catch { hasChatModel = false; }
   return describeFeatures({

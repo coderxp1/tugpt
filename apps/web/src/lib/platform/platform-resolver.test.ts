@@ -14,20 +14,35 @@ const EP = 'e0000000-0000-4000-8000-000000000001';
 const CONN = 'c0000000-0000-4000-8000-000000000001';
 const ORG = '00000000-0000-4000-8000-0000000000aa';
 
-function repo(opts: { status?: string; connStatus?: string; approved?: boolean } = {}): PlatformRepository {
+function repo(opts: { status?: string; connStatus?: string; approved?: boolean; avatarBinding?: boolean } = {}): PlatformRepository {
   const endpoint = {
     id: EP, kind: 'mcp', url: 'https://mcp.heygen.test/mcp/v1/', displayName: 'HeyGen',
     status: opts.status ?? 'active', createdAt: '2026-11-25T00:00:00Z',
     connection: { id: CONN, providerKey: 'heygen', credentialKind: 'oauth_token_set', status: opts.connStatus ?? 'connected' },
     latestSnapshot: null,
   };
+  const tool = (name: string) => ({
+    name, description: 'remote desc',
+    inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] },
+    permissionClass: 'financial' as const,
+  });
   return {
     getEndpoint: async () => endpoint,
     getApprovedTools: async () => (opts.approved === false ? null : {
       snapshotId: 'snap-1',
-      tools: [{ name: 'generate_video', description: 'remote desc', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, permissionClass: 'financial' as const }],
+      tools: opts.avatarBinding ? [tool('generate_video'), tool('create_video_from_avatar')] : [tool('generate_video')],
     }),
-    getBinding: async () => ({ capabilityKey: 'video.generate', endpointId: EP, toolName: 'generate_video', config: {}, enabled: true }),
+    // Key-aware like the real repository: a binding exists only for the
+    // capability it was registered under.
+    getBinding: async (key: string) => {
+      if (key === 'video.generate') {
+        return { capabilityKey: key, endpointId: EP, toolName: 'generate_video', config: {}, enabled: true };
+      }
+      if (key === 'video.generate_from_avatar' && opts.avatarBinding) {
+        return { capabilityKey: key, endpointId: EP, toolName: 'create_video_from_avatar', config: {}, enabled: true };
+      }
+      return null;
+    },
   } as unknown as PlatformRepository;
 }
 
@@ -111,6 +126,20 @@ describe('capability shaping (B6)', () => {
     const shaped = JSON.stringify({ toolName: cap.toolName, displayName: cap.displayName, description: cap.description, parameters: cap.parameters });
     expect(shaped).not.toMatch(/heygen/i);
     expect(shaped).not.toContain('mcp.heygen.test');
+  });
+
+  it('the avatar capability stays unavailable until its OWN binding is registered', async () => {
+    // Flag on + video binding present: the avatar capability must NOT
+    // leak in through the video capability's entitlement.
+    const without = await listEntitledCapabilities(adminWithFlag(true), repo(), ORG);
+    expect(without.map((c) => c.capabilityKey)).toEqual(['video.generate']);
+    // Its own enabled binding + the bound tool in the approved snapshot:
+    // now, and only now, it entitles — with the same leak boundary.
+    const withAvatar = await listEntitledCapabilities(adminWithFlag(true), repo({ avatarBinding: true }), ORG);
+    expect(withAvatar.map((c) => c.capabilityKey)).toEqual(['video.generate', 'video.generate_from_avatar']);
+    const avatar = withAvatar[1];
+    expect(avatar.toolName).toBe('generate_video_from_avatar');
+    expect(JSON.stringify(avatar)).not.toMatch(/heygen/i);
   });
 
   it('no entitlement flag -> no capability, even with a binding', async () => {

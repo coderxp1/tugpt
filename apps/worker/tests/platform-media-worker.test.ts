@@ -33,8 +33,10 @@ function platformRow(overrides: Record<string, unknown> = {}) {
 function makeFakeClient(opts: {
   jobRows?: Record<string, Record<string, unknown>>;
   claimableRows?: Record<string, unknown>[];
+  uncertainRows?: Record<string, unknown>[];
   flag?: boolean | 'error';
   readMessages?: Record<string, unknown>[];
+  failRpc?: string;
 }) {
   const calls: RpcCall[] = [];
   const jobRows = opts.jobRows ?? {};
@@ -42,6 +44,7 @@ function makeFakeClient(opts: {
     calls,
     rpc: async (name: string, args: Record<string, unknown>) => {
       calls.push({ name, args });
+      if (opts.failRpc === name) return { data: null, error: { code: 'XX000', message: 'db down' } };
       switch (name) {
         case 'is_feature_enabled':
           if (opts.flag === 'error') return { data: null, error: { code: 'XX000', message: 'db down' } };
@@ -61,6 +64,7 @@ function makeFakeClient(opts: {
       const chain: any = {
         select: () => chain,
         eq: (col: string, val: unknown) => { filters[col] = val; return chain; },
+        not: () => chain,
         in: () => chain,
         order: () => chain,
         limit: () => chain,
@@ -68,7 +72,10 @@ function makeFakeClient(opts: {
           const row = typeof filters.id === 'string' ? jobRows[filters.id] : undefined;
           return { data: row ?? null, error: null };
         },
-        then: (resolve: (v: unknown) => void) => resolve({ data: opts.claimableRows ?? [], error: null }),
+        then: (resolve: (v: unknown) => void) => resolve({
+          data: filters.status === 'submission_uncertain' ? (opts.uncertainRows ?? []) : (opts.claimableRows ?? []),
+          error: null,
+        }),
       };
       return chain;
     },
@@ -180,5 +187,38 @@ describe('PlatformMediaWorker', () => {
     await worker.processMessage(message);
     const archive = rpcCall(client, 'archive_media_failed_job');
     expect(archive?.args).toMatchObject({ p_media_job_id: JOB, p_error_code: 'PLATFORM_NOT_CONFIGURED' });
+  });
+
+  it('a submission whose record never lands goes uncertain: marked, reconciled, never archived as failed, never released', async () => {
+    const client = makeFakeClient({
+      jobRows: { [JOB]: platformRow() }, flag: true, failRpc: 'record_media_submission',
+    });
+    const worker = makeWorker(client, happyDepsFactory(client));
+    await worker.processMessage(message);
+    const names = rpcNames(client);
+    expect(names).toContain('begin_media_submission');
+    expect(names).toContain('mark_media_submission_uncertain');
+    expect(names).toContain('record_media_reconciliation'); // no reconcile tool on this binding → not_found recorded
+    expect(names).not.toContain('archive_media_failed_job');
+    expect(names).not.toContain('set_media_visibility'); // the mark RPC settled the message
+  });
+
+  it('the reconciliation sweep runs off the table: an uncertain job gets a discovery pass without touching the queue', async () => {
+    const uncertainRow = platformRow({
+      status: 'submission_uncertain',
+      submission_attempt: {
+        endpointId: EP, toolName: 'create_video_agent', capability: 'video.generate',
+        args: { prompt: '…' }, attemptedAt: '2026-12-10T12:00:00.000Z', attemptNo: 1,
+      },
+      reconciliation: null,
+    });
+    const client = makeFakeClient({
+      jobRows: { [JOB]: uncertainRow }, claimableRows: [], uncertainRows: [uncertainRow], flag: true,
+    });
+    const worker = makeWorker(client, happyDepsFactory(client));
+    await worker.pollOnce();
+    const names = rpcNames(client);
+    expect(names).toContain('record_media_reconciliation');
+    expect(names).not.toContain('read_media_jobs');
   });
 });

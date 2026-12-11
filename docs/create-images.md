@@ -1,5 +1,18 @@
 # Create › Images
 
+> **Consolidated (2026-12-10).** The Workspace Image Studio now runs on the
+> platform media capability: `/api/v1/create/images/*` submits through
+> `MediaApiService` → `submit_media_job` → the `media_jobs` queue → the media
+> worker → the ComfyUI executor (FLUX.1-schnell), under the `media_generation`
+> flag, the explicit-limits guard and the per-lane quota — see
+> `apps/web/src/lib/create/media-studio.ts`. The private image service
+> described below is **no longer a product path**: no route calls it, and the
+> web client for it has been removed from the codebase. The tunnel/service
+> documentation below is retained until the host-side decommission decision
+> (source recovery vs shutdown) is taken; it describes infrastructure, not
+> the live request path. The `image_generations` table remains as a dormant
+> read model during transition.
+
 Private text-to-image generation on TuGPT's own EU GPU (H200, `Tongyi-MAI/Z-Image-Turbo`,
 pinned revision). Prompts and images never go to a third-party image service.
 

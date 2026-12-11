@@ -37,12 +37,19 @@ const job = (overrides: Partial<MediaJob> = {}): MediaJob => ({
   errorCode: null,
   errorReason: null,
   cancelReason: null,
+  screeningOutcome: null,
+  screeningBand: null,
+  screeningScore: null,
   resultPath: null,
   gpuSeconds: null,
+  progressPercent: null,
+  progressStage: null,
+  resultMetadata: null,
   createdAt: '2026-09-28T10:00:00Z',
   updatedAt: '2026-09-28T10:00:00Z',
   startedAt: null,
   finishedAt: null,
+  submissionUncertainAt: null,
   ...overrides,
 });
 
@@ -161,6 +168,80 @@ describe('MediaJobDetail', () => {
       expect(video?.getAttribute('src')).toBe('https://storage.example/signed.mp4');
       expect(video?.hasAttribute('controls')).toBe(true);
     });
+  });
+
+  it('shows an uncertain submission as confirming — never as a failure — and offers cancel with the provider note', async () => {
+    mockFetch.mockResolvedValue(jobOk(job({
+      kind: 'video', status: 'submission_uncertain',
+      errorCode: 'SUBMISSION_UNCERTAIN', errorReason: 'internal detail',
+      submissionUncertainAt: '2026-09-28T10:01:00Z',
+    })));
+    render(<MediaJobDetail jobId="job-1" />);
+    expect(await screen.findByText(t('media.status.submission_uncertain'))).toBeTruthy();
+    expect(screen.getByText(t('media.detail.confirmingNote'))).toBeTruthy();
+    // The internal code and the failure framing stay hidden.
+    expect(screen.queryByText('SUBMISSION_UNCERTAIN')).toBeNull();
+    // Cancel is offered (the abandon path) with the plain provider warning.
+    expect(screen.getByText(t('media.detail.cancelProviderNote'))).toBeTruthy();
+    expect(screen.getByRole('button', { name: t('common.cancel') })).toBeTruthy();
+  });
+
+  it('warns on the cancel section of a processing job that provider processing may continue', async () => {
+    mockFetch.mockResolvedValue(jobOk(job({ status: 'processing' })));
+    render(<MediaJobDetail jobId="job-1" />);
+    expect(await screen.findByText(t('media.detail.cancelProviderNote'))).toBeTruthy();
+  });
+
+  it('shows the screening panel with its limitation note for a held job', async () => {
+    mockFetch.mockResolvedValue(
+      jobOk(
+        job({
+          status: 'held',
+          screeningOutcome: 'MEDIA_SCREENING_HELD',
+          screeningBand: 'review',
+          screeningScore: 0.954,
+          finishedAt: '2026-09-28T10:02:00Z',
+        })
+      )
+    );
+    render(<MediaJobDetail jobId="job-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(t('media.detail.screeningHeading'))).toBeTruthy()
+    );
+    expect(screen.getByText(t('media.detail.screeningHeld'))).toBeTruthy();
+    expect(screen.getByText(t('media.detail.screeningNote'))).toBeTruthy();
+    expect(screen.getByText(t('media.status.held'))).toBeTruthy();
+    // A held job is not cancellable and has no result to fetch.
+    expect(screen.queryByText(t('media.detail.cancelHeading'))).toBeNull();
+    const urls = mockFetch.mock.calls.map(([url]) => url as string);
+    expect(urls.some((u) => u.endsWith('/result'))).toBe(false);
+  });
+
+  it('does not display a screening pass as a safety certification', async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        jobOk(
+          job({
+            status: 'completed',
+            screeningOutcome: 'MEDIA_SCREENING_PASSED',
+            screeningBand: 'pass',
+            screeningScore: 0.001,
+            resultPath: 'org/job-1.png',
+          })
+        )
+      )
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ url: 'https://storage.example/signed.png', expiresIn: 300 }),
+      });
+    render(<MediaJobDetail jobId="job-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(t('media.status.completed'))).toBeTruthy()
+    );
+    expect(screen.queryByText(t('media.detail.screeningHeading'))).toBeNull();
   });
 
   it('shows the failure code and message when the job died', async () => {

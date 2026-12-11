@@ -223,5 +223,8 @@
 .videoBlock p{margin:0}
 .videoPrompt{color:#4e4f49;overflow-wrap:anywhere}
 .videoFrame{display:block;width:100%;max-width:480px;max-height:320px;border-radius:8px;background:#000}
+.videoSpinner{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;border:2px solid #c9c9bf;border-top-color:#5c4a00;vertical-align:-1px;animation:videoSpin .8s linear infinite}
+@keyframes videoSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.videoSpinner{animation:none}}
 .videoRetry{justify-self:start;border:1px solid #c9c9bf;border-radius:8px;background:#fff;padding:4px 10px;font-size:12px;cursor:pointer}
 .videoRetry:hover{background:#f2f0e6}

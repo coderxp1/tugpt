@@ -8,10 +8,19 @@
  * follows the job through the existing media API — the same org-scoped read
  * and signed-URL endpoints the Media pages use — so what the customer sees
  * is the job's real state: queued, generating, failed with its typed code,
- * or ready with an inline preview. No progress is invented and nothing is
- * cached in the conversation: the card shows the status the API reports,
- * polling while the job is non-terminal and stopping when it settles.
+ * or ready with an inline preview. Progress is shown only as the job
+ * record carries it: the provider-reported percentage when one was
+ * persisted, otherwise the recorded stage — a percentage is never
+ * invented. Nothing is cached in the conversation: the card shows the
+ * status the API reports, polling while the job is non-terminal and
+ * stopping when it settles.
  */
+
+/** m:ss for the verified duration on the completed card. */
+function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
 
 import { useEffect, useState } from 'react';
 import { useT } from '@/i18n/provider';
@@ -70,7 +79,7 @@ export function VideoJobCard({ jobId }: { jobId: string }) {
       ? 'completed'
       : failed
         ? 'failed'
-        : job.status === 'cancelled' || job.status === 'skipped'
+        : job.status === 'cancelled' || job.status === 'skipped' || job.status === 'held'
           ? 'not_run'
           : 'running';
 
@@ -95,10 +104,39 @@ export function VideoJobCard({ jobId }: { jobId: string }) {
       ) : job.status === 'queued' ? (
         <p>{t('chat.video.queued')}</p>
       ) : job.status === 'processing' ? (
-        <p>{t('chat.video.processing')}</p>
+        <p>
+          {job.progressPercent != null ? (
+            // A percentage is shown ONLY when the provider reported one.
+            t('chat.video.processingPercent', { percent: job.progressPercent })
+          ) : (
+            // No provider figure: the meaningful stage plus an animated
+            // indicator — never an invented percentage.
+            <>
+              <span className={s.videoSpinner} data-video-spinner aria-hidden="true" />
+              {job.progressStage === 'delivering'
+                ? t('chat.video.delivering')
+                : t('chat.video.processing')}
+            </>
+          )}
+        </p>
+      ) : job.status === 'submission_uncertain' ? (
+        <p>
+          <span className={s.videoSpinner} data-video-spinner aria-hidden="true" />
+          {t('chat.video.confirming')}
+        </p>
       ) : job.status === 'completed' ? (
         resultUrl ? (
-          <video className={s.videoFrame} controls src={resultUrl} preload="metadata" />
+          <>
+            <video className={s.videoFrame} controls src={resultUrl} preload="metadata" />
+            {job.resultMetadata?.durationSeconds != null
+              && job.resultMetadata?.width != null && job.resultMetadata?.height != null && (
+              <p>{t('chat.video.metaLine', {
+                duration: formatDuration(job.resultMetadata.durationSeconds),
+                width: job.resultMetadata.width,
+                height: job.resultMetadata.height,
+              })}</p>
+            )}
+          </>
         ) : resultError ? (
           <>
             <p className={s.toolBlockFix}>{resultError}</p>
@@ -128,6 +166,8 @@ export function VideoJobCard({ jobId }: { jobId: string }) {
         </>
       ) : job.status === 'cancelled' ? (
         <p>{t('chat.video.cancelled')}</p>
+      ) : job.status === 'held' ? (
+        <p>{t('chat.video.held')}</p>
       ) : (
         <p>{t('chat.video.skipped')}</p>
       )}

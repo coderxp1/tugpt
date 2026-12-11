@@ -19,6 +19,7 @@ const STATUS_FILTERS: MediaStatusFilter[] = [
   'completed',
   'cancelled',
   'dead_lettered',
+  'held',
 ];
 
 const PAGE_LIMIT = 20;

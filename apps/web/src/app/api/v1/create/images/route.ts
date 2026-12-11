@@ -1,32 +1,58 @@
 /**
- * Create > Images. GET: the caller's history plus whether generation is available.
- * POST: submit one generation to the private GPU. The organization always comes
- * from the session, never from the request body.
+ * Create > Images. GET: the caller's own history plus whether generation is
+ * available. POST: submit one generation to the platform media lane.
+ * The organization always comes from the session, never from the request body.
+ *
+ * Consolidated onto the media capability (paul 2026-12-10): submissions go
+ * through MediaApiService → submit_media_job → media_jobs, so the
+ * media_generation flag, the explicit-limits guard, the per-lane quota and
+ * the one-active-job rule apply here exactly as on every media surface.
+ * History is creator-scoped: the studio stays owner-private even though
+ * media jobs are organization-scoped.
  */
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { isSameOriginMutation, readJsonRecord } from '@/lib/http/mutations';
 import { chatContext, PRIVATE_HEADERS } from '@/lib/chat/request';
-import { configuredImageService, IMAGE_SIZES, isImageSize, ImageServiceError } from '@/lib/create/image-service';
-import { insertGeneration, listGenerations } from '@/lib/create/store';
+import {
+  IMAGE_SIZES,
+  isImageSize,
+  projectJob,
+  studioAvailability,
+  studioClients,
+  studioNotConfigured,
+} from '@/lib/create/media-studio';
 import { createError, failure, publicImage, validPrompt } from '@/lib/create/request';
 
 export const dynamic = 'force-dynamic';
 
+const HISTORY_LIMIT = 24;
+
 export async function GET(request: Request) {
   const ctx = await chatContext(request);
   if (ctx instanceof NextResponse) return ctx;
-  const service = configuredImageService();
   try {
-    const [images, health] = await Promise.all([
-      listGenerations(ctx.db, ctx.tenant.organizationId, ctx.userId),
-      service ? service.health().catch(() => null) : Promise.resolve(null),
+    const clients = await studioClients();
+    if (!clients) {
+      return NextResponse.json({
+        service: { configured: false, available: false },
+        sizes: IMAGE_SIZES,
+        images: [],
+      }, { headers: PRIVATE_HEADERS });
+    }
+    const organizationId = ctx.tenant.organizationId;
+    const [availability, history] = await Promise.all([
+      studioAvailability(clients, organizationId),
+      clients.service.listMediaJobs(organizationId, 'all', 1, HISTORY_LIMIT, {
+        kind: 'image',
+        createdBy: ctx.userId,
+      }),
     ]);
     return NextResponse.json({
       // CONF-1/N2: availability only; the image model name stays on the server.
-      service: { configured: !!service, available: !!health?.ready },
+      service: availability,
       sizes: IMAGE_SIZES,
-      images: images.map(publicImage),
+      images: history.jobs.map((job) => publicImage(projectJob(job))),
     }, { headers: PRIVATE_HEADERS });
   } catch (e) { return failure(e); }
 }
@@ -45,26 +71,23 @@ export async function POST(request: Request) {
 
   const ctx = await chatContext(request);
   if (ctx instanceof NextResponse) return ctx;
-  const service = configuredImageService();
-  if (!service) return failure(new ImageServiceError('NOT_CONFIGURED'));
-
-  const { width, height } = IMAGE_SIZES[body.size];
-  const id = randomUUID();
-  const organizationId = ctx.tenant.organizationId;
   try {
-    const health = await service.health();
-    if (!health.ready) throw new ImageServiceError('MODEL_NOT_READY');
-    const job = await service.submit({ id, organizationId, prompt, width, height, seed });
-    try {
-      const row = await insertGeneration(ctx.db, {
-        id, organizationId, userId: ctx.userId, prompt, width, height, seed, modelKey: health.model,
-        status: job.status, progress: job.progress,
-      });
-      return NextResponse.json({ image: publicImage(row) }, { status: 202, headers: PRIVATE_HEADERS });
-    } catch (e) {
-      // Never leave an untracked job running on the GPU.
-      await service.cancel(id, organizationId).catch(() => undefined);
-      throw e;
-    }
+    const clients = await studioClients();
+    if (!clients) return failure(studioNotConfigured());
+    const organizationId = ctx.tenant.organizationId;
+    // The same feature gate every media surface runs; the RPC re-checks
+    // the flag atomically, this only shapes the customer answer.
+    const availability = await studioAvailability(clients, organizationId);
+    if (!availability.configured) return failure(studioNotConfigured());
+    const { width, height } = IMAGE_SIZES[body.size];
+    const job = await clients.service.submitMediaJob(organizationId, ctx.userId, {
+      kind: 'image',
+      prompt,
+      params: { width, height, seed },
+    });
+    return NextResponse.json(
+      { image: publicImage(projectJob(job)) },
+      { status: 202, headers: PRIVATE_HEADERS }
+    );
   } catch (e) { return failure(e); }
 }

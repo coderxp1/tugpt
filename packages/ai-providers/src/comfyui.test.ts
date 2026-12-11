@@ -111,6 +111,56 @@ describe('ComfyUIAdapter', () => {
       }
     });
 
+    it('accepts the Image Studio landscape and portrait sizes for image (1280x720, 720x1280)', async () => {
+      for (const [width, height] of [
+        [1280, 720],
+        [720, 1280],
+      ] as const) {
+        fetchMock.mockResolvedValueOnce(
+          new Response(JSON.stringify({ prompt_id: `prompt-${width}x${height}` }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+        const res = await adapter.submitPrompt({
+          organizationId: 'org-1',
+          jobId: 'job-1',
+          domain: 'image',
+          prompt: 'a coastal café terrace',
+          width,
+          height,
+        });
+        expect(res.promptId).toBe(`prompt-${width}x${height}`);
+        const [, init] = fetchMock.mock.calls.at(-1)!;
+        const body = JSON.parse(init.body as string);
+        const latent = Object.values(body.prompt).find(
+          (node) => (node as { class_type?: string }).class_type === 'EmptyLatentImage'
+        ) as { inputs: { width: number; height: number } };
+        expect(latent.inputs.width).toBe(width);
+        expect(latent.inputs.height).toBe(height);
+      }
+    });
+
+    it('validates image resolution allowlist (non-studio size throws 400)', async () => {
+      try {
+        await adapter.submitPrompt({
+          organizationId: 'org-1',
+          jobId: 'job-1',
+          domain: 'image',
+          prompt: 'a coastal café terrace',
+          width: 800,
+          height: 600,
+        });
+        expect.fail('Should have thrown ProviderError');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ProviderError);
+        expect((err as ProviderError).category).toBe('INVALID_REQUEST');
+        expect((err as ProviderError).providerDetail).toContain(
+          'Image resolution 800x600 not in allowlist (1024x1024, 1280x720, 720x1280)'
+        );
+      }
+    });
+
     it('validates video 4n+1 frame rule (non-4n+1 frames like 80 throws 400)', async () => {
       await expect(
         adapter.submitPrompt({
