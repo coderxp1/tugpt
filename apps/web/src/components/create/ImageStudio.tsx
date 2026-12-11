@@ -9,7 +9,7 @@ import { useT } from '@/i18n/provider';
 import type { MessageKey, Translator } from '@/i18n/types';
 import s from './create.module.css';
 
-type Status = 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'expired';
+type Status = 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'expired' | 'confirming' | 'held';
 export interface StudioImage {
   readonly id: string; readonly prompt: string; readonly width: number; readonly height: number;
   readonly seed: number; readonly model: string; readonly status: Status; readonly progress: number;
@@ -28,7 +28,11 @@ const SIZES: readonly { key: Size; detail: string }[] = [
 const MAX = 1000;
 const POLL_MS = 1200;
 const HEADERS = { 'content-type': 'application/json', 'x-tugpt-csrf': '1' } as const;
-const active = (st: Status) => st === 'queued' || st === 'processing';
+// `confirming` stays active: the provider submission is still being
+// confirmed and the job may yet complete, so the studio keeps polling.
+// `held` is not active: the artifact is parked under review and only
+// an operator decision changes it.
+const active = (st: Status) => st === 'queued' || st === 'processing' || st === 'confirming';
 
 const FAILURES = new Set(['GPU_INFERENCE_FAILED', 'GPU_SHUTDOWN', 'JOB_NOT_FOUND', 'RESULT_EXPIRED']);
 
@@ -48,6 +52,8 @@ function statusText(img: StudioImage, t: Translator): string {
   if (img.status === 'completed') return img.seconds !== null ? t('create.st.doneIn', { seconds: img.seconds.toLocaleString(t.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) : t('create.st.done');
   if (img.status === 'cancelled') return t('create.st.cancelled');
   if (img.status === 'expired') return t('create.st.expired');
+  if (img.status === 'confirming') return t('create.st.confirming');
+  if (img.status === 'held') return t('create.st.held');
   return img.errorCode && FAILURES.has(img.errorCode) ? t(`create.fail.${img.errorCode}` as MessageKey) : t('create.fail.default');
 }
 

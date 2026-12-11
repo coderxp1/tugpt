@@ -53,6 +53,46 @@ describe('buildPlatformToolset', () => {
     expect(port.submit).not.toHaveBeenCalled();
   });
 
+  it('passes a valid production spec through to the submit port', async () => {
+    const port = okPort();
+    const ts = buildPlatformToolset(SCOPE, ENTITLED, port);
+    const r = await ts.execute({
+      id: 'call-10', name: PLATFORM_TOOL_NAME,
+      arguments: { prompt: 'a vertical commercial for a bakery', aspectRatio: '9:16', durationSeconds: 30, narration: true, music: true, language: ' Spanish ' },
+    });
+    expect(r.ok).toBe(true);
+    expect(port.submit).toHaveBeenCalledWith({
+      prompt: 'a vertical commercial for a bakery', aspectRatio: '9:16',
+      durationSeconds: 30, narration: true, music: true, language: 'Spanish',
+      idempotencyKey: 'chat:thread-1:call-10',
+    });
+  });
+
+  it('validation errors carry a customer-clear message in English AND Spanish', async () => {
+    const port = okPort();
+    const ts = buildPlatformToolset(SCOPE, ENTITLED, port);
+    const tooShort = await ts.execute({ id: 'c1', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', durationSeconds: 3 } });
+    const body = JSON.parse(tooShort.content) as { message: string; messageEs: string };
+    expect(body.message).toContain('between 5 and 120 seconds');
+    expect(body.messageEs).toContain('entre 5 y 120 segundos');
+    const badRatio = await ts.execute({ id: 'c2', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', aspectRatio: '4:3' } });
+    const ratioBody = JSON.parse(badRatio.content) as { message: string; messageEs: string };
+    expect(ratioBody.message).toContain('9:16 (vertical)');
+    expect(ratioBody.messageEs).toContain('9:16 (vertical)');
+    expect(port.submit).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed production-spec fields before submitting', async () => {
+    const port = okPort();
+    const ts = buildPlatformToolset(SCOPE, ENTITLED, port);
+    expect((await ts.execute({ id: 'c1', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', durationSeconds: 3 } })).code).toBe('INVALID_ARGUMENTS');
+    expect((await ts.execute({ id: 'c2', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', durationSeconds: 30.5 } })).code).toBe('INVALID_ARGUMENTS');
+    expect((await ts.execute({ id: 'c3', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', narration: 'yes' } })).code).toBe('INVALID_ARGUMENTS');
+    expect((await ts.execute({ id: 'c4', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', music: 1 } })).code).toBe('INVALID_ARGUMENTS');
+    expect((await ts.execute({ id: 'c5', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'ok', language: '' } })).code).toBe('INVALID_ARGUMENTS');
+    expect(port.submit).not.toHaveBeenCalled();
+  });
+
   it('maps bridge failures to typed codes and hides unexpected errors', async () => {
     const failing: PlatformSubmitPort = { submit: vi.fn(async () => { throw new MediaBridgeError('CAPABILITY_UNAVAILABLE', 'nope'); }) };
     const r = await buildPlatformToolset(SCOPE, ENTITLED, failing).execute({ id: 'c1', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'x' } });
@@ -61,6 +101,45 @@ describe('buildPlatformToolset', () => {
     const r2 = await buildPlatformToolset(SCOPE, ENTITLED, boom).execute({ id: 'c1', name: PLATFORM_TOOL_NAME, arguments: { prompt: 'x' } });
     expect(r2.code).toBe('UNAVAILABLE');
     expect(r2.content).not.toContain('db exploded');
+  });
+});
+
+describe('buildPlatformToolset — avatar capability', () => {
+  const AVATAR_DEF = PLATFORM_CAPABILITY_DEFINITIONS.find((d) => d.key === 'video.generate_from_avatar');
+  const AVATAR_ENTITLED: EntitledCapability = {
+    capabilityKey: 'video.generate_from_avatar', toolName: 'generate_video_from_avatar', displayName: 'Avatar video',
+    description: AVATAR_DEF!.description, parameters: AVATAR_DEF!.parameters,
+    endpointId: 'endpoint-1', remoteToolName: 'create_video_from_avatar',
+  };
+
+  it('the avatar definition exists, is capability-shaped and leaks no provider internals', () => {
+    expect(AVATAR_DEF).toBeDefined();
+    expect(AVATAR_DEF!.toolName).toBe('generate_video_from_avatar');
+    expect(AVATAR_DEF!.entitlementFlag).toBe('media_generation');
+    expect(JSON.stringify(AVATAR_DEF)).not.toMatch(/heygen|endpoint|mcp/i);
+  });
+
+  it('submits prompt + avatarId with the per-call idempotency key', async () => {
+    const port = okPort();
+    const ts = buildPlatformToolset(SCOPE, AVATAR_ENTITLED, port);
+    const r = await ts.execute({
+      id: 'call-a1', name: 'generate_video_from_avatar',
+      arguments: { prompt: ' Bienvenidos a Brisa Verde ', avatarId: ' avatar-42 ' },
+    });
+    expect(r.ok).toBe(true);
+    expect(port.submit).toHaveBeenCalledWith({
+      prompt: 'Bienvenidos a Brisa Verde', avatarId: 'avatar-42',
+      idempotencyKey: 'chat:thread-1:call-a1',
+    });
+    expect(r.mediaJobId).toBe('job-1');
+  });
+
+  it('rejects a missing or blank avatarId before submitting', async () => {
+    const port = okPort();
+    const ts = buildPlatformToolset(SCOPE, AVATAR_ENTITLED, port);
+    expect((await ts.execute({ id: 'c1', name: 'generate_video_from_avatar', arguments: { prompt: 'ok' } })).code).toBe('INVALID_ARGUMENTS');
+    expect((await ts.execute({ id: 'c2', name: 'generate_video_from_avatar', arguments: { prompt: 'ok', avatarId: '  ' } })).code).toBe('INVALID_ARGUMENTS');
+    expect(port.submit).not.toHaveBeenCalled();
   });
 });
 

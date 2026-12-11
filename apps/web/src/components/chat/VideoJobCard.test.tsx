@@ -25,12 +25,19 @@ const job = (overrides: Partial<MediaJob> = {}): MediaJob => ({
   errorCode: null,
   errorReason: null,
   cancelReason: null,
+  screeningOutcome: null,
+  screeningBand: null,
+  screeningScore: null,
   resultPath: null,
   gpuSeconds: null,
+  progressPercent: null,
+  progressStage: null,
+  resultMetadata: null,
   createdAt: '2026-11-25T10:00:00Z',
   updatedAt: '2026-11-25T10:00:00Z',
   startedAt: null,
   finishedAt: null,
+  submissionUncertainAt: null,
   ...overrides,
 });
 
@@ -70,6 +77,63 @@ describe('VideoJobCard', () => {
     expect(block.querySelector('video')).toBeNull();
   });
 
+  it('shows the provider-reported percentage when the job record carries one', async () => {
+    routeJob(job({ status: 'processing', progressPercent: 42, progressStage: 'generating' }));
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(block.textContent).toContain('42%');
+    // A reported figure stands on its own: no animated indicator beside it.
+    expect(block.querySelector('[data-video-spinner]')).toBeNull();
+  });
+
+  it('shows the stage, never an invented percentage, when no figure was reported', async () => {
+    routeJob(job({ status: 'processing', progressPercent: null, progressStage: 'delivering' }));
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(block.textContent).toContain('Preparando el video');
+    expect(block.textContent).not.toMatch(/%/);
+    // …and the animated processing indicator stands in for the figure.
+    expect(block.querySelector('[data-video-spinner]')).not.toBeNull();
+  });
+
+  it('shows an uncertain submission as confirming with the provider — not failed, not succeeded, no charge ruled out', async () => {
+    routeJob(job({
+      status: 'submission_uncertain', errorCode: 'SUBMISSION_UNCERTAIN',
+      submissionUncertainAt: '2026-11-25T10:01:00Z',
+    }));
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(block.getAttribute('data-video-state')).toBe('submission_uncertain');
+    expect(block.getAttribute('data-tool-state')).not.toBe('failed');
+    expect(block.textContent).toContain('Estamos confirmando tu solicitud de video con el proveedor');
+    expect(block.textContent).toContain('TuGPT no enviará automáticamente otra solicitud de generación');
+    expect(block.textContent).not.toContain('cargo nuevo');
+    expect(block.textContent).not.toContain('El video no se pudo generar');
+    expect(block.textContent).not.toContain('SUBMISSION_UNCERTAIN');
+    expect(block.querySelector('[data-video-spinner]')).not.toBeNull();
+    expect(block.querySelector('video')).toBeNull();
+  });
+
+  it('renders the confirming state in English too', async () => {
+    routeJob(job({ status: 'submission_uncertain', submissionUncertainAt: '2026-11-25T10:01:00Z' }));
+    render(<I18nProvider locale="en"><VideoJobCard jobId={JOB_ID} /></I18nProvider>);
+    const block = await screen.findByRole('region', { name: 'Tool result: Video generation' });
+    expect(block.textContent).toContain('We are confirming your video request with the provider');
+    expect(block.textContent).toContain('TuGPT will not automatically submit another generation request');
+    expect(block.textContent).not.toContain('no new charge');
+  });
+
+  it('shows the verified duration and dimensions under the finished video', async () => {
+    routeJob(
+      job({ status: 'completed', resultMetadata: { durationSeconds: 30.04, width: 1080, height: 1920, hasAudio: true } }),
+      { url: 'https://signed.example.test/v.mp4', expiresIn: 3600 },
+    );
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    await screen.findByText(/0:30 · 1080×1920/);
+    expect(block.querySelector('video')).not.toBeNull();
+  });
+
   it('plays the finished video through its signed URL', async () => {
     routeJob(
       job({ status: 'completed', resultPath: `org-1/${JOB_ID}.mp4`, finishedAt: '2026-11-25T10:04:00Z' }),
@@ -94,6 +158,24 @@ describe('VideoJobCard', () => {
     expect(block.textContent).toContain('El video no se pudo generar');
     expect(block.querySelector('details')?.textContent).toContain('P3M42');
     expect(block.querySelector('video')).toBeNull();
+  });
+
+  it('shows a held job as held for screening review — not running, no player, no result fetch', async () => {
+    routeJob(job({
+      status: 'held',
+      screeningOutcome: 'MEDIA_SCREENING_HELD',
+      screeningBand: 'review',
+      screeningScore: 0.5,
+      finishedAt: '2026-11-25T10:02:00Z',
+    }));
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(block.getAttribute('data-video-state')).toBe('held');
+    expect(block.querySelector('[data-tool-pill]')?.getAttribute('data-tool-pill')).toBe('not_run');
+    expect(block.textContent).toContain('Este video está retenido para revisión');
+    expect(block.querySelector('video')).toBeNull();
+    const asked = mockFetch.mock.calls.map(([u]) => String(u));
+    expect(asked.some((u) => u.endsWith('/result'))).toBe(false);
   });
 
   it('shows a cancelled job as cancelled — not failed, not running, no player, no result fetch', async () => {

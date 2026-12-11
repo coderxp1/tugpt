@@ -21,6 +21,8 @@ const EXPECTED: Record<MediaJobStatus, string> = {
   skipped: t('media.status.skipped'),
   cancelled: t('media.status.cancelled'),
   dead_lettered: t('media.status.dead_lettered'),
+  submission_uncertain: t('media.status.submission_uncertain'),
+  held: t('media.status.held'),
 };
 
 describe('MediaStatusBadge', () => {

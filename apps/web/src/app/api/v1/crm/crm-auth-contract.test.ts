@@ -133,7 +133,7 @@ const HANDLERS: { name: string; invoke: () => Promise<Response> }[] = [
     name: 'PATCH /crm/contacts/[contactId]',
     invoke: () =>
       patchContactPATCH(
-        jsonRequest(`/api/v1/crm/contacts/${CONTACT_ID}`, 'PATCH', { email: 'ab@cd.ef' }),
+        jsonRequest(`/api/v1/crm/contacts/${CONTACT_ID}`, 'PATCH', { email: 'ab@example.com' }),
         params({ contactId: CONTACT_ID })
       ),
   },

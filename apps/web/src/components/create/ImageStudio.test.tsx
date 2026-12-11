@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ImageStudio, type StudioImage } from './ImageStudio';
+import { I18nProvider } from '@/i18n/provider';
 
 const ID = '0b8f6f4e-2a43-4c1b-9d55-3f1f2a6b7c8d';
 const img = (over: Partial<StudioImage> = {}): StudioImage => ({ id: ID, prompt: 'A red bicycle', width: 1024, height: 1024, seed: 7, model: 'Tongyi-MAI/Z-Image-Turbo', status: 'queued', progress: 0, errorCode: null, seconds: null, createdAt: '2026-11-15T10:00:00Z', finishedAt: null, fileUrl: null, ...over });
@@ -80,5 +81,46 @@ describe('ImageStudio', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
     render(<ImageStudio />);
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('presents a confirming image as confirming, not as processing or failed', async () => {
+    const confirming = img({ status: 'confirming', progress: 50 });
+    vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/v1/create/images'
+      ? json({ service: { configured: true, available: true, model: 'm' }, images: [confirming] })
+      : json({ image: confirming })));
+    render(<ImageStudio />);
+    expect((await screen.findAllByText('Confirming…')).length).toBeGreaterThan(0);
+    // Still in flight: the progress presentation stays, and no failure is claimed.
+    expect(screen.getByRole('progressbar')).toBeTruthy();
+    expect(screen.queryByText('Generation failed.')).toBeNull();
+  });
+
+  it('presents a held image as under review, not as failed', async () => {
+    const held = img({ status: 'held', progress: 0 });
+    vi.stubGlobal('fetch', vi.fn(() => json({ service: { configured: true, available: true, model: 'm' }, images: [held] })));
+    render(<ImageStudio />);
+    const thumb = await screen.findByRole('button', { name: /Under review/ });
+    fireEvent.click(thumb);
+    expect((await screen.findAllByText('Under review')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Generation failed.')).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('presents confirming and held in Spanish', async () => {
+    const confirming = img({ status: 'confirming', progress: 50 });
+    vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/v1/create/images'
+      ? json({ service: { configured: true, available: true, model: 'm' }, images: [confirming] })
+      : json({ image: confirming })));
+    const first = render(<I18nProvider locale="es"><ImageStudio /></I18nProvider>);
+    expect((await screen.findAllByText('Confirmando…')).length).toBeGreaterThan(0);
+    first.unmount();
+
+    const held = img({ status: 'held', progress: 0 });
+    vi.stubGlobal('fetch', vi.fn(() => json({ service: { configured: true, available: true, model: 'm' }, images: [held] })));
+    render(<I18nProvider locale="es"><ImageStudio /></I18nProvider>);
+    const thumb = await screen.findByRole('button', { name: /En revisión/ });
+    fireEvent.click(thumb);
+    expect((await screen.findAllByText('En revisión')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('La generación falló.')).toBeNull();
   });
 });

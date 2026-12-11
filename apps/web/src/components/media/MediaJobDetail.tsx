@@ -125,7 +125,9 @@ export function MediaJobDetail({ jobId }: { jobId: string }) {
     );
   }
 
-  const cancellable = job.status === 'queued' || job.status === 'processing';
+  const cancellable = job.status === 'queued' || job.status === 'processing'
+    || job.status === 'submission_uncertain';
+  const uncertain = job.status === 'submission_uncertain';
   const paramEntries = Object.entries(job.params ?? {});
 
   return (
@@ -184,8 +186,37 @@ export function MediaJobDetail({ jobId }: { jobId: string }) {
         </div>
       )}
 
+      {/* Confirming info: an uncertain submission is not a failure —
+          its typed code is an internal state, never shown as one. */}
+      {uncertain && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+          <p className="text-amber-800">{t('media.detail.confirmingNote')}</p>
+        </div>
+      )}
+
+      {/* Automated image screening outcome (never shown for a pass: a
+          pass is not a safety certification and must not read as one) */}
+      {job.screeningOutcome && job.screeningOutcome !== 'MEDIA_SCREENING_PASSED' && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+          <h2 className="mb-1 font-medium text-amber-900">{t('media.detail.screeningHeading')}</h2>
+          <p className="text-amber-800">
+            {job.screeningOutcome === 'MEDIA_SCREENING_HELD'
+              ? t('media.detail.screeningHeld')
+              : job.screeningOutcome === 'MEDIA_SCREENING_UNAVAILABLE'
+                ? t('media.detail.screeningUnavailable')
+                : t('media.detail.screeningQuarantined')}
+          </p>
+          {job.screeningScore != null && (
+            <p className="mt-1 text-amber-700">
+              {t('media.detail.screeningScore', { score: job.screeningScore.toFixed(3) })}
+            </p>
+          )}
+          <p className="mt-2 text-xs text-amber-700">{t('media.detail.screeningNote')}</p>
+        </div>
+      )}
+
       {/* Failure info */}
-      {job.errorCode && (
+      {!uncertain && job.errorCode && (
         <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm">
           <p className="font-medium text-red-800">{job.errorCode}</p>
           {job.errorReason && <p className="mt-1 text-red-700">{job.errorReason}</p>}
@@ -196,6 +227,9 @@ export function MediaJobDetail({ jobId }: { jobId: string }) {
       {cancellable && (
         <div className="mb-6 rounded-lg border border-zinc-200 p-4">
           <h2 className="mb-2 text-sm font-medium text-zinc-700">{t('media.detail.cancelHeading')}</h2>
+          {(job.status === 'processing' || uncertain) && (
+            <p className="mb-3 text-sm text-zinc-500">{t('media.detail.cancelProviderNote')}</p>
+          )}
           <input
             type="text"
             value={reason}

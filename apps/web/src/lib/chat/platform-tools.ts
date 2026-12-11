@@ -28,7 +28,10 @@
 import { listEntitledCapabilities, type EntitledCapability } from '@/lib/platform/capabilities';
 import { createPlatformRepository } from '@/lib/platform/platform-repo';
 import { createMediaJobsPort } from '@/lib/platform/media-jobs-port';
-import { MediaBridgeError, submitPlatformVideoRequest, VIDEO_CAPABILITY_KEY } from '@/lib/platform/media-bridge';
+import {
+  AVATAR_CAPABILITY_KEY, MediaBridgeError, submitPlatformAvatarRequest,
+  submitPlatformVideoRequest, VIDEO_CAPABILITY_KEY,
+} from '@/lib/platform/media-bridge';
 import { createSsoControlClient } from '@/lib/supabase/server';
 import type { ChatToolset } from './connect';
 import type { ParsedToolCall } from './openai-compatible';
@@ -36,10 +39,28 @@ import type { ParsedToolCall } from './openai-compatible';
 const PLATFORM_PROVIDER_NAME = 'TuGPT';
 
 export interface PlatformSubmitPort {
-  submit(input: { prompt: string; aspectRatio?: string; idempotencyKey: string }): Promise<{ jobId: string; alreadyExists: boolean }>;
+  submit(input: {
+    prompt: string; aspectRatio?: string; idempotencyKey: string;
+    durationSeconds?: number; narration?: boolean; music?: boolean; language?: string;
+    avatarId?: string;
+  }): Promise<{ jobId: string; alreadyExists: boolean }>;
 }
 
 interface TurnScope { organizationId: string; userId: string; threadId: string }
+
+/**
+ * A validation failure at the chat-tool boundary: the machine detail for
+ * logs plus a customer-clear message in BOTH product languages (the
+ * tool result reaches the model, which relays it to the customer in
+ * the conversation's language — a Spanish-first product must not hand
+ * the model an English-only explanation to improvise from).
+ */
+function invalidArguments(detail: string, message: string, messageEs: string) {
+  return {
+    ok: false as const, code: 'INVALID_ARGUMENTS',
+    content: JSON.stringify({ error: 'INVALID_ARGUMENTS', detail, message, messageEs }),
+  };
+}
 
 export function buildPlatformToolset(scope: TurnScope, entitled: EntitledCapability, port: PlatformSubmitPort): ChatToolset {
   const properties = (entitled.parameters.properties ?? {}) as Record<string, Record<string, unknown>>;
@@ -60,16 +81,80 @@ export function buildPlatformToolset(scope: TurnScope, entitled: EntitledCapabil
       if (call.name !== toolName) return { ok: false, code: 'UNKNOWN_TOOL', content: '{"error":"UNKNOWN_TOOL"}' };
       const prompt = typeof call.arguments.prompt === 'string' ? call.arguments.prompt.trim() : '';
       if (!prompt || prompt.length > maxPrompt) {
-        return { ok: false, code: 'INVALID_ARGUMENTS', content: JSON.stringify({ error: 'INVALID_ARGUMENTS', detail: `prompt must be 1-${maxPrompt} characters` }) };
+        return invalidArguments(
+          `prompt must be 1-${maxPrompt} characters`,
+          `Please describe the video you want (1-${maxPrompt} characters).`,
+          `Describe el video que quieres (de 1 a ${maxPrompt} caracteres).`,
+        );
       }
       const aspect = call.arguments.aspectRatio;
       if (aspect !== undefined && (typeof aspect !== 'string' || !ratios.includes(aspect))) {
-        return { ok: false, code: 'INVALID_ARGUMENTS', content: JSON.stringify({ error: 'INVALID_ARGUMENTS', detail: `aspectRatio must be one of ${ratios.join(', ')}` }) };
+        return invalidArguments(
+          `aspectRatio must be one of ${ratios.join(', ')}`,
+          `Choose an aspect ratio: 16:9 (landscape), 9:16 (vertical) or 1:1 (square).`,
+          `Elige una relación de aspecto: 16:9 (horizontal), 9:16 (vertical) o 1:1 (cuadrada).`,
+        );
+      }
+      // Production-spec fields, validated against the capability
+      // definition's own bounds (the same fail-closed discipline as
+      // aspectRatio): a malformed spec is rejected before any job exists.
+      const duration = call.arguments.durationSeconds;
+      const minDuration = typeof properties.durationSeconds?.minimum === 'number' ? (properties.durationSeconds.minimum as number) : 5;
+      const maxDuration = typeof properties.durationSeconds?.maximum === 'number' ? (properties.durationSeconds.maximum as number) : 120;
+      if (duration !== undefined && (typeof duration !== 'number' || !Number.isInteger(duration) || duration < minDuration || duration > maxDuration)) {
+        return invalidArguments(
+          `durationSeconds must be an integer between ${minDuration} and ${maxDuration}`,
+          `The video length must be between ${minDuration} and ${maxDuration} seconds.`,
+          `La duración del video debe estar entre ${minDuration} y ${maxDuration} segundos.`,
+        );
+      }
+      const narration = call.arguments.narration;
+      if (narration !== undefined && typeof narration !== 'boolean') {
+        return invalidArguments(
+          'narration must be a boolean',
+          'Please say whether the video should have narration (yes or no).',
+          'Indica si el video debe tener narración (sí o no).',
+        );
+      }
+      const music = call.arguments.music;
+      if (music !== undefined && typeof music !== 'boolean') {
+        return invalidArguments(
+          'music must be a boolean',
+          'Please say whether the video should have background music (yes or no).',
+          'Indica si el video debe tener música de fondo (sí o no).',
+        );
+      }
+      const language = call.arguments.language;
+      const maxLanguage = typeof properties.language?.maxLength === 'number' ? (properties.language.maxLength as number) : 40;
+      if (language !== undefined && (typeof language !== 'string' || language.trim() === '' || language.length > maxLanguage)) {
+        return invalidArguments(
+          `language must be a string of at most ${maxLanguage} characters`,
+          `Name the narration language with a short name such as "Spanish" or "English" (up to ${maxLanguage} characters).`,
+          `Indica el idioma de la narración con un nombre corto como «Español» o «Inglés» (hasta ${maxLanguage} caracteres).`,
+        );
+      }
+      // Avatar capabilities declare avatarId (required): validated with
+      // the same definition-driven discipline, before any job exists.
+      const avatarId = call.arguments.avatarId;
+      if (properties.avatarId !== undefined) {
+        const maxAvatar = typeof properties.avatarId.maxLength === 'number' ? (properties.avatarId.maxLength as number) : 200;
+        if (typeof avatarId !== 'string' || avatarId.trim() === '' || avatarId.length > maxAvatar) {
+          return invalidArguments(
+            `avatarId must be a string of 1-${maxAvatar} characters`,
+            'Please choose an avatar to present the video.',
+            'Elige un avatar para presentar el video.',
+          );
+        }
       }
       try {
         const { jobId, alreadyExists } = await port.submit({
           prompt,
           ...(typeof aspect === 'string' ? { aspectRatio: aspect } : {}),
+          ...(typeof duration === 'number' ? { durationSeconds: duration } : {}),
+          ...(typeof narration === 'boolean' ? { narration } : {}),
+          ...(typeof music === 'boolean' ? { music } : {}),
+          ...(typeof language === 'string' ? { language: language.trim() } : {}),
+          ...(typeof avatarId === 'string' ? { avatarId: avatarId.trim() } : {}),
           idempotencyKey: `chat:${scope.threadId}:${call.id}`,
         });
         return {
@@ -77,7 +162,7 @@ export function buildPlatformToolset(scope: TurnScope, entitled: EntitledCapabil
           mediaJobId: jobId,
           content: JSON.stringify({
             jobId, status: 'queued', alreadyExists,
-            note: 'The video is being generated. It will appear in the media library when ready; tell the user it has been queued.',
+            note: 'The video is being generated. Its progress card is shown in this conversation and the finished video will play there and in the media library; tell the user it has been queued.',
           }),
         };
       } catch (e) {
@@ -112,13 +197,37 @@ export async function platformToolsetForTurn(scope: TurnScope): Promise<ChatTool
   const db = await createSsoControlClient();
   const repo = createPlatformRepository(db);
   const entitled = await listEntitledCapabilities(db, repo, scope.organizationId);
-  const video = entitled.find((c) => c.capabilityKey === VIDEO_CAPABILITY_KEY);
-  if (!video) return null;
   const jobs = createMediaJobsPort(db);
-  return buildPlatformToolset(scope, video, {
-    submit: (input) => submitPlatformVideoRequest({ repo, jobs }, {
-      organizationId: scope.organizationId, userId: scope.userId,
-      prompt: input.prompt, aspectRatio: input.aspectRatio, idempotencyKey: input.idempotencyKey,
-    }),
-  });
+  // One toolset per entitled media capability, unioned: the video
+  // capability and the avatar capability are entitled independently
+  // (either, both, or neither may be present for an organization).
+  const toolsets: ChatToolset[] = [];
+  const video = entitled.find((c) => c.capabilityKey === VIDEO_CAPABILITY_KEY);
+  if (video) {
+    toolsets.push(buildPlatformToolset(scope, video, {
+      submit: (input) => submitPlatformVideoRequest({ repo, jobs }, {
+        organizationId: scope.organizationId, userId: scope.userId,
+        prompt: input.prompt, aspectRatio: input.aspectRatio, idempotencyKey: input.idempotencyKey,
+        durationSeconds: input.durationSeconds, narration: input.narration,
+        music: input.music, language: input.language,
+      }),
+    }));
+  }
+  const avatar = entitled.find((c) => c.capabilityKey === AVATAR_CAPABILITY_KEY);
+  if (avatar) {
+    toolsets.push(buildPlatformToolset(scope, avatar, {
+      submit: (input) => {
+        if (!input.avatarId) {
+          throw new MediaBridgeError('INVALID_ARGUMENTS', 'avatarId is required for the avatar capability');
+        }
+        return submitPlatformAvatarRequest({ repo, jobs }, {
+          organizationId: scope.organizationId, userId: scope.userId,
+          prompt: input.prompt, avatarId: input.avatarId, idempotencyKey: input.idempotencyKey,
+          language: input.language,
+        });
+      },
+    }));
+  }
+  if (toolsets.length === 0) return null;
+  return toolsets.reduce((combined, next) => unionToolsets(combined, next));
 }

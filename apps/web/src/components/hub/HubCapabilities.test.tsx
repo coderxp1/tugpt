@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { HubCapabilities } from './HubCapabilities';
 
 const caps = vi.hoisted(() => ({ list: vi.fn() }));
@@ -35,7 +35,9 @@ describe('HubCapabilities', () => {
     render(await HubCapabilities({ organizationId: 'org-1', locale: 'en' }));
     const card = document.querySelector('[data-capability="video.generate"]');
     expect(card?.getAttribute('data-state')).toBe('not_available');
-    expect(screen.getByText('Not available yet')).toBeTruthy();
+    // Scoped to the card: the catalog carries more than one capability,
+    // and every unentitled one renders the same badge.
+    expect(within(card as HTMLElement).getByText('Not available yet')).toBeTruthy();
     expect(screen.queryByText('Available', { exact: true })).toBeNull();
   });
 
@@ -44,6 +46,6 @@ describe('HubCapabilities', () => {
     render(await HubCapabilities({ organizationId: 'org-1', locale: 'en' }));
     const card = document.querySelector('[data-capability="video.generate"]');
     expect(card?.getAttribute('data-state')).toBe('not_available');
-    expect(screen.getByText('Not available yet')).toBeTruthy();
+    expect(within(card as HTMLElement).getByText('Not available yet')).toBeTruthy();
   });
 });

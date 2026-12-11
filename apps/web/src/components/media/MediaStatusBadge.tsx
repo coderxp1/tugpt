@@ -3,7 +3,7 @@ import type { MediaJobStatus } from '@/lib/media-api/types';
 
 /**
  * Status pill for a media job. Every status is a dictionary key — the
- * compiler proves all six exist — never a capitalized database string.
+ * compiler proves all eight exist — never a capitalized database string.
  */
 export function MediaStatusBadge({ status }: { status: MediaJobStatus }) {
   const t = useT();
@@ -14,6 +14,8 @@ export function MediaStatusBadge({ status }: { status: MediaJobStatus }) {
     skipped: 'bg-zinc-100 text-zinc-600',
     cancelled: 'bg-zinc-200 text-zinc-700',
     dead_lettered: 'bg-red-100 text-red-800',
+    submission_uncertain: 'bg-amber-100 text-amber-800',
+    held: 'bg-amber-100 text-amber-800',
   };
   return (
     <span className={`rounded-full px-2 py-1 text-xs font-medium ${styles[status]}`}>
