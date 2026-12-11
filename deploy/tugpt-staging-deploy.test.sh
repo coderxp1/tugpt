@@ -13,6 +13,11 @@
 # deploy script deliberately refuses TUGPT_STAGING_ROOT when running as
 # root — that refusal is itself one of the cases below.
 #
+# The Batch 06 section exercises caddy-reload against an arg-recording
+# docker stub: the Caddyfile validation must run under the pinned image
+# digest, never the bare floating tag, and a failed validation must
+# refuse after exactly one attempt (no fallback).
+#
 # Run:  bash deploy/tugpt-staging-deploy.test.sh
 # Exit: 0 = all cases passed.
 
@@ -438,6 +443,61 @@ check "journal records the F4 symlink refusal" journal_has "reason=release-scrip
     && ok "F4 refusal leaves the current release untouched" || bad "F4 refusal leaves the current release untouched"
 [ ! -d "$FAKE/srv/tugpt-staging/releases/$SHA_G" ] \
     && ok "refused symlinked release tree is removed (F4)" || bad "refused symlinked release tree is removed (F4)"
+
+# --- Batch 06: caddy-reload validates under the pinned image digest ----------------
+# Swap in a docker stub that records every invocation and answers the
+# caddy-reload probes (ps -> a container name, inspect -> the expected
+# root-owned Caddyfile mount, exec -> success). Its `run` answers
+# failure while the caddy-validate-bad flag file exists. Assertions:
+# the validate invocation carries the pinned digest (hardcoded here on
+# purpose — changing the pin must update this expectation too), no
+# invocation ever uses the bare floating tag, and a failed validation
+# refuses after exactly ONE run attempt (no fallback, no retry under
+# another image).
+cat > "$FAKE/fakebin/docker" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TUGPT_STAGING_ROOT/docker-calls.log"
+case "$1" in
+    run)
+        [ ! -f "$TUGPT_STAGING_ROOT/caddy-validate-bad" ]
+        ;;
+    ps)
+        printf 'tugpt-caddy-1\n'
+        ;;
+    inspect)
+        printf '%s\n' "$TUGPT_STAGING_ROOT/etc/tugpt-staging-deploy/compose/Caddyfile:/etc/caddy/Caddyfile"
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+STUB
+chmod 755 "$FAKE/fakebin/docker"
+rm -f "$FAKE/docker-calls.log" "$FAKE/caddy-validate-bad"
+run_script caddy-reload >/dev/null 2>&1
+[ $? -eq 0 ] && ok "caddy-reload succeeds against the stub container (Batch 06)" || bad "caddy-reload succeeds against the stub container (Batch 06)"
+if grep -q 'caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 caddy validate' "$FAKE/docker-calls.log" 2>/dev/null; then
+    ok "caddy-reload validates under the pinned image digest (Batch 06)"
+else
+    bad "caddy-reload validates under the pinned image digest (Batch 06)"
+fi
+if grep -Eq 'caddy:2-alpine( |$)' "$FAKE/docker-calls.log" 2>/dev/null; then
+    bad "no caddy-reload invocation uses the bare floating tag (Batch 06)"
+else
+    ok "no caddy-reload invocation uses the bare floating tag (Batch 06)"
+fi
+check "journal records the caddy-reload success" journal_has "op=caddy-reload result=success"
+# Fail-closed: validation failure refuses, with exactly one run attempt.
+touch "$FAKE/caddy-validate-bad"
+: > "$FAKE/docker-calls.log"
+run_script caddy-reload >/dev/null 2>&1
+[ $? -ne 0 ] && ok "caddy-reload refuses when validation fails (Batch 06)" || bad "caddy-reload refuses when validation fails (Batch 06)"
+check "journal records the caddy-reload validation refusal" journal_has "op=caddy-reload result=refused reason=Caddyfile failed validation"
+[ "$(grep -c '^run ' "$FAKE/docker-calls.log" 2>/dev/null)" = "1" ] \
+    && ok "failed validation is not retried under another image (Batch 06)" || bad "failed validation is not retried under another image (Batch 06)"
+rm -f "$FAKE/caddy-validate-bad" "$FAKE/docker-calls.log"
+printf '#!/bin/sh\nexit 0\n' > "$FAKE/fakebin/docker"
+chmod 755 "$FAKE/fakebin/docker"
 
 # --- installer --------------------------------------------------------------------------
 

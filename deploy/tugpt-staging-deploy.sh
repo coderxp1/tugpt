@@ -140,6 +140,17 @@ PROJECT=tugpt-staging
 WEB_HEALTH_URL=http://127.0.0.1:3002/
 BROKER_HEALTH_CMD='wget -q -O /dev/null http://127.0.0.1:8080/healthz || curl -fsS http://127.0.0.1:8080/healthz >/dev/null'
 
+# Pinned Caddy image for the caddy-reload validation run (Batch 06):
+# digest form only, never the bare floating tag — a tag can be
+# repointed upstream, which would silently change the validator binary
+# this mechanism trusts. If the pinned image cannot be pulled, the
+# operation fails; there is no fallback to the tag. The digest is the
+# caddy:2-alpine manifest-list (OCI index) digest, read from
+# registry-1.docker.io and cross-checked against the Docker Hub tag
+# API on 2026-12-11; both agreed. staging-preflight.sh carries the
+# same pin for its caddy-validate check.
+CADDY_IMAGE_PIN='caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0'
+
 # Files covered by the integrity manifest, as paths relative to ROOT
 # (the manifest stores them in exactly this relative form).
 COVERED_FILES="usr/local/sbin/tugpt-staging-deploy
@@ -828,7 +839,7 @@ op_caddy_reload() {
     # Validate the root-owned Caddyfile under the pinned Caddy image,
     # exactly as staging-preflight does.
     if ! docker run --rm -v "$CADDYFILE:/etc/caddy/Caddyfile:ro" \
-            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+            "$CADDY_IMAGE_PIN" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
         refuse "Caddyfile failed validation; not reloading"
     fi
     # The running production Caddy must be serving THIS root-owned file:

@@ -121,6 +121,17 @@ else
     CHECKOUT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 fi
 
+# Pinned Caddy image for the caddy-validate check below (Batch 06):
+# digest form only, never the bare floating tag — a tag can be
+# repointed upstream, which would silently change the validator binary
+# this gate trusts. If the pinned image cannot be pulled, the check
+# fails; there is no fallback to the tag. The digest is the
+# caddy:2-alpine manifest-list (OCI index) digest, read from
+# registry-1.docker.io and cross-checked against the Docker Hub tag
+# API on 2026-12-11; both agreed. tugpt-staging-deploy.sh carries the
+# same pin for its caddy-reload validation.
+CADDY_IMAGE_PIN='caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0'
+
 # --- definitions under validation (F3) -------------------------------------------
 # The semantic checks below must validate the definitions the deploy
 # mechanism actually EXECUTES — the installed, manifest-covered files
@@ -511,7 +522,7 @@ else
         # shellcheck disable=SC2086
         if $DOCKER_CMD run --rm -e "TUGPT_DOMAIN=$domain" \
             -v "$CADDYFILE_PATH:/etc/caddy/Caddyfile:ro" \
-            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+            "$CADDY_IMAGE_PIN" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
             pass caddy-validate
         else
             fail caddy-validate "the checkout's Caddyfile does not validate; do not load it into the running Caddy"
