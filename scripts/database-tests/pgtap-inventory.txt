@@ -67,6 +67,7 @@ supabase/tests/database/org_usage_summary.test.sql
 supabase/tests/database/organizations_locale.test.sql
 supabase/tests/database/organizations_time_zone.test.sql
 supabase/tests/database/outbound_delivery.test.sql
+supabase/tests/database/pgmq_visibility_wrappers.test.sql
 supabase/tests/database/phase3b_draft_rpc_wrappers.test.sql
 supabase/tests/database/phase3b_feature_flag_rls.test.sql
 supabase/tests/database/phase3b_integrity.test.sql
