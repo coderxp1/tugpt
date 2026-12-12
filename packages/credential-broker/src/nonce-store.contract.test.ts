@@ -91,22 +91,46 @@ describe.skipIf(!pgEnabled)('PostgresNonceStore contract (postgres)', () => {
     await expect(shortLived.consume('web', n)).resolves.toBe('replay');
   });
 
-  it('(round 3) grants posture: as connect_broker the store can INSERT/DELETE but SELECT and UPDATE are denied', async () => {
-    // Migration 20261129000001 grants the broker role exactly INSERT and
-    // DELETE on broker_request_nonces (RLS policies cover those verbs).
-    // The test login is a MEMBER of connect_broker; SET ROLE drops the
-    // login's own privileges so what remains is the role's grant set.
+  it('(batch 08) grants posture: connect_broker holds exactly the consume protocol verbs — INSERT/DELETE plus the SELECT its own statements require; UPDATE stays denied and no other role can read nonces', async () => {
+    // Migration 20261129000004 granted the broker role INSERT and DELETE
+    // only — a posture this suite once asserted as a virtue, until the
+    // hosted concurrency probes proved the store cannot execute under
+    // it (D-NONCE-1): INSERT ... ON CONFLICT ... RETURNING needs SELECT
+    // visibility, and the DELETE predicates read caller/nonce/expires_at.
+    // Migration 20261129000020 corrects it to the least-privilege set:
+    // column-level SELECT (caller, nonce, expires_at) plus one SELECT
+    // policy scoped TO connect_broker. The test login is a MEMBER of
+    // connect_broker; SET ROLE drops the login's own privileges so what
+    // remains is the role's grant set.
     const client = await pool.connect();
     const n = nonce();
     try {
       await client.query('SET ROLE connect_broker');
-      await expect(client.query('SELECT caller FROM public.broker_request_nonces LIMIT 1')).rejects.toMatchObject({ code: '42501' });
+      // The SELECT the protocol itself needs now works under the role.
+      await expect(client.query('SELECT caller, nonce, expires_at FROM public.broker_request_nonces LIMIT 1')).resolves.toBeDefined();
+      // UPDATE was never part of the protocol and stays denied.
       await expect(client.query(`UPDATE public.broker_request_nonces SET nonce = 'x' WHERE nonce = $1`, [n])).rejects.toMatchObject({ code: '42501' });
       // The verbs the consume protocol needs do work under the role.
       const ins = await client.query(`INSERT INTO public.broker_request_nonces (caller, nonce, expires_at) VALUES ('web', $1, now() + interval '120 seconds') ON CONFLICT (caller, nonce) DO NOTHING RETURNING nonce`, [n]);
       expect(ins.rowCount).toBe(1);
       const del = await client.query(`DELETE FROM public.broker_request_nonces WHERE caller = 'web' AND nonce = $1`, [n]);
       expect(del.rowCount).toBe(1);
+      await client.query('RESET ROLE');
+      // Negative: the roles that must NOT read nonces still cannot. The
+      // broker login cannot SET ROLE into roles it is not a member of,
+      // so this is asserted against the same catalogs the privilege
+      // system enforces: no SELECT privilege (directly or via PUBLIC)
+      // for anon / authenticated / service_role, and exactly one SELECT
+      // policy on the table, attached to connect_broker alone.
+      for (const role of ['anon', 'authenticated', 'service_role']) {
+        const priv = await client.query('SELECT has_table_privilege($1, $2, $3) AS ok', [role, 'public.broker_request_nonces', 'SELECT']);
+        expect(priv.rows[0].ok).toBe(false);
+      }
+      const policies = await client.query(
+        `SELECT roles::text[] AS roles FROM pg_policies WHERE schemaname = 'public' AND tablename = 'broker_request_nonces' AND cmd = 'SELECT'`,
+      );
+      expect(policies.rows).toHaveLength(1);
+      expect(policies.rows[0].roles).toEqual(['connect_broker']);
     } finally {
       await client.query('RESET ROLE').catch(() => undefined);
       client.release();

@@ -1,0 +1,35 @@
+-- 20261129000021: D-BROKER-1 — the PG credential store can execute again.
+--
+-- DEFECT (found by the hosted concurrency probes, HOSTED-CONCURRENCY-
+-- PROBES.md): migration 20261120000012 granted connect_broker SELECT on
+-- (id, organization_id, provider_key, credential_kind, status,
+-- revoked_at) of public.connected_accounts, and UPDATE on (status,
+-- last_error_code, updated_at, revoked_at) — last_error_code is
+-- UPDATE-only. But both read paths of PostgresCredentialStore
+-- (packages/credential-broker/src/postgres-store.ts) read it:
+--
+--   * LOAD_SQL selects ca.last_error_code on every load();
+--   * compareAndSwap()'s first statement selects credential_kind,
+--     last_error_code ... FOR UPDATE, because an omitted lastErrorCode
+--     in a write means "keep the stored value" — the store must read
+--     the column to write it back.
+--
+-- Every credential-store operation by a connect_broker login therefore
+-- failed 42501 (permission denied for table connected_accounts), and
+-- with D-NONCE-1 the entire PG-backed broker path was dead at the pin.
+--
+-- CORRECTION — exactly the missing column privilege, nothing more.
+-- Row visibility needs no new policy: 20261120000012's
+-- connect_broker_accounts_select policy (FOR SELECT TO connect_broker,
+-- USING (true)) already covers SELECT on this table; the only missing
+-- piece was the column-level privilege. No other column is added (the
+-- store reads exactly the six columns granted in 20261120000012 plus
+-- this one), no other role is touched, and the UPDATE grant set is
+-- unchanged.
+--
+-- The sandbox shape of this correction (probe record, correction A3)
+-- was verified live: with it, the B2/B3/B4 rotation, cross-tenant and
+-- revoke-vs-rotate races pass through the real store.
+
+GRANT SELECT (last_error_code)
+  ON public.connected_accounts TO connect_broker;
