@@ -159,5 +159,9 @@
   "20261129000016_media_worker_identity.sql": "301004d98df38d7fdbd51afe3d9ebc987be2411c8432437db1ee61aec096053a",
   "20261129000017_media_submission_uncertainty.sql": "2cea21f3b47857114c0693831562ecff39d950bfc726c5dcb7869d182e8b525f",
   "20261129000018_media_resolution_audit_immutability.sql": "d63c2bf56db98c2783aca2b6a472fab217ce38513db67019f575301250c6223a",
-  "20261129000019_media_screening.sql": "d3bfd66bbea6ad70321ee34b2c000b32e69461938736f4c5c24beddd7dc51158"
+  "20261129000019_media_screening.sql": "d3bfd66bbea6ad70321ee34b2c000b32e69461938736f4c5c24beddd7dc51158",
+  "20261129000020_broker_nonce_store_select_visibility.sql": "85b6a1fddb725d02f9cc991794a3603f95b29c33bb41ff8e87c2b8027ac1f7b2",
+  "20261129000021_broker_credential_store_last_error_select.sql": "f5ffc37d4bdd92f193e1d396ff3d8b5867f5c4eb89e8740b8b4f6bac03da0eeb",
+  "20261129000022_media_status_vocabulary_restore.sql": "5399a29ffb5cda8080701f2c8041c68d797882859e35aa71dfaf532e311908db",
+  "20261129000023_media_keyword_construct_corrections.sql": "3d124bad01d5b7fd398a59359ad90b4f00a35e0e1a459483f6bee9d40b2762fc"
 }
