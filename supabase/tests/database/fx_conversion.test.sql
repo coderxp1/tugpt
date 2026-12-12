@@ -70,17 +70,17 @@ SELECT is(
 
 SELECT is(
   (SELECT rate FROM private.resolve_fx_rate('EUR', 'USD')),
-  1.1234000000::numeric,
-  'R2: the seeded ECB rate resolves (newest seed: 2026-10-21, '
-  'migration 20261022000002; the 2026-09-02 rate remains in force '
+  1.0855000000::numeric,
+  'R2: the seeded ECB rate resolves (newest seed: 2026-12-10, '
+  'migration 20261129000027; the 2026-10-21 rate remains in force '
   'for instants in its own window — see R6)'
 );
 
 SELECT is(
   (SELECT rate_date FROM private.resolve_fx_rate('EUR', 'USD')),
-  '2026-10-21'::date,
+  '2026-12-10'::date,
   'R3: and carries the date it was published for, which is not today — '
-  'the seed is always the most recent completed ECB day (20261022000002)'
+  'the seed is always the most recent completed ECB day (20261129000027)'
 );
 
 SELECT is(
@@ -135,16 +135,16 @@ SELECT private.record_provider_usage(
   'aaaaaaaa-fbfb-0000-0000-000000000001', 'text', 'langdock', 'gpt-5-mini',
   '{"input_tokens": 1200, "output_tokens": 340}'::jsonb, 'ld-fx-1', 'req-fx-eur');
 
--- 833 * 1.1234 = 935.7922 -> 936
+-- 833 * 1.0855 = 904.2215 -> 904
 SELECT is(
   (SELECT accounting_cost_micros FROM public.provider_usage_events
     WHERE request_id = 'req-fx-eur'),
-  936::bigint,
-  'C1: 833 micro-euros is accounted as 936 micro-dollars at 1.1234'
+  904::bigint,
+  'C1: 833 micro-euros is accounted as 904 micro-dollars at 1.0855'
 );
 
 SELECT ok(
-  (SELECT fx_rate = 1.1234000000 AND fx_rate_date = '2026-10-21'::date
+  (SELECT fx_rate = 1.0855000000 AND fx_rate_date = '2026-12-10'::date
           AND accounting_currency = 'USD' AND currency = 'EUR'
      FROM public.provider_usage_events WHERE request_id = 'req-fx-eur'),
   'C2: and the row carries the rate, its date, and both currencies — so the '
@@ -228,7 +228,7 @@ VALUES ('EUR', 'USD', 1.9900000000, CURRENT_DATE,
 SELECT is(
   (SELECT accounting_cost_micros FROM public.provider_usage_events
     WHERE request_id = 'req-fx-eur'),
-  936::bigint,
+  904::bigint,
   'C7: a later rate does not re-price an event already recorded'
 );
 
@@ -238,13 +238,13 @@ DELETE FROM public.fx_rates WHERE rate = 1.9900000000;
 -- M: the meter
 -- ===========================================================================
 
--- 936 (converted EUR) + 10167 (native USD). Before 20260903000006 this
+-- 904 (converted EUR) + 10167 (native USD). Before 20260903000006 this
 -- organization raised P3G05, because none of its EUR spend could be expressed
 -- in the accounting currency.
 SELECT is(
   private.current_entitlement_usage(
     'aaaaaaaa-fbfb-0000-0000-000000000001', 'ai_cost_micros'),
-  11103,
+  11071,
   'M1: a period mixing EUR and USD spend sums in the accounting currency'
 );
 
@@ -276,7 +276,7 @@ SELECT private.record_provider_usage(
 SELECT is(
   private.current_entitlement_usage(
     'aaaaaaaa-fbfb-0000-0000-000000000001', 'ai_cost_micros'),
-  11103,
+  11071,
   'M4: an unpriced event neither counts nor raises — it has no cost to skip'
 );
 
@@ -320,7 +320,7 @@ SELECT private.record_provider_usage(
   NULL, NULL, '{}'::jsonb, pg_catalog.now() + interval '200 days');
 
 SELECT ok(
-  (SELECT accounting_cost_micros = 936 AND fx_rate = 1.1234000000
+  (SELECT accounting_cost_micros = 904 AND fx_rate = 1.0855000000
      FROM public.provider_usage_events WHERE request_id = 'req-fx-stale'),
   'S4: spend 200 days past the rate still converts, at the stale rate, rather '
   'than being refused'

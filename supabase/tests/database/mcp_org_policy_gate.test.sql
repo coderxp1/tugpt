@@ -18,14 +18,17 @@ INSERT INTO public.organizations (id, name, slug) VALUES
   ('d3000000-0000-4000-8000-00000000000a', 'D3 Org', 'd3-org');
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('d3000000-0000-4000-8000-00000000000a', 'd3000000-0000-4000-8000-0000000000a1', 'owner'),
-  ('d3000000-0000-4000-8000-00000000000a', 'd3000000-0000-4000-8000-0000000000a2', 'member')
+  ('d3000000-0000-4000-8000-00000000000a', 'd3000000-0000-4000-8000-0000000000a2', 'viewer')
 ON CONFLICT DO NOTHING;
 INSERT INTO public.external_tool_endpoints (id, organization_id, kind, url, display_name, status, auth_connection_id) VALUES
   ('d3000000-0000-4000-8000-0000000e0001', 'd3000000-0000-4000-8000-00000000000a', 'mcp', 'https://mcp.example.test/plain', 'D3 plain', 'active', NULL);
-INSERT INTO public.external_tool_snapshots (id, organization_id, endpoint_id, version, content_sha256, approved_by, approved_at) VALUES
-  ('d3000000-0000-4000-8000-00000005e001', 'd3000000-0000-4000-8000-00000000000a', 'd3000000-0000-4000-8000-0000000e0001', 1, repeat('a', 64), 'd3000000-0000-4000-8000-0000000000a1', now());
+-- Snapshot starts unapproved: tools are inserted first and approval lands
+-- afterwards, the only order the snapshot-immutability guard permits.
+INSERT INTO public.external_tool_snapshots (id, organization_id, endpoint_id, version, content_sha256) VALUES
+  ('d3000000-0000-4000-8000-00000005e001', 'd3000000-0000-4000-8000-00000000000a', 'd3000000-0000-4000-8000-0000000e0001', 1, repeat('a', 64));
 INSERT INTO public.external_tools (organization_id, snapshot_id, name, description, input_schema, permission_class) VALUES
   ('d3000000-0000-4000-8000-00000000000a', 'd3000000-0000-4000-8000-00000005e001', 'search_docs', 'D3', '{"type":"object"}', 'read');
+UPDATE public.external_tool_snapshots SET approved_by = 'd3000000-0000-4000-8000-0000000000a1', approved_at = now() WHERE id = 'd3000000-0000-4000-8000-00000005e001';
 
 -- ---- lever OFF (no policy row at all: fail closed) --------------------------
 SET LOCAL ROLE authenticated;

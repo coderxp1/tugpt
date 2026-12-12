@@ -8,7 +8,7 @@ SELECT plan(12);
 -- ---- shape -------------------------------------------------------------------
 SELECT ok(NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('platform_connections', 'platform_tool_endpoints', 'platform_tool_snapshots', 'platform_tools') AND column_name = 'organization_id'),
   'S1: no platform table carries organization_id');
-SELECT ok((SELECT count(*)::int FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('platform_connections', 'platform_tool_endpoints', 'platform_tool_snapshots', 'platform_tools')), 4,
+SELECT is((SELECT count(*)::int FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('platform_connections', 'platform_tool_endpoints', 'platform_tool_snapshots', 'platform_tools')), 4,
   'S2: all four platform tables exist');
 
 -- ---- ACLs: org roles get nothing ----------------------------------------------
@@ -50,6 +50,8 @@ SELECT throws_ok($$INSERT INTO public.platform_connections (provider_key, creden
   '23514', NULL, 'B4: provider_key format is enforced');
 
 -- immutability: approve the snapshot, then tool writes are refused
+-- (fixture manipulation runs as the executor; the service_role section above is over)
+RESET ROLE;
 UPDATE public.platform_tool_snapshots
 SET approved_by = NULL, approved_at = NULL WHERE id = 'd6000000-0000-4000-8000-00000005e001';
 INSERT INTO auth.users (id, email) VALUES ('d6000000-0000-4000-8000-0000000000a1', 'b1-op@example.test');

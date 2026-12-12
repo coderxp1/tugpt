@@ -28,7 +28,12 @@
 #
 set -u
 
-DIR=$(unset CDPATH; cd -- "$(dirname -- "$0")/database" && pwd)
+# Collection mirrors `supabase test db`: the CLI scans supabase/tests/
+# RECURSIVELY, so the suite is database/*.sql PLUS any *.sql directly under
+# supabase/tests/ (e.g. tool_approvals.test.sql). This runner previously
+# iterated database/ only and silently omitted the root file (Batch 09,
+# F-30); do not narrow the collection again.
+TESTS_DIR=$(unset CDPATH; cd -- "$(dirname -- "$0")" && pwd)
 
 : "${PGHOST:=/tmp}"
 : "${PGPORT:=5433}"
@@ -36,11 +41,23 @@ DIR=$(unset CDPATH; cd -- "$(dirname -- "$0")/database" && pwd)
 : "${PGDATABASE:=tugpt}"
 export PGHOST PGPORT PGUSER PGDATABASE
 
+# Inventory guard (Batch 09, F-30): the on-disk pgTAP collection must match
+# the checked-in inventory (scripts/database-tests/pgtap-inventory.txt), or
+# a test was added, removed or renamed without a deliberate inventory update
+# in the same commit. Abort before running anything — a partial suite that
+# reports green is exactly the failure this prevents.
+INVENTORY_CHECK="$TESTS_DIR/../../scripts/database-tests/check_pgtap_inventory.sh"
+if [ ! -f "$INVENTORY_CHECK" ]; then
+  printf 'pgTAP inventory check not found: %s\n' "$INVENTORY_CHECK"
+  exit 1
+fi
+sh "$INVENTORY_CHECK" || exit 1
+
 pass=0
 fail=0
 failed_files=''
 
-for f in "$DIR"/*.sql; do
+for f in $(find "$TESTS_DIR" -type f -name '*.sql' | sort); do
   name=$(basename "$f")
 
   # Two independent signals, because they catch different things:

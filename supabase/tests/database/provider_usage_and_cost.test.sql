@@ -468,7 +468,7 @@ SELECT is(
 
 SELECT ok(
   NOT has_function_privilege('authenticated',
-    'private.record_provider_usage(uuid,text,text,text,jsonb,text,text,uuid,uuid,jsonb,timestamptz)',
+    'private.record_provider_usage(uuid,text,text,text,jsonb,text,text,uuid,uuid,jsonb,timestamptz,boolean)',
     'EXECUTE'),
   'X5: authenticated cannot record usage — writing this table is how an '
   'organization would edit its own bill'

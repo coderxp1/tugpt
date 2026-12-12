@@ -27,7 +27,7 @@
 --   owner/admin; an agent-role member's deal insert is refused.
 
 BEGIN;
-SELECT plan(14);
+SELECT plan(15);
 
 -- --- Fixtures ---------------------------------------------------------------
 
@@ -36,10 +36,13 @@ INSERT INTO auth.users (id, email) VALUES
   ('11111111-c200-0000-0000-000000000002', 'agent@espiga.test'),
   ('11111111-c200-0000-0000-000000000003', 'owner@tornillo.test');
 
+-- The on_auth_user_created trigger has already created these profiles;
+-- the explicit insert keeps its original columns and tolerates the row.
 INSERT INTO public.profiles (id, email) VALUES
   ('11111111-c200-0000-0000-000000000001', 'owner@espiga.test'),
   ('11111111-c200-0000-0000-000000000002', 'agent@espiga.test'),
-  ('11111111-c200-0000-0000-000000000003', 'owner@tornillo.test');
+  ('11111111-c200-0000-0000-000000000003', 'owner@tornillo.test')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.organizations (id, name, slug) VALUES
   ('aaaaaaaa-c200-0000-0000-000000000001', 'Panadería La Espiga', 'espiga-crm-test'),
@@ -146,17 +149,22 @@ SELECT throws_ok(
   NULL,
   'A2: a member cannot attribute an activity to someone else');
 
--- No UPDATE policy exists, so RLS makes the row invisible to the
--- update: it affects nothing and raises nothing. The assertion is the
--- unchanged body, not an error — an error here would be the wrong claim.
-UPDATE public.contact_activities SET body = 'rewritten'
-WHERE contact_id = 'cccccccc-c200-0000-0000-000000000001';
+-- Append-only is enforced by the grant, not by a policy: authenticated
+-- holds INSERT and SELECT on contact_activities and no UPDATE at all, so
+-- the statement is refused outright (42501) — a stronger refusal than a
+-- policy-filtered no-op, and the one this schema actually implements.
+SELECT throws_ok(
+  $$UPDATE public.contact_activities SET body = 'rewritten'
+    WHERE contact_id = 'cccccccc-c200-0000-0000-000000000001'$$,
+  '42501',
+  'permission denied for table contact_activities',
+  'A3: no application role can update the append-only log');
 
 SELECT is(
   (SELECT body FROM public.contact_activities
     WHERE contact_id = 'cccccccc-c200-0000-0000-000000000001'),
   'Called about the quote',
-  'A3: no application role can update the append-only log');
+  'A3b: and the recorded body is unchanged');
 
 UPDATE public.contacts SET notes = 'Owner edit' WHERE id = 'cccccccc-c200-0000-0000-000000000001';
 

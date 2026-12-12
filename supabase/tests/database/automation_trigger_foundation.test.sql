@@ -34,7 +34,7 @@ INSERT INTO public.organizations (id, name, slug) VALUES
   ('c5000000-0000-4000-8000-00000000000b', 'C5 Other', 'c5-other');
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a1', 'owner'),
-  ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a2', 'member'),
+  ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a2', 'viewer'),
   ('c5000000-0000-4000-8000-00000000000b', 'c5000000-0000-4000-8000-0000000000b1', 'owner')
 ON CONFLICT DO NOTHING;
 INSERT INTO public.custom_agents (id, organization_id, owner_user_id, name, instructions, visibility) VALUES
@@ -56,6 +56,7 @@ SELECT throws_ok(
     VALUES ('c5000000-0000-4000-8000-00000000000a', 'whatsapp_conversation_created',
             'c5000000-0000-4000-8000-00000000aa01', 'c5000000-0000-4000-8000-0000000000a2')$$,
   '42501',
+  'new row violates row-level security policy for table "automation_rules"',
   'T1: a plain member cannot create an automation rule');
 
 SELECT set_config('request.jwt.claims', '{"sub":"c5000000-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
@@ -71,11 +72,16 @@ SELECT ok(
   NOT (SELECT enabled FROM public.automation_rules WHERE id = 'c5000000-0000-4000-8000-000000000301'),
   'T3: a rule ships disabled — creating one changes nothing');
 
+-- Retargeted (Batch 09): as originally sequenced this insert named org A,
+-- which already holds a rule for the kind after T2, so the (org, kind)
+-- unique index fired first and the composite FK was unreachable. Naming
+-- org B (no rule yet) with org A's agent exercises exactly the FK.
 SELECT throws_ok(
   $$INSERT INTO public.automation_rules (organization_id, trigger_kind, agent_id)
-    VALUES ('c5000000-0000-4000-8000-00000000000a', 'whatsapp_conversation_created',
-            'c5000000-0000-4000-8000-00000000bb01')$$,
+    VALUES ('c5000000-0000-4000-8000-00000000000b', 'whatsapp_conversation_created',
+            'c5000000-0000-4000-8000-00000000aa01')$$,
   '23503',
+  'insert or update on table "automation_rules" violates foreign key constraint "automation_rules_agent_same_org_fk"',
   'T4: a rule cannot name another organization''s agent (composite FK)');
 
 SELECT throws_ok(
@@ -83,6 +89,7 @@ SELECT throws_ok(
     VALUES ('c5000000-0000-4000-8000-00000000000a', 'whatsapp_conversation_created',
             'c5000000-0000-4000-8000-00000000aa01')$$,
   '23505',
+  'duplicate key value violates unique constraint "automation_rules_org_kind_unique"',
   'T5: one rule per (organization, trigger kind)');
 
 SELECT throws_ok(
@@ -90,6 +97,7 @@ SELECT throws_ok(
     VALUES ('c5000000-0000-4000-8000-00000000000b', 'email_received',
             'c5000000-0000-4000-8000-00000000bb01')$$,
   '23514',
+  'new row for relation "automation_rules" violates check constraint "automation_rules_trigger_kind_check"',
   'T6: the trigger shape is fixed — no second kind can be written');
 
 -- A member's attempt to enable the rule silently changes nothing (RLS).
@@ -153,6 +161,7 @@ SELECT throws_ok(
     VALUES ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-000000000301',
             'c5000000-0000-4000-8000-000000000402')$$,
   '23505',
+  'duplicate key value violates unique constraint "automation_trigger_runs_rule_conversation_unique"',
   'T14: one run per (rule, conversation) — the idempotency guard the trigger relies on');
 
 -- --- The other organization: no rule, no runs -------------------------------------
@@ -176,11 +185,13 @@ SELECT throws_ok(
     VALUES ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-000000000301',
             'c5000000-0000-4000-8000-000000000401')$$,
   '42501',
+  'permission denied for table automation_trigger_runs',
   'T16: no authenticated role can insert a run');
 SELECT throws_ok(
   $$UPDATE public.automation_trigger_runs SET status = 'drafted'
      WHERE conversation_id = 'c5000000-0000-4000-8000-000000000402'$$,
   '42501',
+  'permission denied for table automation_trigger_runs',
   'T17: no authenticated role can update a run — drafting is the system''s act, never a client''s');
 
 SELECT set_config('request.jwt.claims', '{"sub":"c5000000-0000-4000-8000-0000000000b1","role":"authenticated"}', true);

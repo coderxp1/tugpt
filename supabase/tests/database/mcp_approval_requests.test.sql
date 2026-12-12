@@ -18,15 +18,24 @@ INSERT INTO public.organizations (id, name, slug) VALUES
   ('c5000000-0000-4000-8000-00000000000b', 'A5 Other', 'a5-other');
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a1', 'owner'),
-  ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a2', 'member'),
+  ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a2', 'viewer'),
   ('c5000000-0000-4000-8000-00000000000b', 'c5000000-0000-4000-8000-0000000000a3', 'owner') ON CONFLICT DO NOTHING;
 INSERT INTO public.external_tool_endpoints (id, organization_id, kind, url, display_name, status, auth_connection_id) VALUES
   ('c5000000-0000-4000-8000-0000000e0001', 'c5000000-0000-4000-8000-00000000000a', 'mcp', 'https://mcp.example.test/a5', 'A5', 'active', NULL);
-INSERT INTO public.external_tool_snapshots (id, organization_id, endpoint_id, version, content_sha256, approved_by, approved_at) VALUES
-  ('c5000000-0000-4000-8000-00000005e001', 'c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000e0001', 1, repeat('f', 64), 'c5000000-0000-4000-8000-0000000000a1', now());
+-- Snapshot starts unapproved: tools are inserted first and approval lands
+-- afterwards, the only order the snapshot-immutability guard permits.
+INSERT INTO public.external_tool_snapshots (id, organization_id, endpoint_id, version, content_sha256) VALUES
+  ('c5000000-0000-4000-8000-00000005e001', 'c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000e0001', 1, repeat('f', 64));
 INSERT INTO public.external_tools (organization_id, snapshot_id, name, description, input_schema, permission_class) VALUES
   ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-00000005e001', 'send_report', 'A5 write', '{"type":"object"}', 'write'),
   ('c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-00000005e001', 'search_docs', 'A5 read', '{"type":"object"}', 'read');
+UPDATE public.external_tool_snapshots SET approved_by = 'c5000000-0000-4000-8000-0000000000a1', approved_at = now() WHERE id = 'c5000000-0000-4000-8000-00000005e001';
+
+-- The decide path mints the approval via record_tool_approval, which since
+-- 20261115000020 derives the requester from the thread — so the thread the
+-- requests are filed against must exist and belong to the filing member.
+INSERT INTO public.chat_threads (id, organization_id, owner_user_id, title, model_key) VALUES
+  ('c5000000-0000-4000-8000-000000007701', 'c5000000-0000-4000-8000-00000000000a', 'c5000000-0000-4000-8000-0000000000a2', 'A5 thread', 'it-model');
 
 -- ---- ACLs ------------------------------------------------------------------
 SELECT ok(NOT has_table_privilege('authenticated', 'public.mcp_approval_requests', 'SELECT'), 'T1: authenticated has no direct table access');

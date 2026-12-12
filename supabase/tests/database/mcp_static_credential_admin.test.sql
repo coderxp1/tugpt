@@ -21,7 +21,7 @@ INSERT INTO public.organizations (id, name, slug) VALUES
   ('d2000000-0000-4000-8000-00000000000b', 'D2 Other', 'd2-other');
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('d2000000-0000-4000-8000-00000000000a', 'd2000000-0000-4000-8000-0000000000a1', 'owner'),
-  ('d2000000-0000-4000-8000-00000000000a', 'd2000000-0000-4000-8000-0000000000a2', 'member'),
+  ('d2000000-0000-4000-8000-00000000000a', 'd2000000-0000-4000-8000-0000000000a2', 'viewer'),
   ('d2000000-0000-4000-8000-00000000000b', 'd2000000-0000-4000-8000-0000000000a3', 'owner')
 ON CONFLICT DO NOTHING;
 INSERT INTO public.external_tool_endpoints (id, organization_id, kind, url, display_name, status) VALUES

@@ -1,0 +1,128 @@
+# pgTAP test inventory — every *.test.sql file under supabase/tests/,
+# repo-root-relative, sorted (LC_ALL=C). This is exactly the collection
+# `supabase test db` runs (recursive under supabase/tests/).
+#
+# DELIBERATE-UPDATE RULE: this manifest is a guard, not a convenience.
+# Adding or removing a pgTAP test REQUIRES updating this manifest in the
+# SAME commit as the test change. If scripts/database-tests/
+# check_pgtap_inventory.sh fails, do not "fix" it by regenerating the
+# manifest on its own — the mismatch means a test was added, removed or
+# renamed without a deliberate inventory update in the same commit.
+# (Origin: Batch 09, F-30 — tool_approvals.test.sql sat outside database/
+# and was silently omitted by directory-scoped local runners while CI
+# collected it; the inventory check exists so that class of omission
+# fails loudly instead.)
+#
+# Regenerate (only as part of a commit that changes the test tree):
+#   (cd repo root && find supabase/tests -type f -name '*.test.sql' | LC_ALL=C sort)
+supabase/tests/database/ai_draft_config_defaults.test.sql
+supabase/tests/database/appointment_requests.test.sql
+supabase/tests/database/approve_and_enqueue.test.sql
+supabase/tests/database/automation_trigger_foundation.test.sql
+supabase/tests/database/connect_broker_store.test.sql
+supabase/tests/database/connect_mcp_privilege_hygiene.test.sql
+supabase/tests/database/connect_mcp_static_credential.test.sql
+supabase/tests/database/connect_registry.test.sql
+supabase/tests/database/contact_entity.test.sql
+supabase/tests/database/conversation_activity_ordering.test.sql
+supabase/tests/database/conversation_assignment_and_handoff.test.sql
+supabase/tests/database/conversation_lifecycle.test.sql
+supabase/tests/database/create_images.test.sql
+supabase/tests/database/crm_first_party_enablement.test.sql
+supabase/tests/database/crm_foundation_expansion.test.sql
+supabase/tests/database/crm_thin_slice.test.sql
+supabase/tests/database/dashboard_team_management.test.sql
+supabase/tests/database/dead_letter.test.sql
+supabase/tests/database/deadline_exceeded_outcome.test.sql
+supabase/tests/database/delivery_receipts.test.sql
+supabase/tests/database/draft_attribution_and_audit.test.sql
+supabase/tests/database/draft_quota_period_lifecycle.test.sql
+supabase/tests/database/fx_conversion.test.sql
+supabase/tests/database/invitation_security.test.sql
+supabase/tests/database/invitations_and_ownership.test.sql
+supabase/tests/database/knowledge_entries.test.sql
+supabase/tests/database/mcp_activation_requires_approved_snapshot.test.sql
+supabase/tests/database/mcp_approval_audit.test.sql
+supabase/tests/database/mcp_approval_requests.test.sql
+supabase/tests/database/mcp_oauth_credentials.test.sql
+supabase/tests/database/mcp_org_policy_gate.test.sql
+supabase/tests/database/mcp_resolve_requires_no_credential.test.sql
+supabase/tests/database/mcp_resolve_static_bearer.test.sql
+supabase/tests/database/mcp_snapshot_idempotency.test.sql
+supabase/tests/database/mcp_snapshot_legacy_and_tenant.test.sql
+supabase/tests/database/mcp_snapshot_versioning.test.sql
+supabase/tests/database/mcp_static_credential_admin.test.sql
+supabase/tests/database/mcp_tool_error_outcome.test.sql
+supabase/tests/database/media_progress_metadata.test.sql
+supabase/tests/database/media_quotas.test.sql
+supabase/tests/database/media_resolution_audit.test.sql
+supabase/tests/database/media_screening.test.sql
+supabase/tests/database/media_submission_uncertainty.test.sql
+supabase/tests/database/media_worker_role.test.sql
+supabase/tests/database/media_worker_rpcs.test.sql
+supabase/tests/database/microsoft365_capabilities.test.sql
+supabase/tests/database/multi_currency.test.sql
+supabase/tests/database/oauth_state_nonces.test.sql
+supabase/tests/database/org_usage_summary.test.sql
+supabase/tests/database/organizations_locale.test.sql
+supabase/tests/database/organizations_time_zone.test.sql
+supabase/tests/database/outbound_delivery.test.sql
+supabase/tests/database/phase3b_draft_rpc_wrappers.test.sql
+supabase/tests/database/phase3b_feature_flag_rls.test.sql
+supabase/tests/database/phase3b_integrity.test.sql
+supabase/tests/database/phase3b_permissions.test.sql
+supabase/tests/database/phase3b_quota.test.sql
+supabase/tests/database/phase3b_schema.test.sql
+supabase/tests/database/phase3b_sqlstate.test.sql
+supabase/tests/database/phase3b_store_archive.test.sql
+supabase/tests/database/plans_and_entitlements.test.sql
+supabase/tests/database/platform_capability_bindings.test.sql
+supabase/tests/database/platform_credentials.test.sql
+supabase/tests/database/platform_oauth.test.sql
+supabase/tests/database/platform_registry.test.sql
+supabase/tests/database/platform_snapshot_approval.test.sql
+supabase/tests/database/provider_usage_and_cost.test.sql
+supabase/tests/database/queue_read_visibility.test.sql
+supabase/tests/database/queue_wrapper_permissions.test.sql
+supabase/tests/database/rls_adversarial.test.sql
+supabase/tests/database/rls_customer_facing_tables.test.sql
+supabase/tests/database/rls_operational_tables.test.sql
+supabase/tests/database/rpc_execution_permissions.test.sql
+supabase/tests/database/secret_storage.test.sql
+supabase/tests/database/sso_reconciliation_business.test.sql
+supabase/tests/database/sso_reconciliation_core.test.sql
+supabase/tests/database/sso_reconciliation_privileges.test.sql
+supabase/tests/database/sso_reconciliation_support.test.sql
+supabase/tests/database/sso_reconciliation_tenants.test.sql
+supabase/tests/database/table_privilege_hygiene.test.sql
+supabase/tests/database/transcript_ingest.test.sql
+supabase/tests/database/transcription_worker_rpcs.test.sql
+supabase/tests/database/usage_accounting.test.sql
+supabase/tests/database/usage_unavailable_quantities.test.sql
+supabase/tests/database/voice_transcription.test.sql
+supabase/tests/database/webhook_ingestion.test.sql
+supabase/tests/database/whatsapp_inbound_flag.test.sql
+supabase/tests/database/worker_processing.test.sql
+supabase/tests/database/workspace_agent_instructions_confidential.test.sql
+supabase/tests/database/workspace_agent_owner_edit.test.sql
+supabase/tests/database/workspace_agent_save.test.sql
+supabase/tests/database/workspace_agent_visibility_permissions.test.sql
+supabase/tests/database/workspace_approval_requests.test.sql
+supabase/tests/database/workspace_chat.test.sql
+supabase/tests/database/workspace_chat_turn_runs.test.sql
+supabase/tests/database/workspace_chat_turns.test.sql
+supabase/tests/database/workspace_conversation_cursor.test.sql
+supabase/tests/database/workspace_conversations.test.sql
+supabase/tests/database/workspace_custom_agents.test.sql
+supabase/tests/database/workspace_document_dedupe.test.sql
+supabase/tests/database/workspace_document_jobs.test.sql
+supabase/tests/database/workspace_file_upload_request_ids.test.sql
+supabase/tests/database/workspace_files.test.sql
+supabase/tests/database/workspace_library.test.sql
+supabase/tests/database/workspace_message_citations.test.sql
+supabase/tests/database/workspace_message_citations_confidential.test.sql
+supabase/tests/database/workspace_message_citations_strict.test.sql
+supabase/tests/database/workspace_rate_limits.test.sql
+supabase/tests/database/workspace_server_authored_messages.test.sql
+supabase/tests/database/workspace_storage_maintenance.test.sql
+supabase/tests/tool_approvals.test.sql

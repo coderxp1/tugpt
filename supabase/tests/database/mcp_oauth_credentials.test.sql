@@ -15,19 +15,28 @@ INSERT INTO public.profiles (id, email) VALUES
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.organizations (id, name, slug) VALUES
   ('b4000000-0000-4000-8000-00000000000a', 'B4 Org', 'b4-org');
+-- Resolution requires the org allow_external_tools lever (20261125000002;
+-- restored to resolve_mcp_execution by 20261129000029): this fixture org
+-- runs with external tools enabled.
+INSERT INTO public.organization_integration_policies (organization_id, allow_user_connections, allow_external_tools, updated_at) VALUES
+  ('b4000000-0000-4000-8000-00000000000a', false, true, now());
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000000a1', 'owner'),
-  ('b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000000a2', 'member')
+  ('b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000000a2', 'viewer')
 ON CONFLICT DO NOTHING;
 INSERT INTO public.external_tool_endpoints (id, organization_id, kind, url, display_name, status) VALUES
   ('b4000000-0000-4000-8000-0000000e0001', 'b4000000-0000-4000-8000-00000000000a', 'mcp', 'https://mcp.example.test/oauth', 'B4 oauth', 'active'),
   ('b4000000-0000-4000-8000-0000000e0002', 'b4000000-0000-4000-8000-00000000000a', 'mcp', 'https://mcp.example.test/plain', 'B4 plain', 'active');
-INSERT INTO public.external_tool_snapshots (id, organization_id, endpoint_id, version, content_sha256, approved_by, approved_at) VALUES
-  ('b4000000-0000-4000-8000-00000005e001', 'b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000e0001', 1, repeat('1', 64), 'b4000000-0000-4000-8000-0000000000a1', now()),
-  ('b4000000-0000-4000-8000-00000005e002', 'b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000e0002', 1, repeat('2', 64), 'b4000000-0000-4000-8000-0000000000a1', now());
+-- Snapshot starts unapproved: tools are inserted first and approval lands
+-- afterwards, the only order the snapshot-immutability guard permits.
+INSERT INTO public.external_tool_snapshots (id, organization_id, endpoint_id, version, content_sha256) VALUES
+  ('b4000000-0000-4000-8000-00000005e001', 'b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000e0001', 1, repeat('1', 64)),
+  ('b4000000-0000-4000-8000-00000005e002', 'b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-0000000e0002', 1, repeat('2', 64));
 INSERT INTO public.external_tools (organization_id, snapshot_id, name, description, input_schema, permission_class) VALUES
   ('b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-00000005e001', 'search_docs', 'B4', '{"type":"object"}', 'read'),
   ('b4000000-0000-4000-8000-00000000000a', 'b4000000-0000-4000-8000-00000005e002', 'search_docs', 'B4', '{"type":"object"}', 'read');
+UPDATE public.external_tool_snapshots SET approved_by = 'b4000000-0000-4000-8000-0000000000a1', approved_at = now() WHERE id = 'b4000000-0000-4000-8000-00000005e001';
+UPDATE public.external_tool_snapshots SET approved_by = 'b4000000-0000-4000-8000-0000000000a1', approved_at = now() WHERE id = 'b4000000-0000-4000-8000-00000005e002';
 
 -- ---- provider/kind CHECK ---------------------------------------------------
 SELECT lives_ok($$

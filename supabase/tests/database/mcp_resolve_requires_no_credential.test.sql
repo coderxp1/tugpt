@@ -12,6 +12,11 @@ SELECT plan(10);
 INSERT INTO auth.users (id, email) VALUES ('a5000000-0000-4000-8000-0000000000a1', 'a5-owner@example.test');
 INSERT INTO public.profiles (id, email) VALUES ('a5000000-0000-4000-8000-0000000000a1', 'a5-owner@example.test') ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.organizations (id, name, slug) VALUES ('a5000000-0000-4000-8000-00000000000a', 'A5 Org', 'a5-org');
+-- Resolution requires the org allow_external_tools lever (20261125000002;
+-- restored to resolve_mcp_execution by 20261129000029): org A runs with
+-- external tools enabled (org B does not, and never resolves).
+INSERT INTO public.organization_integration_policies (organization_id, allow_user_connections, allow_external_tools, updated_at) VALUES
+  ('a5000000-0000-4000-8000-00000000000a', false, true, now());
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('a5000000-0000-4000-8000-00000000000a', 'a5000000-0000-4000-8000-0000000000a1', 'owner') ON CONFLICT DO NOTHING;
 INSERT INTO public.connected_accounts (id, organization_id, provider_key, owner_type, status) VALUES

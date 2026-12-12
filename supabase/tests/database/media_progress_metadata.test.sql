@@ -31,7 +31,8 @@ SELECT plan(33);
 -- --- Fixtures --------------------------------------------------------------
 
 INSERT INTO public.organizations (id, name, slug) VALUES
-  ('aaaaaaaa-7c15-0000-0000-0000000000a1', 'Clínica Progreso', 'media-progress-org');
+  ('aaaaaaaa-7c15-0000-0000-0000000000a1', 'Clínica Progreso', 'media-progress-org'),
+  ('aaaaaaaa-7c15-0000-0000-0000000000a2', 'Clínica Progreso Dos', 'media-progress-org-2');
 
 INSERT INTO auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data, is_super_admin, confirmation_token, recovery_token, email_change_token_new, email_change)
 VALUES
@@ -45,10 +46,13 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('aaaaaaaa-7c15-0000-0000-0000000000a1', '11111111-7c15-0000-0000-0000000000a1', 'owner');
 
--- One job per state the RPCs distinguish.
+-- One job per state the RPCs distinguish. The queued job lives in the second
+-- organization: media_generation_jobs_one_active_per_org (20260927000001)
+-- allows only ONE active-state (queued/processing/submission_uncertain) job
+-- per organization, so a processing and a queued job cannot share one.
 INSERT INTO public.media_generation_jobs (id, organization_id, kind, status, prompt, created_by, prompt_id) VALUES
   ('bbbbbbbb-7c15-0000-0000-0000000000d1', 'aaaaaaaa-7c15-0000-0000-0000000000a1', 'video', 'processing', 'Un video de progreso', '11111111-7c15-0000-0000-0000000000a1', 'sess-1'),
-  ('bbbbbbbb-7c15-0000-0000-0000000000d2', 'aaaaaaaa-7c15-0000-0000-0000000000a1', 'video', 'queued',     'Un video en cola',     '11111111-7c15-0000-0000-0000000000a1', NULL),
+  ('bbbbbbbb-7c15-0000-0000-0000000000d2', 'aaaaaaaa-7c15-0000-0000-0000000000a2', 'video', 'queued',     'Un video en cola',     '11111111-7c15-0000-0000-0000000000a1', NULL),
   ('bbbbbbbb-7c15-0000-0000-0000000000d3', 'aaaaaaaa-7c15-0000-0000-0000000000a1', 'video', 'completed',  'Un video terminado',   '11111111-7c15-0000-0000-0000000000a1', 'sess-3');
 
 -- --- Columns ---------------------------------------------------------------
@@ -65,38 +69,38 @@ SELECT throws_ok(
 -- --- record_media_progress ---------------------------------------------------
 
 SELECT lives_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 40, 'generating')$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 40::smallint, 'generating')$$,
   'progress records on a processing job');
-SELECT is(progress_percent, 40, 'the reported percent is recorded verbatim')
+SELECT is(progress_percent, 40::smallint, 'the reported percent is recorded verbatim')
   FROM public.media_generation_jobs WHERE id = 'bbbbbbbb-7c15-0000-0000-0000000000d1';
 SELECT is(progress_stage, 'generating', 'the reported stage is recorded')
   FROM public.media_generation_jobs WHERE id = 'bbbbbbbb-7c15-0000-0000-0000000000d1';
 
 SELECT lives_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 25, 'generating')$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 25::smallint, 'generating')$$,
   'a lower later report is accepted without error');
-SELECT is(progress_percent, 40, '...but the recorded percent never moves backwards')
+SELECT is(progress_percent, 40::smallint, '...but the recorded percent never moves backwards')
   FROM public.media_generation_jobs WHERE id = 'bbbbbbbb-7c15-0000-0000-0000000000d1';
 
 SELECT lives_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 65, NULL)$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 65::smallint, NULL)$$,
   'a higher report records');
-SELECT is(progress_percent, 65, 'the higher percent replaces the lower one')
+SELECT is(progress_percent, 65::smallint, 'the higher percent replaces the lower one')
   FROM public.media_generation_jobs WHERE id = 'bbbbbbbb-7c15-0000-0000-0000000000d1';
 
 SELECT lives_ok(
   $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', NULL, 'delivering')$$,
   'a stage-only update records (provider without a progress figure)');
-SELECT is(progress_percent, 65, 'a stage-only update leaves the percent untouched')
+SELECT is(progress_percent, 65::smallint, 'a stage-only update leaves the percent untouched')
   FROM public.media_generation_jobs WHERE id = 'bbbbbbbb-7c15-0000-0000-0000000000d1';
 SELECT is(progress_stage, 'delivering', '...and updates the stage')
   FROM public.media_generation_jobs WHERE id = 'bbbbbbbb-7c15-0000-0000-0000000000d1';
 
 SELECT throws_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 101, NULL)$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', 101::smallint, NULL)$$,
   'P3M12', 'INVALID_MEDIA_PARAMS', 'a percent above 100 is refused');
 SELECT throws_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', -1, NULL)$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', -1::smallint, NULL)$$,
   'P3M12', 'INVALID_MEDIA_PARAMS', 'a negative percent is refused');
 SELECT throws_ok(
   $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', NULL, NULL)$$,
@@ -105,13 +109,13 @@ SELECT throws_ok(
   $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d1', NULL, repeat('x', 65))$$,
   'P3M12', 'INVALID_MEDIA_PARAMS', 'an over-long stage label is refused');
 SELECT throws_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d2', 10, 'generating')$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d2', 10::smallint, 'generating')$$,
   'P3M11', 'INVALID_MEDIA_JOB_STATE', 'a queued job accepts no progress');
 SELECT throws_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d3', 100, NULL)$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-0000000000d3', 100::smallint, NULL)$$,
   'P3M11', 'INVALID_MEDIA_JOB_STATE', 'a completed job accepts no progress');
 SELECT throws_ok(
-  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-000000000099', 10, NULL)$$,
+  $$SELECT public.record_media_progress('bbbbbbbb-7c15-0000-0000-000000000099', 10::smallint, NULL)$$,
   'P3M01', 'MEDIA_JOB_NOT_FOUND', 'an unknown job is refused');
 
 -- --- record_media_result_metadata --------------------------------------------

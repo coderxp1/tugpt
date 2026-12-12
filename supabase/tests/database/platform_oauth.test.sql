@@ -1,8 +1,10 @@
 -- platform_oauth.test.sql
 -- B4: platform OAuth metadata/pending tables are service-side only, bound to
 -- platform connections, with hashed single-use state.
+-- Plan count: 7. The file has contained exactly these seven assertions since
+-- its creation commit; the original plan(8) was a miscount (Batch 09 audit).
 BEGIN;
-SELECT plan(8);
+SELECT plan(7);
 
 INSERT INTO public.platform_connections (id, provider_key, credential_kind, status) VALUES
   ('d9000000-0000-4000-8000-0000000ca001', 'heygen', 'oauth_token_set', 'requires_authorization');

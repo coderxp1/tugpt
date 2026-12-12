@@ -22,7 +22,7 @@
 -- that rejected *every* write would pass this file.
 
 BEGIN;
-SELECT plan(48);
+SELECT plan(49);
 
 -- --- Fixtures --------------------------------------------------------------
 -- Written as the owning role so RLS is not in the way for the semantic
@@ -31,7 +31,8 @@ SELECT plan(48);
 
 INSERT INTO auth.users (id, email) VALUES
   ('11111111-ce00-0000-0000-000000000001', 'member@espiga.test'),
-  ('11111111-ce00-0000-0000-000000000002', 'outsider@other.test');
+  ('11111111-ce00-0000-0000-000000000002', 'outsider@other.test'),
+  ('11111111-ce00-0000-0000-000000000003', 'viewer@espiga.test');
 
 INSERT INTO public.organizations (id, name, slug) VALUES
   ('aaaaaaaa-ce00-0000-0000-000000000001', 'Panadería La Espiga', 'espiga-contact-test'),
@@ -39,7 +40,8 @@ INSERT INTO public.organizations (id, name, slug) VALUES
 
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('aaaaaaaa-ce00-0000-0000-000000000001', '11111111-ce00-0000-0000-000000000001', 'owner'),
-  ('aaaaaaaa-ce00-0000-0000-000000000002', '11111111-ce00-0000-0000-000000000002', 'owner');
+  ('aaaaaaaa-ce00-0000-0000-000000000002', '11111111-ce00-0000-0000-000000000002', 'owner'),
+  ('aaaaaaaa-ce00-0000-0000-000000000001', '11111111-ce00-0000-0000-000000000003', 'viewer');
 
 INSERT INTO public.business_profiles (id, organization_id, display_name) VALUES
   ('dddddddd-ce00-0000-0000-000000000001', 'aaaaaaaa-ce00-0000-0000-000000000001', 'La Espiga'),
@@ -504,10 +506,10 @@ ALTER TABLE public.conversations ENABLE TRIGGER conversations_link_contact;
 -- --- S: who may read, and who may write ------------------------------------
 
 SELECT table_privs_are(
-  'public', 'contacts', 'authenticated', ARRAY['SELECT'],
-  'S1: authenticated holds SELECT and nothing else — the grant is the boundary, '
-  'and a write policy against an unaudited grant is how a read-only table '
-  'quietly becomes writable'
+  'public', 'contacts', 'authenticated', ARRAY['SELECT', 'UPDATE'],
+  'S1: authenticated holds SELECT and UPDATE and nothing else — the UPDATE '
+  'grant arrived with the CRM slice (20261129000002) and is paired with the '
+  'owner/admin policy below; INSERT and DELETE were never granted'
 );
 
 SELECT table_privs_are(
@@ -516,10 +518,12 @@ SELECT table_privs_are(
 );
 
 SELECT is(
-  (SELECT count(*)::int FROM pg_policies
+  (SELECT string_agg(cmd, ',' ORDER BY cmd) FROM pg_policies
     WHERE schemaname = 'public' AND tablename = 'contacts' AND cmd <> 'SELECT'),
-  0,
-  'S3: there is no write policy on contacts at all'
+  'UPDATE',
+  'S3: exactly one write policy exists on contacts — contacts_update, FOR '
+  'UPDATE, gated to owner/admin by 20261129000002; there is no INSERT or '
+  'DELETE policy at all'
 );
 
 SELECT ok(
@@ -556,11 +560,38 @@ SELECT is(
   'S7: and sees no other organization''s'
 );
 
-SELECT throws_ok(
-  $$UPDATE public.contacts SET display_name = 'injected'$$,
-  '42501',
-  NULL,
-  'S8: a member cannot write, even to their own organization''s contacts'
+-- The CRM-era write boundary: the UPDATE grant exists (S1), but the policy
+-- admits only owner/admin, so a viewer's UPDATE matches no row and changes
+-- nothing — where the pre-CRM design refused the statement outright (42501),
+-- the current design refuses the effect.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"11111111-ce00-0000-0000-000000000003","role":"authenticated"}', true);
+
+UPDATE public.contacts SET display_name = 'injected';
+
+SELECT is(
+  (SELECT count(*)::int FROM public.contacts WHERE display_name = 'injected'),
+  0,
+  'S8: a non-admin member cannot write, even to their own organization''s '
+  'contacts — the viewer''s UPDATE above touched no rows'
+);
+
+-- The positive control, without which S8 would also pass against a table
+-- nobody could write: the owner the policy names CAN update.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"11111111-ce00-0000-0000-000000000001","role":"authenticated"}', true);
+
+UPDATE public.contacts SET display_name = 'Panadería La Espiga'
+  WHERE organization_id = 'aaaaaaaa-ce00-0000-0000-000000000001'
+    AND phone = '+593991111111';
+
+SELECT is(
+  (SELECT display_name FROM public.contacts
+    WHERE organization_id = 'aaaaaaaa-ce00-0000-0000-000000000001'
+      AND phone = '+593991111111'),
+  'Panadería La Espiga',
+  'S8b: an owner CAN write — the CRM update path exists exactly where the '
+  'policy admits it'
 );
 
 SET LOCAL ROLE postgres;

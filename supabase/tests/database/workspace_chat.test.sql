@@ -51,7 +51,7 @@ SELECT ok(public.record_connect_tool_call('ea000000-0000-4000-8000-00000000000a'
 SELECT is((SELECT actor_user_id FROM public.connect_tool_calls), 'e2222222-2222-4222-8222-222222222222'::uuid, 'actor is fixed to the caller'); -- 14
 SELECT throws_ok($$SELECT public.record_connect_tool_call('eb000000-0000-4000-8000-00000000000b',NULL,'calendar.find_availability','google',NULL,'failed',NULL,1,repeat('b',64))$$, '42501', NULL, 'cannot record into another organization'); -- 15
 SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google'), 'not_available', 'google is not available until rollout'); -- 16
-SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='microsoft'), 'not_available', 'microsoft is listed but not available'); -- 17
+SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='microsoft' AND capability_key='calendar.find_availability'), 'not_available', 'microsoft is listed but not available'); -- 17 (capability-qualified: the provider now lists many capabilities, one row each)
 
 -- org owner A1: cannot read A2's chat, can read A2's audit, cannot post into A2's thread
 SELECT set_config('request.jwt.claims','{"sub":"e1111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
