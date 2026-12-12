@@ -163,5 +163,13 @@
   "20261129000020_broker_nonce_store_select_visibility.sql": "85b6a1fddb725d02f9cc991794a3603f95b29c33bb41ff8e87c2b8027ac1f7b2",
   "20261129000021_broker_credential_store_last_error_select.sql": "f5ffc37d4bdd92f193e1d396ff3d8b5867f5c4eb89e8740b8b4f6bac03da0eeb",
   "20261129000022_media_status_vocabulary_restore.sql": "5399a29ffb5cda8080701f2c8041c68d797882859e35aa71dfaf532e311908db",
-  "20261129000023_media_keyword_construct_corrections.sql": "3d124bad01d5b7fd398a59359ad90b4f00a35e0e1a459483f6bee9d40b2762fc"
+  "20261129000023_media_keyword_construct_corrections.sql": "3d124bad01d5b7fd398a59359ad90b4f00a35e0e1a459483f6bee9d40b2762fc",
+  "20261129000024_redeem_media_upload_grant_ambiguity.sql": "14e24310c70386ae04887a877249e2ed32ccec9d1cd388e7ec87c26034ac013d",
+  "20261129000025_appointment_evidence_no_delete.sql": "5d54297d184f3fb58eabf8799c5200e2eef5bfed05347151a3d53f791c824d12",
+  "20261129000026_transcription_visibility_result.sql": "204ca1f591fce0a903d03af017e901cd856e7619e52a2133d62071acfce438a5",
+  "20261129000027_fx_rate_seed_refresh_dec_2026.sql": "efdb607a1c8fd8944101e77f450ede948ea5ec352ce756dba1b0befb956286bb",
+  "20261129000028_unavailable_usage_quantities.sql": "2ce22da866e89a71f04b1ec4940af94722641e59324ad6f8f50457982233e2f0",
+  "20261129000029_mcp_execution_policy_lever.sql": "b4e72950c1a3b0d81119736eb319b8f099ef0639c44853fde4d296af82f944c4",
+  "20261129000030_mcp_approval_request_ambiguity.sql": "6c99a188630d5a9d0bc23b3ceaf72f320d8882d91d5da357dcc52652390ec3bf",
+  "20261129000031_mcp_decision_approval_call.sql": "6540cca285c1595eb9a3f8afb9a14445b40f197fa8bd2263e2257f1bf59e31bf"
 }

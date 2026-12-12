@@ -33,7 +33,7 @@
 --   them, agents do neither write.
 
 BEGIN;
-SELECT plan(21);
+SELECT plan(22);
 
 -- --- Fixtures ---------------------------------------------------------------
 
@@ -42,10 +42,13 @@ INSERT INTO auth.users (id, email) VALUES
   ('11111111-c300-0000-0000-000000000002', 'agent@espiga.test'),
   ('11111111-c300-0000-0000-000000000003', 'owner@tornillo.test');
 
+-- The on_auth_user_created trigger has already created these profiles;
+-- the explicit insert keeps its original columns and tolerates the row.
 INSERT INTO public.profiles (id, email) VALUES
   ('11111111-c300-0000-0000-000000000001', 'owner@espiga.test'),
   ('11111111-c300-0000-0000-000000000002', 'agent@espiga.test'),
-  ('11111111-c300-0000-0000-000000000003', 'owner@tornillo.test');
+  ('11111111-c300-0000-0000-000000000003', 'owner@tornillo.test')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.organizations (id, name, slug) VALUES
   ('aaaaaaaa-c300-0000-0000-000000000001', 'Panadería La Espiga', 'espiga-crm-expansion'),
@@ -256,14 +259,18 @@ SELECT is(
   2,
   'A1: a member can append an activity tagged with the contact''s own deal');
 
-UPDATE public.contact_activities SET body = 'rewritten'
-WHERE deal_id = 'dddddddd-c300-0000-0000-000000000001';
+SELECT throws_ok(
+  $$UPDATE public.contact_activities SET body = 'rewritten'
+    WHERE deal_id = 'dddddddd-c300-0000-0000-000000000001'$$,
+  '42501',
+  'permission denied for table contact_activities',
+  'A2: a member''s UPDATE on the append-only log is refused outright (no UPDATE grant)');
 
 SELECT is(
   (SELECT count(*)::int FROM public.contact_activities
     WHERE deal_id = 'dddddddd-c300-0000-0000-000000000001' AND body = 'rewritten'),
   0,
-  'A2: tagged activities are as append-only as untagged ones (no update policy)');
+  'A2b: tagged activities are as append-only as untagged ones');
 
 SET LOCAL ROLE postgres;
 

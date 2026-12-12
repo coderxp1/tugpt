@@ -185,7 +185,7 @@ SELECT is(
 -- --- 5. Live behaviour under the worker role ---------------------------------
 
 SELECT lives_ok(
-  $$SET LOCAL ROLE tugpt_media_worker; SELECT * FROM public.read_media_jobs(600, 1)$$,
+  $$SET LOCAL ROLE tugpt_media_worker; SELECT * FROM public.read_media_jobs(600, 1); RESET ROLE$$,
   'worker can claim through read_media_jobs');
 
 SELECT throws_ok(
@@ -214,7 +214,7 @@ SELECT throws_ok(
 
 -- Positive control: the job's own path completes under the worker role.
 SELECT lives_ok(
-  $$SET LOCAL ROLE tugpt_media_worker; SELECT public.complete_media_job('7d160000-0000-4000-8000-0000000000a1', 'aaaaaaaa-7d16-0000-0000-0000000000a1/7d160000-0000-4000-8000-0000000000a1.png', 12.5)$$,
+  $$SET LOCAL ROLE tugpt_media_worker; SELECT public.complete_media_job('7d160000-0000-4000-8000-0000000000a1', 'aaaaaaaa-7d16-0000-0000-0000000000a1/7d160000-0000-4000-8000-0000000000a1.png', 12.5); RESET ROLE$$,
   'worker completes org A''s job with its own canonical path');
 SELECT is(
   (SELECT status FROM public.media_generation_jobs WHERE id = '7d160000-0000-4000-8000-0000000000a1'),
@@ -227,7 +227,7 @@ SELECT throws_ok(
   'P3M11', NULL,
   'no upload grant for a completed job');
 SELECT lives_ok(
-  $$SET LOCAL ROLE tugpt_media_worker; SELECT * FROM public.request_media_upload('7d160000-0000-4000-8000-0000000000b1')$$,
+  $$SET LOCAL ROLE tugpt_media_worker; SELECT * FROM public.request_media_upload('7d160000-0000-4000-8000-0000000000b1'); RESET ROLE$$,
   'worker can request an upload grant for the job it is completing');
 SELECT is(
   (SELECT object_path FROM private.media_upload_grants

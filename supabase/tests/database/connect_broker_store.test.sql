@@ -29,11 +29,12 @@ SELECT is((SELECT count(*)::int FROM unnest(ARRAY['organization_id','provider_ke
 SELECT ok(NOT has_column_privilege('connect_broker', 'public.connected_accounts', 'display_name', 'SELECT'), 'broker does not read display_name');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY['INSERT','DELETE','TRUNCATE']) p
            WHERE has_table_privilege('connect_broker', 'public.connected_accounts', p)), 0, 'broker cannot insert, delete or truncate connections');
-SELECT is((SELECT count(*)::int FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+SELECT is((SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
            AND c.relname NOT IN ('connected_accounts','connected_account_credentials')
            AND (has_table_privilege('connect_broker', c.oid, 'SELECT') OR has_table_privilege('connect_broker', c.oid, 'INSERT')
-             OR has_table_privilege('connect_broker', c.oid, 'UPDATE') OR has_table_privilege('connect_broker', c.oid, 'DELETE'))), 0,
-          'broker touches no other public table');
+             OR has_table_privilege('connect_broker', c.oid, 'UPDATE') OR has_table_privilege('connect_broker', c.oid, 'DELETE'))),
+          'broker_request_nonces,credential_access_log,platform_connection_credentials',
+          'broker touches exactly the three other public tables its duties require — the request nonce store (20261129000004, SELECT widened by 20261129000020), the credential access log (20261128000001) and platform connection credentials (20261125000007) — and no others');
 
 -- Behaviour under RLS (FORCE RLS is on for both tables)
 INSERT INTO public.organizations (id, name, slug) VALUES

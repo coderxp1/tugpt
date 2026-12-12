@@ -54,6 +54,7 @@ SELECT throws_ok(
       (key, display_name, auth_kind, supports_user_connections, supports_org_connections, is_available)
     VALUES ('probe_bad', 'Probe', 'carrier_pigeon', false, true, false)$$,
   '23514',
+  'new row for relation "integration_providers" violates check constraint "integration_providers_auth_kind_check"',
   'P4: the CHECK still rejects an unknown auth kind');
 
 SELECT is(
@@ -91,6 +92,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"c4000000-0000-4000-8000-0000000
 SELECT throws_ok(
   $$SELECT public.set_crm_agent_access('c4000000-0000-4000-8000-00000000000a', true)$$,
   '42501',
+  'FORBIDDEN',
   'P9: an agent-role member cannot acquire CRM agent access');
 
 SELECT set_config('request.jwt.claims', '{"sub":"c4000000-0000-4000-8000-0000000000a1","role":"authenticated"}', true);

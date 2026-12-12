@@ -173,9 +173,13 @@ BEGIN
   DELETE FROM public.media_generation_jobs WHERE organization_id = v_org;
   DELETE FROM public.media_quotas WHERE organization_id = v_org;
   DELETE FROM public.feature_flags WHERE organization_id = v_org AND key = 'media_generation';
-  DELETE FROM public.organization_members WHERE organization_id = v_org;
-  DELETE FROM public.profiles WHERE id = v_user;
-  DELETE FROM auth.users WHERE id = v_user;
+  -- Identity cleanup is limited by platform design: organizations are
+  -- soft-delete-only (handle_organization_soft_delete, initial schema) and
+  -- prevent_last_owner_removal permits member removal only under a parent
+  -- hard delete the soft-delete trigger makes unreachable. The org is
+  -- therefore retired the platform way (this DELETE soft-deletes it); its
+  -- member/profile/user rows stay bound to the retired org under race-only
+  -- UUIDs, inert on the disposable database (Batch 09 cleanup correction).
   DELETE FROM public.organizations WHERE id = v_org;
   -- qrace_setup committed a second global flag row (its NOT EXISTS could
   -- not see this session's uncommitted one); collapse back to exactly one

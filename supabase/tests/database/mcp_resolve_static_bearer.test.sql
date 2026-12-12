@@ -12,6 +12,11 @@ INSERT INTO public.profiles (id, email) VALUES ('b3000000-0000-4000-8000-0000000
 INSERT INTO public.organizations (id, name, slug) VALUES
   ('b3000000-0000-4000-8000-00000000000a', 'B3 Org', 'b3-org'),
   ('b3000000-0000-4000-8000-00000000000b', 'B3 Other', 'b3-other');
+-- Resolution requires the org allow_external_tools lever (20261125000002;
+-- restored to resolve_mcp_execution by 20261129000029): org A runs with
+-- external tools enabled.
+INSERT INTO public.organization_integration_policies (organization_id, allow_user_connections, allow_external_tools, updated_at) VALUES
+  ('b3000000-0000-4000-8000-00000000000a', false, true, now());
 INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('b3000000-0000-4000-8000-00000000000a', 'b3000000-0000-4000-8000-0000000000a1', 'owner') ON CONFLICT DO NOTHING;
 INSERT INTO public.connected_accounts (id, organization_id, provider_key, owner_type, status, credential_kind) VALUES

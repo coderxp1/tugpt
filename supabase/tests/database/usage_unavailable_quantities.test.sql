@@ -38,10 +38,10 @@ SELECT is((SELECT cost_micros FROM public.provider_usage_events
             WHERE idempotency_key = 'chat:e8f00000-0000-4000-8000-0000000000f1:0'),
           NULL, 'unavailable event keeps NULL cost');
 SELECT is((pg_temp.rec(1, 'reported', 120, 30) ->> 'duplicate'), 'false', 'reported call recorded');
-SELECT is((SELECT json_object_agg(c.dimension, c.quantity) FROM public.provider_usage_components c
+SELECT is((SELECT json_object_agg(c.dimension, c.quantity)::jsonb FROM public.provider_usage_components c
              JOIN public.provider_usage_events e ON e.id = c.event_id
             WHERE e.idempotency_key = 'chat:e8f00000-0000-4000-8000-0000000000f1:1'),
-          '{"input_tokens": 120, "output_tokens": 30}'::json, 'reported event keeps exact provider quantities');
+          '{"input_tokens": 120, "output_tokens": 30}'::jsonb, 'reported event keeps exact provider quantities');
 SELECT is((pg_temp.rec(1, 'reported', 120, 30) ->> 'duplicate'), 'true', 'same key stays a duplicate (no double count)');
 
 SELECT * FROM finish();
