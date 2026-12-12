@@ -63,3 +63,20 @@ sh scripts/database-tests/reset_db.test.sh     # test the harness itself
 `reset_db.test.sh` needs no database and no network. It runs in CI beside the
 other fixture tests, because a harness nobody tests is the same failure one
 level up — which is precisely what this directory turned out to be.
+
+## F-29 diagnostics runner
+
+```sh
+python3 scripts/database-tests/run_pgtap_with_diagnostics.py [--only NAME ...]
+```
+
+Runs the same recursive collection as `supabase test db`, file by file, and
+on the first failing file automatically captures a diagnostics bundle
+(complete TAP output, failing assertions with diag lines, before/after
+queue + msg_id-sequence + failed_jobs state, fixture identifiers,
+environment, timing, execution order) under `f29-evidence/`. It exists for
+the intermittent transcription failure F-29 (backlog BL-01), which has
+never been captured with a diagnostic. The runner exits non-zero on any
+failure and never re-runs a failure into a green claim; `--diagnose-rerun`
+attaches a labeled diagnostic-only comparison run to the bundle. See the
+module docstring and `F29-INVESTIGATION.md` in the handover docs.

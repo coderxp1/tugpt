@@ -39,7 +39,9 @@
 -- an absence nobody tests is an absence that returns.
 
 BEGIN;
-SELECT plan(83);
+-- 85 = the original 83 + the two A6 setup assertions added by the F-29
+-- correction (see the A6 block below).
+SELECT plan(85);
 
 -- --- Fixtures --------------------------------------------------------------
 
@@ -545,9 +547,35 @@ SELECT throws_ok(
   'A5: archiving under a different message id is refused'
 );
 
+-- F-29 correction (test-only; the application function is unchanged).
+-- A6 originally passed the literal msg_id 1, which silently stopped meaning
+-- "a message that cannot exist" once this file's own R section could
+-- dead-letter message 1: on a fresh database tw001's message IS msg_id 1,
+-- R10-R14 write its failed_jobs row, and the archive function's idempotency
+-- pre-check (failed_jobs by queue + pgmq_msg_id, its FIRST statement) then
+-- returned (false, true) instead of raising P3I01 -- but only while the
+-- queue sequence was still at its start, which is why the failure was
+-- intermittent and never reproduced on a second run. The substitute id is
+-- far outside any plausible sequence position, and the two setup assertions
+-- DEMONSTRATE its absence on every run, in every sequence state: it is in
+-- neither the live queue nor the failed_jobs archive the pre-check reads,
+-- so the pre-check provably misses and the job lookup is what answers.
+SELECT is(
+  (SELECT count(*)::int FROM pgmq.q_transcription WHERE msg_id = 9000000001),
+  0,
+  'A6 setup: the substitute message id is absent from the transcription queue'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.failed_jobs
+   WHERE queue_name = 'transcription' AND pgmq_msg_id = 9000000001),
+  0,
+  'A6 setup: the substitute message id is absent from the failed_jobs archive'
+);
+
 SELECT throws_ok(
   $$SELECT * FROM private.archive_transcription_failed_job(
-    1::bigint, '00000000-0000-0000-0000-0000000000fe'::uuid,
+    9000000001::bigint, '00000000-0000-0000-0000-0000000000fe'::uuid,
     'TRANSCRIPTION_INTERNAL_ERROR')$$,
   'P3I01',
   'TRANSCRIPTION_JOB_NOT_FOUND',
