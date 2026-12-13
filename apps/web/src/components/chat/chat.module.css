@@ -185,6 +185,12 @@
 .chatFiles a{display:grid;place-items:center;width:32px;height:32px;margin-left:auto;border-radius:8px;color:#171715}
 .chatFiles a:hover{background:#efede5}
 .chatFiles p{margin:0;padding:0 12px 10px;color:#5d5e57;font-size:12px}
+.chatFiles summary small{font-weight:400;color:#5d5e57}
+.knowledgeFoot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:2px 12px 10px}
+.knowledgeFoot a{color:#171715;text-decoration:underline;text-underline-offset:3px}
+.knowledgeRemove{display:grid;place-items:center;width:32px;height:32px;margin-left:auto;border:0;border-radius:8px;background:transparent;color:#171715;cursor:pointer}
+.knowledgeRemove:hover:not(:disabled){background:#efede5}
+.knowledgeRemove:disabled{opacity:.5;cursor:wait}
 
 /* Never hide or truncate the conversation identity, including on narrow screens. */
 .conversationIdentity{display:flex;align-items:flex-start;gap:8px;margin:0 4px 8px;color:#4a4b45;font-size:13px;line-height:1.4;min-width:0}

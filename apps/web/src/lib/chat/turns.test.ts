@@ -8,7 +8,7 @@ const NOW = Date.parse('2026-11-21T10:00:00Z');
 const at = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 let n = 0;
 const msg = (role: StoredMessage['role'], content: string, turnId: string | null, o: Partial<StoredMessage> = {}): StoredMessage => ({
-  id: `m${++n}`, role, content, createdAt: at(1000), status: 'complete', mentions: [], capabilityKey: null, citations: [], knowledgeUnavailable: false, turnId, ...o,
+  id: `m${++n}`, role, content, createdAt: at(1000), status: 'complete', mentions: [], capabilityKey: null, citations: [], knowledgeUnavailable: false, toolResult: null, turnId, ...o,
 });
 
 describe('parseTurnRequest', () => {
@@ -100,7 +100,7 @@ describe('turn runs (Q-13)', () => {
   const T = '11111111-1111-4111-8111-111111111111';
   const now = Date.parse('2026-11-22T10:00:00Z');
   const at = (s: number) => new Date(now + s * 1000).toISOString();
-  const m = (o: Partial<StoredMessage>): StoredMessage => ({ id: 'x', role: 'user', content: 'q', createdAt: at(-600), status: 'complete', mentions: [], capabilityKey: null, citations: [], knowledgeUnavailable: false, turnId: T, ...o });
+  const m = (o: Partial<StoredMessage>): StoredMessage => ({ id: 'x', role: 'user', content: 'q', createdAt: at(-600), status: 'complete', mentions: [], capabilityKey: null, citations: [], knowledgeUnavailable: false, toolResult: null, turnId: T, ...o });
   const failed = [m({ id: 'u1' }), m({ id: 'a1', role: 'assistant', status: 'error', createdAt: at(-300) })];
   it('a live run without a newer answer is in flight; an expired or superseded one is not', () => {
     expect(runInFlight({ claimedAt: at(-5), expiresAt: at(100) }, failed[1], now)).toBe(true);

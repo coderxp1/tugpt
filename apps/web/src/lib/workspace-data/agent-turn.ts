@@ -24,7 +24,8 @@ import { jsonError, validTimeZone, type ChatRequestContext } from '@/lib/chat/re
 import { configuredModels, endpointFor, findModel, publicCapabilityId } from '@/lib/chat/models';
 import { completeWithTools, ModelCallError, streamCompletion, type ParsedToolCall, type WireMessage, turnDeadline } from '@/lib/chat/openai-compatible';
 import { pendingApproval } from '@/lib/chat/approval.server';
-import { runTurn, systemPrompt, type TurnEvent } from '@/lib/chat/turn';
+import { runTurn, systemPrompt, type ToolExecution, type TurnEvent } from '@/lib/chat/turn';
+import { toolResultFromContent } from '@/lib/chat/tool-result';
 import { buildChatToolset, conflictingAttachments, toolAvailable } from '@/lib/chat/connect';
 import { builtinRegistry, loadChatToolRegistry, MCP_PROVIDER, type ChatToolRegistry } from '@/lib/chat/mcp';
 import {
@@ -256,11 +257,12 @@ export async function runAgentTurn(o: AgentTurnOptions): Promise<Response> {
       let status: 'complete' | 'error' | 'stopped' = 'complete';
       let errorCode: string | null = null;
       const calls = new Map<string, ParsedToolCall>();
+      const executions = new Map<string, ToolExecution>();
       try {
         const gen = runTurn({ messages: wire, tools: toolset.specs }, {
           stream: (m) => meter.stream((onUsage) => streamCompletion(endpoint, model.upstreamModel, m, { signal, onUsage, turnDeadlineAt })),
           completeWithTools: (m, t) => meter.call((onUsage) => completeWithTools(endpoint, model.upstreamModel, m, t, { signal, onUsage, turnDeadlineAt })),
-          executeTool: (call) => { calls.set(call.id, call); return toolset.execute(call); },
+          executeTool: async (call) => { calls.set(call.id, call); const r = await toolset.execute(call); executions.set(call.id, r); return r; },
         });
         for (;;) {
           const n = await gen.next();
@@ -272,6 +274,7 @@ export async function runAgentTurn(o: AgentTurnOptions): Promise<Response> {
             await appendServerMessage(control, {
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool', capabilityKey: cap?.providerKey === MCP_PROVIDER ? undefined : cap?.capabilityKey,
               content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              toolResult: executions.has(ev.callId) ? toolResultFromContent(executions.get(ev.callId)!.content, { ok: ev.ok, code: ev.code }) : undefined,
               status: ev.ok ? 'complete' : 'error', turnId,
             }, ctx.db).catch(() => undefined);
           }

@@ -394,6 +394,16 @@ export class PlatformMediaWorker {
         logger.info('Platform media job cancelled; execution stopped', {
           mediaJobId: job.id, organizationId: job.organizationId, attempt: readCt,
         });
+      } else if (result.outcome === 'held') {
+        // The common screening gate settled the job at the delivery
+        // boundary: record_media_screening parked it 'held' for review
+        // (or dead-lettered it as quarantined) and settled this queue
+        // message inside the database. The artifact was not delivered.
+        // Nothing to archive, complete or release.
+        logger.info('Platform media job settled by screening; artifact not delivered', {
+          mediaJobId: job.id, organizationId: job.organizationId, attempt: readCt,
+          screeningOutcome: result.screeningOutcome,
+        });
       } else if (result.outcome === 'completed') {
         logger.info('Platform media job completed', {
           mediaJobId: job.id, organizationId: job.organizationId, resultPath: result.resultPath, attempt: readCt,

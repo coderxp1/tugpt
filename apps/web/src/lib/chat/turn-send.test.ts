@@ -33,7 +33,7 @@ function fakeDb(answer: (c: Call) => DbResult) {
 }
 const row = (v: Record<string, unknown> = {}) => ({ id: 'm1', role: 'user', content: 'q', created_at: '2026-11-21T10:00:00Z', status: 'complete', mentions: [], capability_key: null, knowledge_unavailable: false, ...v });
 const input = { organizationId: ORG, threadId: THREAD, content: 'q', mentions: [] };
-const stored = (o: Partial<StoredMessage>): StoredMessage => ({ id: 'u1', role: 'user', content: 'q', createdAt: new Date().toISOString(), status: 'complete', mentions: [], capabilityKey: null, citations: [], knowledgeUnavailable: false, turnId: T1, ...o });
+const stored = (o: Partial<StoredMessage>): StoredMessage => ({ id: 'u1', role: 'user', content: 'q', createdAt: new Date().toISOString(), status: 'complete', mentions: [], capabilityKey: null, citations: [], knowledgeUnavailable: false, toolResult: null, turnId: T1, ...o });
 
 describe('appendMessage with a turn id', () => {
   it('writes turn_id and reads it back', async () => {

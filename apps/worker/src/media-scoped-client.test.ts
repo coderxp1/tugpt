@@ -87,6 +87,49 @@ describe('ScopedMediaDbClient.rpc', () => {
     expect(error).toEqual({ code: 'P3M15', message: 'MEDIA_RESULT_PATH_MISMATCH' });
   });
 
+  it('calls record_media_screening with the declared argument order and unwraps its scalar', async () => {
+    const { pool, query } = poolReturning([{ record_media_screening: 'held' }]);
+    const client = new ScopedMediaDbClient(pool, 'https://gw:8789');
+    const { data, error } = await client.rpc('record_media_screening', {
+      p_job_id: 'job-1',
+      p_msg_id: '42',
+      p_outcome: 'MEDIA_SCREENING_HELD',
+      p_band: 'review',
+      p_score: 0.95,
+      p_model: 'Falconsai/nsfw_image_detection@test',
+      p_artifact_path: 'org/job-1.screening.png',
+    });
+    expect(error).toBeNull();
+    expect(data).toBe('held');
+    expect(query).toHaveBeenCalledWith(
+      'SELECT * FROM public.record_media_screening($1, $2, $3, $4, $5, $6, $7)',
+      [
+        'job-1',
+        '42',
+        'MEDIA_SCREENING_HELD',
+        'review',
+        0.95,
+        'Falconsai/nsfw_image_detection@test',
+        'org/job-1.screening.png',
+      ]
+    );
+  });
+
+  it('calls is_feature_enabled and unwraps its boolean scalar', async () => {
+    const { pool, query } = poolReturning([{ is_feature_enabled: true }]);
+    const client = new ScopedMediaDbClient(pool, 'https://gw:8789');
+    const { data, error } = await client.rpc('is_feature_enabled', {
+      p_organization_id: 'org-1',
+      p_flag_key: 'media_image_screening',
+    });
+    expect(error).toBeNull();
+    expect(data).toBe(true);
+    expect(query).toHaveBeenCalledWith('SELECT * FROM public.is_feature_enabled($1, $2)', [
+      'org-1',
+      'media_image_screening',
+    ]);
+  });
+
   it('refuses RPCs outside the worker surface', async () => {
     const { pool, query } = poolReturning([]);
     const client = new ScopedMediaDbClient(pool, 'https://gw:8789');

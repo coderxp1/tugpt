@@ -44,13 +44,13 @@ SELECT is((SELECT string_agg(column_name, ',' ORDER BY column_name) FROM informa
   WHERE table_schema = 'public' AND table_name = 'chat_messages' AND grantee = 'authenticated' AND privilege_type = 'INSERT'),
   'content,mentions,model_key,organization_id,role,status,thread_id,turn_id', 'authenticated INSERT limited to the user-message columns (turn_id: 20261121100001)'); -- 2
 SELECT ok((SELECT prosecdef AND provolatile = 'v' AND proconfig @> ARRAY['search_path=pg_catalog'] FROM pg_proc
-  WHERE oid = 'public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)'::regprocedure),
+  WHERE oid = 'public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)'::regprocedure),
   'server RPC: SECURITY DEFINER, VOLATILE, pinned search_path'); -- 3
-SELECT ok(has_function_privilege('sso_control','public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)','EXECUTE')
-  AND NOT has_function_privilege('authenticated','public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)','EXECUTE')
-  AND NOT has_function_privilege('anon','public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)','EXECUTE')
+SELECT ok(has_function_privilege('sso_control','public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)','EXECUTE')
+  AND NOT has_function_privilege('authenticated','public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)','EXECUTE')
+  AND NOT has_function_privilege('anon','public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)','EXECUTE')
   AND NOT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) x
-                  WHERE p.oid = 'public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)'::regprocedure AND x.grantee = 0),
+                  WHERE p.oid = 'public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)'::regprocedure AND x.grantee = 0),
   'server RPC: sso_control yes; authenticated, anon, PUBLIC no'); -- 4
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sso_control' AND (rolsuper OR rolbypassrls OR rolcanlogin)),
   'sso_control: no login, no superuser, no bypassrls'); -- 5
@@ -104,7 +104,7 @@ SELECT is((SELECT (v->>'role') || ':' || (v->>'content') || ':' || (v->'citation
   'server stores an assistant answer with citations'); -- 18
 SELECT is((SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(pg_temp.ctl('e5a00000-0000-4000-8000-00000000000a','e5222222-2222-4222-8222-222222222222',
   'e5700000-0000-4000-8000-0000000000a1','assistant','Second',NULL,'[]',true)) k),
-  'capability_key,citations,content,created_at,id,knowledge_unavailable,mentions,role,status', 'returns exactly the message columns the app reads'); -- 19
+  'capability_key,citations,content,created_at,id,knowledge_unavailable,mentions,role,status,tool_result', 'returns exactly the message columns the app reads (tool_result added by 20261129000035)'); -- 19
 SELECT is((SELECT (v->>'role') || ':' || (v->>'capability_key') FROM (SELECT pg_temp.ctl('e5a00000-0000-4000-8000-00000000000a','e5222222-2222-4222-8222-222222222222',
   'e5700000-0000-4000-8000-0000000000a1','tool','{"ok":true}','calendar.find_availability') v) s), 'tool:calendar.find_availability', 'server stores a tool result'); -- 20
 SELECT throws_ok($$SELECT pg_temp.ctl('e5a00000-0000-4000-8000-00000000000a','e5222222-2222-4222-8222-222222222222','e5700000-0000-4000-8000-0000000000a1','user')$$,

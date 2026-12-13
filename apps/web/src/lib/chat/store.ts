@@ -1,5 +1,8 @@
 import { isMissingColumn, isMissingFunction, isMissingTable } from '@/lib/supabase/schema-compat';
 import { publicCapabilityId } from './models';
+import { parseToolResult, toolResultForStorage, type ToolResultData } from './tool-result';
+
+export type { ToolResultData } from './tool-result';
 
 /**
  * Chat persistence through the caller's own RLS-bound client.
@@ -50,6 +53,14 @@ export interface StoredMessage {
   readonly createdAt: string; readonly status: 'complete' | 'error' | 'stopped';
   readonly mentions: readonly Mention[]; readonly capabilityKey: string | null;
   readonly citations: readonly MessageCitation[]; readonly knowledgeUnavailable: boolean;
+  /**
+   * The tool call's structured output (lib/chat/tool-result.ts), persisted
+   * alongside the one-line summary in `content`. Tool messages only; null
+   * for every other role, for results stored before the tool_result column
+   * existed, and on a database without that column. Additive: clients that
+   * do not know the field render `content` exactly as before.
+   */
+  readonly toolResult: ToolResultData | null;
   /** The turn this message belongs to (Q-12, 20261121100001); null for messages sent without a turn id. */
   readonly turnId?: string | null;
 }
@@ -120,6 +131,7 @@ function toMessage(row: unknown): StoredMessage {
   return {
     id: str(r.id), role, content: str(r.content), createdAt: str(r.created_at), status, mentions: parseMentions(r.mentions), capabilityKey: optStr(r.capability_key),
     citations: role === 'assistant' ? parseCitations(r.citations) : [], knowledgeUnavailable: role === 'assistant' && r.knowledge_unavailable === true,
+    toolResult: role === 'tool' ? parseToolResult(r.tool_result) : null,
     turnId: optStr(r.turn_id),
   };
 }
@@ -139,6 +151,8 @@ const THREAD_COLS = 'id,title,model_key,updated_at,agent_id';
 const MESSAGE_COLS = 'id,role,content,created_at,status,mentions,capability_key,knowledge_unavailable';
 /** MESSAGE_COLS plus turn_id (20261121100001); see isMissingColumn for databases without it. */
 const MESSAGE_TURN_COLS = `${MESSAGE_COLS},turn_id`;
+/** MESSAGE_TURN_COLS plus tool_result (rich tool results); see isMissingColumn for databases without it. */
+const MESSAGE_TOOL_COLS = `${MESSAGE_TURN_COLS},tool_result`;
 /** PostgREST puts in.(...) into the URL; 100 uuids stay well below proxy URL limits. */
 const CITATION_CHECK_BATCH = 100;
 
@@ -179,7 +193,8 @@ export async function listMessages(db: ChatDb, organizationId: string, threadId:
   // recent messages in the view, in the model's history and in turn lookups.)
   const page = (cols: string) => db.from('chat_messages').select(cols)
     .eq('thread_id', threadId).eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(THREAD_MESSAGE_LIMIT);
-  let res = await page(MESSAGE_TURN_COLS);
+  let res = await page(MESSAGE_TOOL_COLS);
+  if (isMissingColumn(res.error)) res = await page(MESSAGE_TURN_COLS); // pre-rich-results schema: no tool_result column
   if (isMissingColumn(res.error)) res = await page(MESSAGE_COLS); // pre-Q-12 schema: no turn ids
   const data = check(res);
   const raw = ((Array.isArray(data) ? data : []) as Record<string, unknown>[]).reverse();
@@ -251,18 +266,28 @@ export interface TurnParts {
  */
 export async function loadTurn(db: ChatDb, organizationId: string, threadId: string, turnId: string,
   opts: { withHistory?: boolean } = {}): Promise<TurnParts | null> {
-  const inThread = (cols: string) => db.from('chat_messages').select(cols).eq('thread_id', threadId).eq('organization_id', organizationId);
-  const u = await inThread(MESSAGE_TURN_COLS).eq('turn_id', turnId).eq('role', 'user').maybeSingle();
-  if (isMissingColumn(u.error)) return null;
+  return loadTurnCols(db, organizationId, threadId, turnId, opts, MESSAGE_TOOL_COLS);
+}
+
+async function loadTurnCols(db: ChatDb, organizationId: string, threadId: string, turnId: string,
+  opts: { withHistory?: boolean }, cols: string): Promise<TurnParts | null> {
+  const inThread = (c: string) => db.from('chat_messages').select(c).eq('thread_id', threadId).eq('organization_id', organizationId);
+  const u = await inThread(cols).eq('turn_id', turnId).eq('role', 'user').maybeSingle();
+  if (isMissingColumn(u.error)) {
+    // No tool_result column yet: retry once without it. No turn_id either:
+    // the turn was never stored in a readable form (pre-Q-12) -> null.
+    if (cols === MESSAGE_TOOL_COLS) return loadTurnCols(db, organizationId, threadId, turnId, opts, MESSAGE_TURN_COLS);
+    return null;
+  }
   const userRow = check(u) as Record<string, unknown> | null;
   if (!userRow) return null;
   const userMessage = toMessage({ ...userRow, citations: [] });
   const [answers, lastUser, runRes, beforeRes] = await Promise.all([
-    inThread(MESSAGE_TURN_COLS).eq('turn_id', turnId).eq('role', 'assistant').order('created_at', { ascending: false }).limit(1),
+    inThread(cols).eq('turn_id', turnId).eq('role', 'assistant').order('created_at', { ascending: false }).limit(1),
     inThread('id').eq('role', 'user').order('created_at', { ascending: false }).limit(1),
     db.from('chat_turn_runs').select('claimed_at,expires_at').eq('thread_id', threadId).eq('turn_id', turnId).maybeSingle(),
     opts.withHistory
-      ? (inThread(MESSAGE_TURN_COLS) as RangeQuery).lt('created_at', userMessage.createdAt).order('created_at', { ascending: false }).limit(THREAD_MESSAGE_LIMIT)
+      ? (inThread(cols) as RangeQuery).lt('created_at', userMessage.createdAt).order('created_at', { ascending: false }).limit(THREAD_MESSAGE_LIMIT)
       : Promise.resolve({ data: [], error: null } as DbResult),
   ]);
   const answerRows = (check(answers) as Record<string, unknown>[] | null) ?? [];
@@ -369,6 +394,8 @@ export async function appendServerMessage(control: ChatDb, input: {
   mentions?: readonly Mention[]; status?: 'complete' | 'error' | 'stopped'; capabilityKey?: string;
   /** Assistant messages only (ignored otherwise): the citations streamed with this turn. */
   citations?: readonly MessageCitation[]; knowledgeUnavailable?: boolean;
+  /** Tool messages only (ignored otherwise): the call's structured output, stored beside the summary line. */
+  toolResult?: ToolResultData;
   /** The turn this message answers (Q-12); its user message must already exist in the thread. */
   turnId?: string | null;
 }, legacy?: ChatDb): Promise<StoredMessage> {
@@ -380,11 +407,18 @@ export async function appendServerMessage(control: ChatDb, input: {
     p_citations: assistant ? citationsForStorage(input.citations) : [],
     p_knowledge_unavailable: assistant && input.knowledgeUnavailable === true,
   };
+  // Rich tool results: p_tool_result exists only once the tool_result migration is applied.
+  // On a database without it PostgREST reports the function as not found (PGRST202), and the
+  // call is retried without the parameter — the summary line is still stored, exactly as today.
+  const rich = input.role === 'tool' && input.toolResult ? toolResultForStorage(input.toolResult) : null;
+  const withRich = rich ? { ...args, p_tool_result: rich } : args;
   let r = input.turnId
-    ? await control.rpc('append_chat_turn_message_server', { ...args, p_turn_id: input.turnId })
-    : await control.rpc('append_chat_message_server', args);
+    ? await control.rpc('append_chat_turn_message_server', { ...withRich, p_turn_id: input.turnId })
+    : await control.rpc('append_chat_message_server', withRich);
   // A turn id only exists where 20261121100001 is applied, so this is unreachable in practice; stay turn-less if it happens.
-  if (input.turnId && isMissingFunction(r.error)) r = await control.rpc('append_chat_message_server', args);
+  if (input.turnId && isMissingFunction(r.error)) r = await control.rpc('append_chat_message_server', withRich);
+  // The rich parameter is unknown to the pre-migration functions: drop it and store the summary only.
+  if (rich && isMissingFunction(r.error)) r = await control.rpc('append_chat_message_server', args);
   if (r.error?.code === 'P0002') throw new ChatStoreError('NOT_FOUND');
   if (isMissingFunction(r.error) && legacy) {
     // Pre-Q-9c schema only (see schema-compat): there the owner's own client may still insert these rows.

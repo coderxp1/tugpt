@@ -50,6 +50,18 @@
  *      record the measured metadata, store it at the exact tenant key
  *      the media RPCs require (<org>/<job>.mp4), complete.
  *
+ * Between verification and delivery the artifact passes through the
+ * COMMON screening gate (media-screening-gate.ts) when the deps wire
+ * one — the same contract the ComfyUI lane's completion path calls.
+ * The gate is flag-gated per organization inside the screening service
+ * (default off: no decision, delivery unchanged). A settled verdict
+ * parks the job 'held' (or dead-letters it as quarantined) through
+ * record_media_screening and ends the run with the 'held' outcome —
+ * the artifact is NOT stored at the deliverable key and the job is NOT
+ * completed. The screening stage exists only in this worker host: the
+ * web media-bridge copy never executes jobs, so there is no second
+ * copy of the stage to keep in step.
+ *
  * Hard rules: a provider failure fails the job with a typed error — there
  * is NO fallback renderer (paul's standing rule). Job params carry only
  * the TuGPT capability key — never provider identity. Provider tool names
@@ -60,6 +72,8 @@
 import type { ToolOutput } from '@tugpt/connect-runtime';
 import type { PlatformMediaRepository } from './platform-media-repo.js';
 import { PlatformResolveError } from './platform-media-resolver.js';
+import type { MediaScreeningGatePort } from './media-screening-gate.js';
+import type { ScreeningOutcomeCode } from './media-screening.js';
 import {
   capabilityKeyOf, VIDEO_CAPABILITY_KEY, type MediaJobRow, type PlatformMediaJobsPort,
 } from './platform-media-jobs.js';
@@ -201,6 +215,15 @@ export interface PlatformMediaExecutorDeps {
    * stored. Absent only in tests of unrelated paths.
    */
   probe?(bytes: Uint8Array, opts: { expectAudio: boolean }): Promise<Mp4Metadata>;
+  /**
+   * The common pre-delivery screening gate (media-screening-gate.ts),
+   * shared with the ComfyUI lane. The deps factory always wires it;
+   * the gate itself decides per organization (screening flags default
+   * off — with them off it returns 'deliver' without invoking the
+   * classifier, and delivery is exactly as before the stage existed).
+   * Absent only in tests of unrelated paths.
+   */
+  screening?: MediaScreeningGatePort;
   /** Stores the media at the tenant key in the media bucket. */
   store(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   sleep(ms: number): Promise<void>;
@@ -378,6 +401,15 @@ export type PlatformVideoJobOutcome =
   | { outcome: 'completed'; resultPath: string }
   | { outcome: 'failed'; errorCode: string }
   | { outcome: 'cancelled' }
+  /**
+   * The common screening gate settled the job at the delivery boundary:
+   * record_media_screening parked it 'held' for review (review band, or
+   * the stage could not run) or dead-lettered it (quarantine band), and
+   * settled its queue message inside the database. The artifact was NOT
+   * delivered and the job was NOT completed or archived by the
+   * executor — the worker has nothing left to settle.
+   */
+  | { outcome: 'held'; screeningOutcome: ScreeningOutcomeCode }
   /**
    * The submission may have been accepted by the provider but its id
    * was never recorded: the job now sits in submission_uncertain and
@@ -973,7 +1005,11 @@ async function finishWithUrl(
   url: string,
   fail: (errorCode: string, detail?: string) => Promise<{ outcome: 'failed'; errorCode: string }>,
   metering?: { durationMs?: number; providerCredits?: number },
-): Promise<{ outcome: 'completed'; resultPath: string } | { outcome: 'failed'; errorCode: string }> {
+): Promise<
+  | { outcome: 'completed'; resultPath: string }
+  | { outcome: 'failed'; errorCode: string }
+  | { outcome: 'held'; screeningOutcome: ScreeningOutcomeCode }
+> {
   const resultPath = `${job.organizationId}/${job.id}.mp4`;
   await deps.jobs.recordProgress(job.id, null, 'delivering').catch(() => undefined);
   let media: { bytes: Uint8Array; contentType: string };
@@ -987,8 +1023,8 @@ async function finishWithUrl(
   // broken or wrong file fails the job typed and is never presented
   // as a finished video. Audio is expected whenever the job's spec
   // left narration or music on (both default on).
+  let metadata: Mp4Metadata | undefined;
   if (deps.probe) {
-    let metadata: Mp4Metadata;
     try {
       const expectAudio = paramBool(job.params, 'narration') !== false || paramBool(job.params, 'music') !== false;
       metadata = await deps.probe(media.bytes, { expectAudio });
@@ -996,20 +1032,46 @@ async function finishWithUrl(
       if (e instanceof MediaProbeError) return fail(e.code, e.message);
       return fail('MEDIA_VERIFICATION_FAILED', e instanceof Error ? e.message : 'ingest verification failed');
     }
+  }
+  // Common screening gate (media-screening-gate.ts): the same stage
+  // the ComfyUI lane passes through, at the same point in the flow —
+  // the artifact exists and is verified, and is not yet delivered.
+  // With the organization's screening flag off (the default) the gate
+  // returns 'deliver' without invoking the classifier and the flow
+  // below is unchanged. A settled verdict means record_media_screening
+  // parked (held) or dead-lettered (quarantined) the job and settled
+  // its queue message: the artifact is not stored at the deliverable
+  // key and the job is not completed. A gate failure (the screening
+  // record could not be persisted) fails the job typed instead of
+  // delivering an artifact screening condemned or could not clear.
+  if (deps.screening) {
+    let gate;
     try {
+      gate = await deps.screening.screenBeforeDelivery(
+        { id: job.id, organizationId: job.organizationId, kind: 'video', pgmqMsgId: job.pgmqMsgId },
+        media.bytes,
+      );
+    } catch (e) {
+      return fail('MEDIA_INTERNAL_ERROR', `screening settlement failed: ${e instanceof Error ? e.message : 'unknown error'}`);
+    }
+    if (gate.action === 'settled') {
+      if (deps.audit) {
+        await deps.audit({
+          phase: 'screening-settled', organizationId: job.organizationId, userId: job.createdBy, jobId: job.id,
+          capability: capabilityKeyOf(job), screeningOutcome: gate.outcome,
+        }).catch(() => undefined);
+      }
+      return { outcome: 'held', screeningOutcome: gate.outcome };
+    }
+  }
+  try {
+    if (metadata) {
       await deps.jobs.recordResultMetadata(job.id, { ...metadata });
-      await deps.store(resultPath, media.bytes, media.contentType || 'video/mp4');
-      await deps.jobs.complete(job.id, resultPath);
-    } catch (e) {
-      return fail('MEDIA_DELIVERY_FAILED', e instanceof Error ? e.message : 'delivery failed');
     }
-  } else {
-    try {
-      await deps.store(resultPath, media.bytes, media.contentType || 'video/mp4');
-      await deps.jobs.complete(job.id, resultPath);
-    } catch (e) {
-      return fail('MEDIA_DELIVERY_FAILED', e instanceof Error ? e.message : 'delivery failed');
-    }
+    await deps.store(resultPath, media.bytes, media.contentType || 'video/mp4');
+    await deps.jobs.complete(job.id, resultPath);
+  } catch (e) {
+    return fail('MEDIA_DELIVERY_FAILED', e instanceof Error ? e.message : 'delivery failed');
   }
   if (deps.audit) {
     // Metering hook (ADR-022 D8): wall-clock duration always; the

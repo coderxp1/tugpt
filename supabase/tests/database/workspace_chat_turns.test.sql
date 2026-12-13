@@ -1,8 +1,9 @@
 -- workspace_chat_turns.test.sql — 20261121100001 (Q-12): idempotent chat turns.
 -- One user message per (thread, turn); users stamp turn ids only on their own
 -- user messages; append_chat_turn_message_server (sso_control only) answers
--- only a turn opened in that very thread, for the thread's owner; the old
--- append_chat_message_server is unchanged; turn ids never cross tenants.
+-- only a turn opened in that very thread, for the thread's owner; turn ids
+-- never cross tenants. (Signatures updated for 20261129000035, which recreated
+-- both append RPCs with p_tool_result appended; see workspace_tool_result_persistence.test.sql.)
 BEGIN;
 SELECT plan(26);
 
@@ -47,14 +48,14 @@ SELECT ok(has_column_privilege('authenticated', 'public.chat_messages', 'turn_id
 SELECT ok(has_column_privilege('authenticated', 'public.chat_messages', 'turn_id', 'INSERT'), 'authenticated writes turn_id'); -- 5
 SELECT ok(NOT has_column_privilege('authenticated', 'public.chat_messages', 'citations', 'INSERT'), 'citations still not user-writable'); -- 6
 SELECT ok((SELECT prosecdef AND provolatile = 'v' AND proconfig @> ARRAY['search_path=pg_catalog'] FROM pg_proc
-  WHERE oid = 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)'::regprocedure),
+  WHERE oid = 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)'::regprocedure),
   'turn function: SECURITY DEFINER, VOLATILE, pinned search_path'); -- 7
-SELECT ok(has_function_privilege('sso_control', 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)', 'EXECUTE')
-  AND NOT has_function_privilege('authenticated', 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)', 'EXECUTE')
-  AND NOT has_function_privilege('anon', 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)', 'EXECUTE'),
+SELECT ok(has_function_privilege('sso_control', 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.append_chat_turn_message_server(uuid,uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)', 'EXECUTE'),
   'turn function: sso_control only'); -- 8
-SELECT ok(to_regprocedure('public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean)') IS NOT NULL,
-  'append_chat_message_server is unchanged (no overload)'); -- 9
+SELECT ok(to_regprocedure('public.append_chat_message_server(uuid,uuid,uuid,text,text,text,text,jsonb,text,jsonb,boolean,jsonb)') IS NOT NULL,
+  'append_chat_message_server exists in its 20261129000035 recreation (p_tool_result appended, no overload)'); -- 9
 
 -- The user opens turns on their own threads.
 SELECT pg_temp.as_user('e6111111-1111-4111-8111-111111111111');

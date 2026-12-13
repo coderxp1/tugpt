@@ -40,7 +40,8 @@ import { CAPABILITY_FIELDS, configuredModels, endpointFor, findModel, requestedC
 import { createUsageMeter } from '@/lib/chat/usage-meter';
 import { completeWithTools, ModelCallError, streamCompletion, type ParsedToolCall, type WireMessage, turnDeadline } from '@/lib/chat/openai-compatible';
 import { pendingApproval } from '@/lib/chat/approval.server';
-import { runTurn, systemPrompt, type TurnEvent } from '@/lib/chat/turn';
+import { runTurn, systemPrompt, type ToolExecution, type TurnEvent } from '@/lib/chat/turn';
+import { toolResultFromContent } from '@/lib/chat/tool-result';
 import { autoOfferedReadTools, buildChatToolset, conflictingAttachments, toolAvailable } from '@/lib/chat/connect';
 import { platformToolsetForTurn, unionToolsets } from '@/lib/chat/platform-tools';
 import { builtinRegistry, loadChatToolRegistry, MCP_PROVIDER, type ChatToolRegistry } from '@/lib/chat/mcp';
@@ -192,11 +193,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
       let status: 'complete' | 'error' | 'stopped' = 'complete';
       let errorCode: string | null = null;
       const calls = new Map<string, ParsedToolCall>();
+      const executions = new Map<string, ToolExecution>();
       try {
         const gen = runTurn({ messages: wire, tools: toolset.specs }, {
           stream: (m) => meter.stream((onUsage) => streamCompletion(endpoint, model.upstreamModel, m, { signal, onUsage, turnDeadlineAt })),
           completeWithTools: (m, t) => meter.call((onUsage) => completeWithTools(endpoint, model.upstreamModel, m, t, { signal, onUsage, turnDeadlineAt })),
-          executeTool: (call) => { calls.set(call.id, call); return toolset.execute(call); },
+          executeTool: async (call) => { calls.set(call.id, call); const r = await toolset.execute(call); executions.set(call.id, r); return r; },
         });
         for (;;) {
           const n = await gen.next();
@@ -212,6 +214,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
               // A platform video submission also persists its media job id in the line, so
               // the conversation renders the job's card live and after a reload.
               content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded${ev.mediaJobId ? ` (video job ${ev.mediaJobId})` : ''}` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              // The structured output itself, persisted beside the summary line for rich rendering
+              // (lib/chat/tool-result.ts). Absent when the execution was not captured (never for a
+              // tool_result event in this route) or on a pre-migration database (store falls back).
+              toolResult: executions.has(ev.callId) ? toolResultFromContent(executions.get(ev.callId)!.content, { ok: ev.ok, code: ev.code }) : undefined,
               status: ev.ok ? 'complete' : 'error', turnId,
             }, ctx.db).catch(() => undefined);
           }

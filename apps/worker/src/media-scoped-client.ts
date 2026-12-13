@@ -7,7 +7,9 @@
  * of holding a storage credential.
  *
  * The class implements exactly the supabase-js surface MediaWorker and
- * MediaQueueAdapter use — .rpc() for the six lifecycle RPCs, .from()
+ * MediaQueueAdapter use — .rpc() for the six lifecycle RPCs plus, since
+ * migration 20261129000036, the screening pair (record_media_screening
+ * and the is_feature_enabled flag reader), .from()
  * for the three job-state reads, .storage.from('media').upload() —
  * and nothing else:
  *
@@ -98,6 +100,21 @@ const RPC_ARGS: Readonly<Record<string, readonly string[]>> = {
   request_media_upload: ['p_job_id'],
   get_media_job_for_worker: ['p_job_id'],
   list_media_recovery_jobs: [],
+  // Screening (migration 20261129000036): the recording authority and
+  // the flag reader the common screening gate consults before it. Both
+  // are granted to tugpt_media_worker by that migration; without these
+  // allowlist entries the scoped client refused them and screening
+  // silently stayed off in scoped mode.
+  record_media_screening: [
+    'p_job_id',
+    'p_msg_id',
+    'p_outcome',
+    'p_band',
+    'p_score',
+    'p_model',
+    'p_artifact_path',
+  ],
+  is_feature_enabled: ['p_organization_id', 'p_flag_key'],
 };
 
 /** Functions whose single return value is unwrapped to a scalar `data`. */
@@ -105,6 +122,8 @@ const SCALAR_RPCS: ReadonlySet<string> = new Set([
   'set_media_visibility',
   'delete_media_job',
   'complete_media_job',
+  'record_media_screening',
+  'is_feature_enabled',
 ]);
 
 /** pg returns timestamptz as Date; the worker expects ISO strings. */

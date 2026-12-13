@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { getSessionContext } from '@/lib/tenant/server';
 import { createTranslator } from '@/i18n';
 import { getRequestLocale } from '@/i18n/server';
-import { OrganizationSwitcher } from '@/components/shell/OrganizationSwitcher';
 import s from '@/components/connect/connect.module.css';
 import { TeamInvitations } from '@/components/team/TeamInvitations';
 import { MembersList } from '@/components/team/MembersList';
@@ -65,8 +64,12 @@ export default async function SettingsPage() {
           </dl>
           <p className={s.muted}><a href="#permissions">{t('settings.org.roleHelp')}</a></p>
           <div className={s.actions}><Link className={s.secondary} href="/dashboard/connect">{t('settings.org.manageConnections')}</Link></div>
+          {/* No second switcher here: the frame's sidebar account area holds
+              the single organization switcher for every Dashboard page
+              (paul §3, 2026-12-09 — exactly one switcher location). This card
+              only says where it lives; it does not mount another one. */}
           <h3 className={s.sub}>{t('settings.org.switch')}</h3>
-          <OrganizationSwitcher label={t('settings.org.switchButton')} currentId={tenant?.organizationId ?? null} />
+          <p className={s.muted}>{t('settings.org.switchLocation')}</p>
           <div className={s.actions}><Link className={s.secondary} href="/dashboard/welcome">{t('settings.org.createAnother')}</Link></div>
         </section>
       </div>
