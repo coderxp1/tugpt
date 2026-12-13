@@ -57,7 +57,7 @@ describe('GET /api/v1/chat/capabilities: customer MCP stays closed in production
   it('Connect switch on and proxy set: still not available, because chat execution is a separate switch', async () => {
     vi.stubEnv('TUGPT_CUSTOMER_MCP_ENABLED', 'true');
     vi.stubEnv('TUGPT_CHAT_MCP_EXECUTION_ENABLED', '');
-    vi.stubEnv('CONNECT_EGRESS_PROXY', 'http://egress-proxy.test:3128');
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', 'http://egress-proxy.test:3128');
     const rows = await mcpRows();
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((r) => r.toolAvailable === false && r.unavailableReason === 'MCP_CHAT_EXECUTION_OFF')).toBe(true);
@@ -66,15 +66,25 @@ describe('GET /api/v1/chat/capabilities: customer MCP stays closed in production
   it('both switches on but no proxy: not available (no network path)', async () => {
     vi.stubEnv('TUGPT_CUSTOMER_MCP_ENABLED', 'true');
     vi.stubEnv('TUGPT_CHAT_MCP_EXECUTION_ENABLED', 'true');
-    vi.stubEnv('CONNECT_EGRESS_PROXY', '');
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', '');
     const rows = await mcpRows();
+    expect(rows.every((r) => r.toolAvailable === false && r.unavailableReason === 'MCP_EGRESS_NOT_CONFIGURED')).toBe(true);
+  });
+
+  it('D1 split: both switches on and only the platform (CP-2) proxy set: still not available', async () => {
+    vi.stubEnv('TUGPT_CUSTOMER_MCP_ENABLED', 'true');
+    vi.stubEnv('TUGPT_CHAT_MCP_EXECUTION_ENABLED', 'true');
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', '');
+    vi.stubEnv('CONNECT_EGRESS_PROXY', 'http://egress-proxy.test:3128');
+    const rows = await mcpRows();
+    expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((r) => r.toolAvailable === false && r.unavailableReason === 'MCP_EGRESS_NOT_CONFIGURED')).toBe(true);
   });
 
   it('all gates open (switches, proxy, default audit sink): the runnable tool is offered, without a reason', async () => {
     vi.stubEnv('TUGPT_CUSTOMER_MCP_ENABLED', 'true');
     vi.stubEnv('TUGPT_CHAT_MCP_EXECUTION_ENABLED', 'true');
-    vi.stubEnv('CONNECT_EGRESS_PROXY', 'http://egress-proxy.test:3128');
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', 'http://egress-proxy.test:3128');
     const rows = await mcpRows();
     expect(rows).toEqual([expect.objectContaining({ capabilityKey: 'external.search_docs', toolAvailable: true })]);
     expect(rows[0].unavailableReason).toBeUndefined();

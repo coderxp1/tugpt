@@ -18,7 +18,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { AuthService } from '@tugpt/auth';
 import { McpOAuthError, exchangeAuthorizationCode, type McpOAuthMetadata } from '@/lib/connect/mcp-oauth';
 import { webBrokerClient } from '@/lib/connect/mcp-credential-attach';
-import { createEgressMcpFetch, EGRESS_PROXY_ENV, parseEgressProxy } from '@/lib/chat/mcp-egress';
+import { createEgressMcpFetch, CUSTOMER_EGRESS_PROXY_ENV, parseEgressProxy } from '@/lib/chat/mcp-egress';
 import { publicAppOrigin } from '@/lib/google-integrations/redirect-uri';
 
 const CALLBACK_PATH = '/api/v1/connect/oauth/callback/mcp';
@@ -72,7 +72,7 @@ export async function GET(request: Request) {
       scopesSupported: [],
     };
 
-    const proxyUrl = process.env[EGRESS_PROXY_ENV];
+    const proxyUrl = process.env[CUSTOMER_EGRESS_PROXY_ENV];
     if (!parseEgressProxy(proxyUrl)) return fail('egress_unavailable');
     const egressFetch = createEgressMcpFetch({ proxyUrl });
     const redirectUri = `${publicAppOrigin(request)}${CALLBACK_PATH}`;

@@ -6,7 +6,7 @@
  * egress proxy and persist an immutable, versioned snapshot + its tools
  * (permission_class 'write' until an admin re-classifies). Owner/admin only.
  *
- * Egress (B-8/B-9): the ONLY transport is createEgressMcpFetch(CONNECT_EGRESS_PROXY).
+ * Egress (B-8/B-9): the ONLY transport is createEgressMcpFetch(CONNECT_CUSTOMER_EGRESS_PROXY) — the dedicated customer egress plane (D1); the platform CP-2 proxy is never used for customer endpoints.
  * There is no direct-fetch fallback: with no valid proxy the route answers
  * 503 EGRESS_UNAVAILABLE before any DNS lookup or socket. DNS resolution and
  * private-address enforcement for the connection itself happen in the proxy
@@ -49,7 +49,7 @@ import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { SNAPSHOT_WRITE_DEADLINE_MS } from '@/lib/supabase/timeouts';
 import { AuthService } from '@tugpt/auth';
 import { listExternalMcpTools, McpDiscoveryError } from '@tugpt/connect-runtime';
-import { createEgressMcpFetch, EGRESS_PROXY_ENV, EgressError, parseEgressProxy } from '@/lib/chat/mcp-egress';
+import { createEgressMcpFetch, CUSTOMER_EGRESS_PROXY_ENV, EgressError, parseEgressProxy } from '@/lib/chat/mcp-egress';
 import {
   createExternalMcpRepository, DatabaseTimeoutError, IDEMPOTENCY_KEY_PATTERN, RepoError, SnapshotDeadlineExceededError,
   SnapshotEndpointBusyError, SnapshotEndpointNotFoundError, SnapshotRequestInProgressError, SnapshotRequestInvalidError,
@@ -198,7 +198,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ end
     if (prior.state === 'in_progress') return persistFailure(new SnapshotRequestInProgressError(), keyHeaders)!;
 
     // Fail closed before any DNS lookup or socket when no valid proxy is configured.
-    const proxyUrl = process.env[EGRESS_PROXY_ENV];
+    const proxyUrl = process.env[CUSTOMER_EGRESS_PROXY_ENV];
     if (!parseEgressProxy(proxyUrl)) {
       return errorResponse(503, 'EGRESS_UNAVAILABLE', 'The egress proxy is not available');
     }

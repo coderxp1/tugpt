@@ -21,7 +21,7 @@ import { createExternalMcpRepository } from '@/lib/connect/external-mcp-repo';
 import {
   McpOAuthError, authorizationUrl, discoverMcpOAuth, newOAuthState, pkcePair, registerPublicClient,
 } from '@/lib/connect/mcp-oauth';
-import { createEgressMcpFetch, EGRESS_PROXY_ENV, parseEgressProxy } from '@/lib/chat/mcp-egress';
+import { createEgressMcpFetch, CUSTOMER_EGRESS_PROXY_ENV, parseEgressProxy } from '@/lib/chat/mcp-egress';
 import { publicAppOrigin } from '@/lib/google-integrations/redirect-uri';
 
 const CALLBACK_PATH = '/api/v1/connect/oauth/callback/mcp';
@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     const endpointUrl = await repo.getEndpointUrl(organizationId, endpointId).catch(() => null);
     if (!endpointUrl) return fail('endpoint_not_found');
 
-    const proxyUrl = process.env[EGRESS_PROXY_ENV];
+    const proxyUrl = process.env[CUSTOMER_EGRESS_PROXY_ENV];
     if (!parseEgressProxy(proxyUrl)) return fail('egress_unavailable');
     const egressFetch = createEgressMcpFetch({ proxyUrl });
 

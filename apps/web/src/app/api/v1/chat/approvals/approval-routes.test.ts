@@ -99,7 +99,7 @@ beforeEach(() => {
   vi.stubEnv('TUGPT_CHAT_VERIFIED_TOOL_MODELS', 'tugpt-scout');
   vi.stubEnv('TUGPT_CUSTOMER_MCP_ENABLED', 'true');
   vi.stubEnv('TUGPT_CHAT_MCP_EXECUTION_ENABLED', 'true');
-  vi.stubEnv('CONNECT_EGRESS_PROXY', 'http://127.0.0.1:9');
+  vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', 'http://127.0.0.1:9');
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 

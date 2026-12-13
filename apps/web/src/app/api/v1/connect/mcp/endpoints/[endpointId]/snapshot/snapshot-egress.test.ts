@@ -213,7 +213,7 @@ afterEach(() => { for (const sk of sockets) sk.destroy(); });
 let globalFetch: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.stubEnv('TUGPT_APP_ORIGIN', ORIGIN);
-  vi.stubEnv('CONNECT_EGRESS_PROXY', `http://127.0.0.1:${proxyPort}`);
+  vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', `http://127.0.0.1:${proxyPort}`);
   Object.assign(db, { snaps: [], writes: 0, latestReads: 0, createCalls: 0, failLatest: false, createFails: null, latestTimeout: false,
     endpointError: null, endpointLookups: 0, auth: null,
     secretResult: { ok: false, code: 'UNAVAILABLE' }, tokenResult: { ok: false, code: 'UNAVAILABLE' },
@@ -261,16 +261,24 @@ describe('proxy missing or unavailable -> 503 EGRESS_UNAVAILABLE, nothing writte
     ['socks scheme', 'socks5://127.0.0.1:1080'],
     ['with a path', 'http://127.0.0.1:3128/x'],
     ['garbage', 'not a url'],
-  ])('CONNECT_EGRESS_PROXY %s', async (_n, value) => {
-    if (value === undefined) vi.stubEnv('CONNECT_EGRESS_PROXY', undefined as unknown as string); else vi.stubEnv('CONNECT_EGRESS_PROXY', value);
+  ])('CONNECT_CUSTOMER_EGRESS_PROXY %s', async (_n, value) => {
+    if (value === undefined) vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', undefined as unknown as string); else vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', value);
     const r = await snapshot();
     expect(r).toEqual({ status: 503, body: { error: { code: 'EGRESS_UNAVAILABLE', message: 'The egress proxy is not available' } } });
     // M9: the Idempotency-Key status lookup runs first (a committed replay needs no egress); no write is attempted.
     expect([db.writes, db.createCalls, T.dnsCalls, connects.length, mcpConnections]).toEqual([0, 0, 0, 0, 0]);
     expect(globalFetch).not.toHaveBeenCalled();
   });
+  it('D1 split: only the platform (CP-2) proxy configured -> still 503, no network', async () => {
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', undefined as unknown as string);
+    vi.stubEnv('CONNECT_EGRESS_PROXY', `http://127.0.0.1:${proxyPort}`);
+    const r = await snapshot();
+    expect(r).toEqual({ status: 503, body: { error: { code: 'EGRESS_UNAVAILABLE', message: 'The egress proxy is not available' } } });
+    expect([db.writes, db.createCalls, T.dnsCalls, connects.length, mcpConnections]).toEqual([0, 0, 0, 0, 0]);
+    expect(globalFetch).not.toHaveBeenCalled();
+  });
   it('proxy configured but unreachable (closed port)', async () => {
-    vi.stubEnv('CONNECT_EGRESS_PROXY', `http://127.0.0.1:${deadPort}`);
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', `http://127.0.0.1:${deadPort}`);
     const r = await snapshot();
     expect(r.status).toBe(503); expect(r.body.error?.code).toBe('EGRESS_UNAVAILABLE');
     expect([db.writes, mcpConnections]).toEqual([0, 0]); expect(globalFetch).not.toHaveBeenCalled();
@@ -311,7 +319,7 @@ describe('proxy success: versions are sequential and computed, never hard-coded'
 describe('Idempotency-Key (M9)', () => {
   it('a committed key is replayed even while the egress proxy is unavailable', async () => {
     const key = nextKey(); const a = await snapshot(key);
-    vi.stubEnv('CONNECT_EGRESS_PROXY', '');
+    vi.stubEnv('CONNECT_CUSTOMER_EGRESS_PROXY', '');
     const b = await snapshot(key);
     expect([a.status, b.status]).toEqual([201, 200]); expect(b.body.snapshotId).toBe(a.body.snapshotId);
   });
