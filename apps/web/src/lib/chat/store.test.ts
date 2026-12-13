@@ -135,7 +135,7 @@ describe('chat store: citations (Q-9)', () => {
 
   it('omits citations whose document the reader can no longer read, or that moved; the rest keep their n', async () => {
     const msg = (citations: MessageCitation[]): StoredMessage => ({
-      id: id(60), role: 'assistant', content: 'a [1] b [2] c [3]', createdAt: 'x', status: 'complete', mentions: [], capabilityKey: null, citations, knowledgeUnavailable: false,
+      id: id(60), role: 'assistant', content: 'a [1] b [2] c [3]', createdAt: 'x', status: 'complete', mentions: [], capabilityKey: null, citations, knowledgeUnavailable: false, toolResult: null,
     });
     const DOC3 = id(3);
     const { db } = fakeDb({ knowledge_documents: [{ id: DOC1, collection_id: COL, file_id: FILE1 }, { id: DOC3, collection_id: COL_OTHER, file_id: FILE2 }] });
@@ -148,7 +148,7 @@ describe('chat store: citations (Q-9)', () => {
   it('checks documents in batches of 100 and fails closed when the check fails', async () => {
     const many = Array.from({ length: 250 }, (_, i) => id(1000 + i));
     const msgs: StoredMessage[] = Array.from({ length: 13 }, (_, k) => ({
-      id: id(70 + k), role: 'assistant', content: '', createdAt: 'x', status: 'complete', mentions: [], capabilityKey: null, knowledgeUnavailable: false,
+      id: id(70 + k), role: 'assistant', content: '', createdAt: 'x', status: 'complete', mentions: [], capabilityKey: null, knowledgeUnavailable: false, toolResult: null,
       citations: many.slice(k * 20, k * 20 + 20).map((d, j) => cite(j + 1, d, FILE1)),
     }));
     const { db, calls } = fakeDb({ knowledge_documents: [] });

@@ -14,6 +14,7 @@
  * driven to a terminal state.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { ScreeningDecision } from './media-screening.js';
 
 export const VIDEO_CAPABILITY_KEY = 'video.generate';
 export const AVATAR_CAPABILITY_KEY = 'video.generate_from_avatar';
@@ -141,6 +142,15 @@ export interface PlatformMediaJobsPort {
   recordProgress(jobId: string, progressPercent: number | null, progressStage: string | null): Promise<void>;
   /** Record the ffprobe-measured artifact metadata (ingest verification record, pre-completion). */
   recordResultMetadata(jobId: string, metadata: Record<string, unknown>): Promise<void>;
+  /**
+   * Record an automated screening outcome through record_media_screening
+   * (migration 20261129000019) — the common screening gate's persistence
+   * seam for this lane (media-screening-gate.ts). The RPC performs the
+   * state transition atomically with the recording: HELD/UNAVAILABLE
+   * park the job 'held' and delete its queue message, QUARANTINED
+   * dead-letters through the archive path.
+   */
+  recordScreening(jobId: string, msgId: number | null, decision: ScreeningDecision, artifactPath: string | null): Promise<void>;
   complete(jobId: string, resultPath: string): Promise<void>;
   archiveFailed(msgId: number, jobId: string, errorCode: string, detail?: string): Promise<void>;
   /** True when at least one platform job is claimable (queued, processing with a recorded submission to resume, or uncertain). */
@@ -404,6 +414,18 @@ export function createPlatformMediaJobsPort(db: SupabaseClient): PlatformMediaJo
     },
     async recordResultMetadata(jobId, metadata) {
       const { error } = await client.rpc('record_media_result_metadata', { p_job_id: jobId, p_metadata: metadata });
+      if (error) return rpcFail(error);
+    },
+    async recordScreening(jobId, msgId, decision, artifactPath) {
+      const { error } = await client.rpc('record_media_screening', {
+        p_job_id: jobId,
+        p_msg_id: msgId,
+        p_outcome: decision.outcome,
+        p_band: decision.band,
+        p_score: decision.score,
+        p_model: decision.model,
+        p_artifact_path: artifactPath,
+      });
       if (error) return rpcFail(error);
     },
     async complete(jobId, resultPath) {

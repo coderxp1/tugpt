@@ -133,7 +133,10 @@ export function DashboardFrame({ fullName = null, email, organizationName = null
       <header className={s.topbar}>
         <button ref={menu} className={s.mobileMenu} type="button" aria-label={t('shell.openNav')} aria-controls="dashboard-sidebar" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden="true">☰</span></button>
         <div className={s.crumb}>TuGPT <span aria-hidden="true"> / </span><strong>{overview ? t('shell.item.overview') : current ? t(current.title) : t('shell.crumbDashboard')}</strong></div>
-        <div className={s.topActions}>{organizationName && <span className={s.topOrg} title={t('shell.orgTitle')}>{organizationName}</span>}<Link href="/workspace" prefetch={false} className={s.openWorkspace}>{t('dashboard.openWorkspace')}</Link><Link href="/dashboard/settings" prefetch={false} className={s.accountMark} aria-label={t('shell.accountAria', { name: displayName })}>{initial}</Link></div>
+        {/* No organization name here: the top bar repeating it would duplicate
+            the switcher trigger in the sidebar account area, which is the one
+            place the active organization is named in this frame (paul §3). */}
+        <div className={s.topActions}><Link href="/workspace" prefetch={false} className={s.openWorkspace}>{t('dashboard.openWorkspace')}</Link><Link href="/dashboard/settings" prefetch={false} className={s.accountMark} aria-label={t('shell.accountAria', { name: displayName })}>{initial}</Link></div>
       </header>
       <main id="contenido" tabIndex={-1} className={overview ? s.content : s.toolContent}>{children}</main>
     </div>

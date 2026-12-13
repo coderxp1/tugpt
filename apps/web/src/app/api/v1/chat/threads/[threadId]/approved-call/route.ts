@@ -28,7 +28,8 @@ import { isSameOriginMutation, readJsonRecord } from '@/lib/http/mutations';
 import { chatContext, isUuid, jsonError, storeErrorResponse, validTimeZone } from '@/lib/chat/request';
 import { CAPABILITY_FIELDS, configuredModels, endpointFor, findModel, requestedCapability } from '@/lib/chat/models';
 import { ModelCallError, streamCompletion, type WireMessage, turnDeadline } from '@/lib/chat/openai-compatible';
-import { runApprovedCall, systemPrompt, type TurnEvent } from '@/lib/chat/turn';
+import { runApprovedCall, systemPrompt, type ToolExecution, type TurnEvent } from '@/lib/chat/turn';
+import { toolResultFromContent } from '@/lib/chat/tool-result';
 import { buildChatToolset, toolAvailable } from '@/lib/chat/connect';
 import { loadChatToolRegistry, MCP_PROVIDER } from '@/lib/chat/mcp';
 import { argumentsSha256, MAX_ARGUMENT_BYTES } from '@/lib/chat/approval.server';
@@ -122,10 +123,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
       let answer = '';
       let status: 'complete' | 'error' | 'stopped' = 'complete';
       let errorCode: string | null = null;
+      const executions = new Map<string, ToolExecution>();
       try {
         const gen = runApprovedCall({ messages: wire, call: { id: callId, name: toolName, arguments: args } }, {
           stream: (m) => meter.stream((onUsage) => streamCompletion(endpoint, model.upstreamModel, m, { signal, onUsage, turnDeadlineAt })),
-          executeTool: (call) => toolset.execute(call),
+          executeTool: async (call) => { const r = await toolset.execute(call); executions.set(call.id, r); return r; },
         });
         for (;;) {
           const n = await gen.next();
@@ -138,6 +140,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
             const savedTool = await appendServerMessage(control, {
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool',
               content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded (approved call)` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              toolResult: executions.has(ev.callId) ? toolResultFromContent(executions.get(ev.callId)!.content, { ok: ev.ok, code: ev.code }) : undefined,
               status: ev.ok ? 'complete' : 'error',
             }, ctx.db).catch(() => undefined);
             // The saved row, so the live view files the same persistent tool card a reload shows.

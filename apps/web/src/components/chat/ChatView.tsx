@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useThreads } from '@/components/workspace/ThreadsProvider';
 import { useT } from '@/i18n/provider';
 import { ChatFiles } from './ChatFiles';
+import { ChatKnowledge } from './ChatKnowledge';
 import { Composer } from './Composer';
 import { Conversation } from './Conversation';
 import { Greeting, Starters } from './NewChatHome';
@@ -44,6 +45,7 @@ export function ChatView({ models: configured, canApprove = false, firstName = n
         <h1 id="chat-title" className={s.title} title={title}>{title}</h1>
       </header>
       {c.activeId && manage === 'available' && <ChatFiles threadId={c.activeId} version={c.filesVersion} />}
+      {c.activeId && manage === 'available' && <ChatKnowledge threadId={c.activeId} />}
 
       <div className={s.stage}>
         {fresh

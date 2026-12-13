@@ -57,6 +57,8 @@ supabase/tests/database/media_progress_metadata.test.sql
 supabase/tests/database/media_quotas.test.sql
 supabase/tests/database/media_resolution_audit.test.sql
 supabase/tests/database/media_screening.test.sql
+supabase/tests/database/media_screening_review_rpc.test.sql
+supabase/tests/database/media_screening_scoped_grants.test.sql
 supabase/tests/database/media_submission_uncertainty.test.sql
 supabase/tests/database/media_worker_role.test.sql
 supabase/tests/database/media_worker_rpcs.test.sql
@@ -126,4 +128,5 @@ supabase/tests/database/workspace_message_citations_strict.test.sql
 supabase/tests/database/workspace_rate_limits.test.sql
 supabase/tests/database/workspace_server_authored_messages.test.sql
 supabase/tests/database/workspace_storage_maintenance.test.sql
+supabase/tests/database/workspace_tool_result_persistence.test.sql
 supabase/tests/tool_approvals.test.sql

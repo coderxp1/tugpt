@@ -700,6 +700,18 @@ const ROUTES: RouteExpectation[] = [
     why: 'Handler authenticates and resolves tenant context; the signed URL is minted service-side only after an org-scoped read authorizes the caller — no customer-facing storage policies exist on the private media bucket.',
   },
   {
+    path: '/api/v1/media/review/held',
+    kind: 'api',
+    type: 'public',
+    why: 'Handler authenticates and resolves tenant context; the review service additionally requires the caller\u2019s server-resolved organization role to be owner or admin on every call — a plain member answers 403. Lists only the active org\u2019s held jobs.',
+  },
+  {
+    path: '/api/v1/media/review/held/[jobId]',
+    kind: 'api',
+    type: 'public',
+    why: 'Handler authenticates and resolves tenant context; reviewer role (owner/admin) enforced server-side; unknown, cross-org and non-held ids all answer 404 so existence does not leak; decisions are conditional transitions out of held plus an append-only audit_logs record.',
+  },
+  {
     path: '/api/v1/integrations/google/start',
     kind: 'api',
     type: 'public',

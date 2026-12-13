@@ -108,6 +108,13 @@ describe('DashboardFrame organization switcher (F-3; single location per paul §
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('names the active organization exactly once in the whole frame — the switcher trigger, with no top-bar duplicate', () => {
+    render(<DashboardFrame fullName="Ben Kraus" email="ben@nordwind.example" organizationName="Nordwind Spedition (test)" organizationId="org-a" role="owner" features={ALL_ON}><p>x</p></DashboardFrame>);
+    const occurrences = (document.body.textContent ?? '').split('Nordwind Spedition (test)').length - 1;
+    expect(occurrences).toBe(1);
+    expect(screen.getByRole('button', { name: 'Nordwind Spedition (test)' })).toBeTruthy();
+  });
+
   it('renders no switcher when the session has no organization', () => {
     render(<DashboardFrame email="anna@example.test" features={ALL_ON}><p>x</p></DashboardFrame>);
     expect(screen.queryByRole('list', { name: 'Your organizations' })).toBeNull();

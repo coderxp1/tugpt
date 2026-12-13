@@ -39,8 +39,25 @@ import { createEgressBinaryFetch, createEgressMcpFetch, parseEgressProxy, EGRESS
 import { createFfprobeProbe } from './platform-media-probe.js';
 import { PlatformMediaNotConfiguredError, type PlatformMediaDepsFactory } from './platform-media-worker.js';
 import type { PlatformMediaExecutorDeps } from './platform-media-executor.js';
+import {
+  FalconsaiScreeningClassifier,
+  FfmpegFrameExtractor,
+  MediaScreeningService,
+  SCREENING_MODEL_ID,
+  createRpcScreeningFlagReader,
+  falconsaiClassifierConfigFromEnv,
+  ffmpegFrameExtractorConfigFromEnv,
+  mediaScreeningConfigFromEnv,
+} from './media-screening.js';
+import {
+  MediaScreeningGate,
+  mediaContentType,
+  screeningArtifactKey,
+  type ScreeningArtifactSink,
+} from './media-screening-gate.js';
 
 const auditLogger = new Logger({ service: 'platform-media-audit' });
+const screeningLogger = new Logger({ service: 'platform-media-screening' });
 
 /**
  * Broker client for the platform namespace (ADR-022 D2): caller
@@ -66,6 +83,33 @@ export function buildPlatformMediaDepsFactory(
   const repo = createPlatformMediaRepository(client);
   const jobs = createPlatformMediaJobsPort(client);
 
+  // Automated image screening (post-generation, pre-delivery), through
+  // the COMMON gate (media-screening-gate.ts) — the same stage the
+  // ComfyUI lane's media-index wires. The service is constructed once;
+  // it gates per organization on the media_video_screening flag, which
+  // defaults off for every organization — with the flag off the
+  // classifier is never invoked and delivery is unchanged. An
+  // unconfigured runner only matters for a flag-enabled organization:
+  // its artifacts are then held as MEDIA_SCREENING_UNAVAILABLE rather
+  // than delivered unscreened. This process's client is the service-role
+  // admin client, which is exactly the role record_media_screening is
+  // granted to.
+  const screeningClassifier = new FalconsaiScreeningClassifier(
+    falconsaiClassifierConfigFromEnv(env),
+  );
+  const screeningService = new MediaScreeningService({
+    classifier: screeningClassifier,
+    frameExtractor: new FfmpegFrameExtractor(ffmpegFrameExtractorConfigFromEnv(env)),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    flagReader: createRpcScreeningFlagReader(client as any),
+    config: mediaScreeningConfigFromEnv(env),
+  });
+  screeningLogger.info('Platform media screening stage ready', {
+    model: SCREENING_MODEL_ID,
+    classifierConfigured: screeningClassifier.isConfigured(),
+    note: 'automated image screening only; per-organization flags gate all screening and default off',
+  });
+
   return async (): Promise<PlatformMediaExecutorDeps> => {
     const broker = platformBrokerClient(env);
     if (!broker) {
@@ -84,6 +128,38 @@ export function buildPlatformMediaDepsFactory(
     const fetchBinary = createEgressBinaryFetch({ proxyUrl });
     const caller = createPlatformCaller({ repo, broker, egressFetch });
 
+    const store = async (path: string, bytes: Uint8Array, contentType: string): Promise<void> => {
+      // The media bucket has no customer-facing storage policies by
+      // design; the service-role client writes the tenant key directly.
+      // upsert: a redelivered attempt that already stored the object
+      // (crash between store and complete) must be able to store the
+      // same job-scoped key again — the content is the same job's MP4.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const storage = (client as any).storage;
+      const { error } = await storage.from(MEDIA_BUCKET).upload(path, bytes, {
+        contentType, upsert: true,
+      });
+      if (error) throw new Error(`media storage upload failed: ${error.message ?? 'unknown error'}`);
+    };
+
+    // This lane's screening sink: preservation rides the same store the
+    // deliverable upload uses (at the screening key, never the
+    // deliverable key); recording goes through the jobs port's
+    // record_media_screening binding.
+    const screeningSink: ScreeningArtifactSink = {
+      preserveScreeningArtifact: async (job, bytes) => {
+        const path = screeningArtifactKey(job.organizationId, job.id, job.kind);
+        await store(path, bytes, mediaContentType(job.kind));
+        return path;
+      },
+      recordScreening: async (input) => {
+        await jobs.recordScreening(input.jobId, typeof input.msgId === 'number' ? input.msgId : null, input.decision, input.artifactPath);
+      },
+    };
+    const screening = new MediaScreeningGate(screeningService, screeningSink, {
+      log: (event) => screeningLogger.info('Platform media screening event', event),
+    });
+
     return {
       repo,
       caller,
@@ -92,19 +168,8 @@ export function buildPlatformMediaDepsFactory(
       // Ingest verification is always wired in production: an artifact
       // that cannot be ffprobe-verified never completes a job.
       probe: createFfprobeProbe(),
-      store: async (path, bytes, contentType) => {
-        // The media bucket has no customer-facing storage policies by
-        // design; the service-role client writes the tenant key directly.
-        // upsert: a redelivered attempt that already stored the object
-        // (crash between store and complete) must be able to store the
-        // same job-scoped key again — the content is the same job's MP4.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const storage = (client as any).storage;
-        const { error } = await storage.from(MEDIA_BUCKET).upload(path, bytes, {
-          contentType, upsert: true,
-        });
-        if (error) throw new Error(`media storage upload failed: ${error.message ?? 'unknown error'}`);
-      },
+      screening,
+      store,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       audit: async (event) => {
         auditLogger.info('Platform media execution audit', event);

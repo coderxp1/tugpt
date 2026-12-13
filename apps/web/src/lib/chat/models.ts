@@ -18,6 +18,17 @@ import { LANGDOCK_ALLOWED_MODELS } from '@tugpt/ai-providers';
 
 export type ChatModelProvider = 'private-gpu' | 'langdock';
 
+/**
+ * Customer experience tier (ROUTE-1 vocabulary): 'standard' | 'advanced' |
+ * 'fast'. Provider-neutral words, approved for customer display; they carry
+ * no provider or upstream-model information, so emitting them does not touch
+ * CONF-1. A tier exists only when an operator declares it (see modelTiers);
+ * the server never derives one from a provider or upstream model identity.
+ */
+export type ModelExperience = 'standard' | 'advanced' | 'fast';
+
+export const MODEL_EXPERIENCES: readonly ModelExperience[] = ['standard', 'advanced', 'fast'];
+
 export interface ChatModel {
   /** Server-internal storage/routing key. Never sent to a browser. */
   readonly key: string;
@@ -36,6 +47,8 @@ export interface ChatModel {
   readonly toolCalling: boolean;
   /** Prompts stay on TuGPT-operated infrastructure. */
   readonly private: boolean;
+  /** Operator-declared customer tier (ROUTE-1); absent when none was declared. */
+  readonly experience?: ModelExperience;
 }
 
 export interface ModelEndpoint {
@@ -55,6 +68,8 @@ export interface PublicChatModel {
   readonly private: boolean;
   readonly toolCalling: boolean;
   readonly available: boolean;
+  /** Customer tier, present only when an operator declared one for this capability (ROUTE-1). */
+  readonly experience?: ModelExperience;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -88,6 +103,27 @@ export function parseEndpointUrl(raw: string | undefined): string | null {
 /** Comma-separated model keys (storage keys or capability ids) that passed tool-calling verification. Empty by default. */
 export function verifiedToolModels(env: Env = process.env): ReadonlySet<string> {
   return new Set((env.TUGPT_CHAT_VERIFIED_TOOL_MODELS ?? '').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean));
+}
+
+/**
+ * Operator-declared customer tiers (ROUTE-1): TUGPT_CHAT_MODEL_TIERS is a
+ * comma-separated list of `<storage key or capability id>=<tier>` entries,
+ * e.g. "assistant=standard,hosted-1a2b3c4d=fast". Entries naming an unknown
+ * tier or lacking '=' are ignored. Empty by default: no tier is emitted for
+ * any model until an operator declares one, so the picker keeps its current
+ * behaviour (a single route is offered as "TuGPT Assistant"; multiple
+ * tier-less routes are not offered) until tiers are deliberately assigned.
+ */
+export function modelTiers(env: Env = process.env): ReadonlyMap<string, ModelExperience> {
+  const tiers = new Map<string, ModelExperience>();
+  for (const entry of (env.TUGPT_CHAT_MODEL_TIERS ?? '').split(',')) {
+    const eq = entry.indexOf('=');
+    if (eq <= 0) continue;
+    const id = entry.slice(0, eq).trim().toLowerCase();
+    const tier = entry.slice(eq + 1).trim().toLowerCase();
+    if (id && (MODEL_EXPERIENCES as readonly string[]).includes(tier)) tiers.set(id, tier as ModelExperience);
+  }
+  return tiers;
 }
 
 /**
@@ -143,7 +179,11 @@ function warnOnUnmatchedToolGate(env: Env, models: readonly ChatModel[]): void {
 export function configuredModels(env: Env = process.env): ChatModel[] {
   const models: ChatModel[] = [];
   const verified = verifiedToolModels(env);
+  const tiers = modelTiers(env);
+  const tierFor = (key: string, capabilityId: string): ModelExperience | undefined =>
+    tiers.get(key.toLowerCase()) ?? tiers.get(capabilityId.toLowerCase());
   if (parseEndpointUrl(env.TUGPT_PRIVATE_LLM_URL)) {
+    const experience = tierFor(PRIVATE_MODEL_KEY, ASSISTANT_CAPABILITY_ID);
     models.push({
       key: PRIVATE_MODEL_KEY,
       capabilityId: ASSISTANT_CAPABILITY_ID,
@@ -153,22 +193,26 @@ export function configuredModels(env: Env = process.env): ChatModel[] {
       upstreamModel: env.TUGPT_PRIVATE_LLM_MODEL || `${PRIVATE_MODEL_KEY}:latest`,
       toolCalling: verified.has(PRIVATE_MODEL_KEY) || verified.has(ASSISTANT_CAPABILITY_ID),
       private: true,
+      ...(experience ? { experience } : {}),
     });
   }
   if (env.LANGDOCK_API_KEY) {
     LANGDOCK_ALLOWED_MODELS.forEach((m, i) => {
       const key = `${HOSTED_PREFIX}${m}`.toLowerCase();
       const capabilityId = hostedCapabilityId(key);
+      const experience = tierFor(key, capabilityId);
       models.push({
         key,
         capabilityId,
-        // Neutral until ROUTE-1 defines approved customer tiers; no vendor or model name.
+        // Neutral interim label; the customer tier, when an operator declares
+        // one (TUGPT_CHAT_MODEL_TIERS), is carried separately in `experience`.
         label: `${ASSISTANT_LABEL} (hosted option ${i + 1})`,
         description: 'Hosted assistant in the EU.',
         provider: 'langdock',
         upstreamModel: m,
         toolCalling: verified.has(key) || verified.has(capabilityId),
         private: false,
+        ...(experience ? { experience } : {}),
       });
     });
   }
@@ -198,6 +242,9 @@ export function publicModels(models: readonly ChatModel[]): PublicChatModel[] {
   return models.map((m) => ({
     key: m.capabilityId, capabilityId: m.capabilityId, label: m.label, description: m.description,
     private: m.private, toolCalling: m.toolCalling, available: true,
+    // ROUTE-1: the operator-declared tier only. Provider names, upstream
+    // model names and routing keys stay server-side (CONF-1) either way.
+    ...(m.experience ? { experience: m.experience } : {}),
   }));
 }
 
