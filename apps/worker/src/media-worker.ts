@@ -387,11 +387,15 @@ export class MediaWorker {
         promptId = submitRes.promptId;
 
         // Record prompt_id in DB BEFORE any polling — the handle that makes
-        // a timeout resumable instead of re-rendered.
-        await this.client.rpc('record_media_submission', {
-          p_job_id: mediaJobId,
-          p_prompt_id: promptId,
-        });
+        // a timeout resumable instead of re-rendered. The record is
+        // enforced, not assumed: if it never lands, a crash loses the
+        // handle and the redelivered job would resubmit work ComfyUI
+        // already accepted (a second, duplicate render). Bounded retries
+        // shrink a transient failure; a persistent one fails the job
+        // loudly through the caller's archive path — the orphaned
+        // ComfyUI prompt is never delivered, and the job is never left
+        // silently resubmittable.
+        await this.recordSubmissionWithRetry(mediaJobId, promptId, signal);
 
         // A cancel can land while the prompt was being submitted (the row
         // was still 'processing' when read). Do not start polling a job
@@ -475,6 +479,33 @@ export class MediaWorker {
         : 'MEDIA_INTERNAL_ERROR';
       await this.archiveFailed(mediaJobId, msgId, code, message);
     }
+  }
+
+  /**
+   * Persist the ComfyUI prompt_id with bounded in-run retries — the same
+   * discipline the platform executor applies to its external id
+   * (recordSubmissionWithRetry in platform-media-executor.ts). The RPC is
+   * idempotent for the same (job, prompt_id) pair, so a retry can never
+   * double-record; a DIFFERENT recorded prompt_id (P3M08) is a real
+   * identity fault and retrying it is harmless — it fails every time and
+   * the final error propagates. Three attempts, then throw.
+   */
+  private async recordSubmissionWithRetry(
+    mediaJobId: string,
+    promptId: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { error } = await this.client.rpc('record_media_submission', {
+        p_job_id: mediaJobId,
+        p_prompt_id: promptId,
+      });
+      if (!error) return;
+      lastError = new Error(`record_media_submission failed: ${error.message}`);
+      if (attempt < 2) await this.sleep(200, signal);
+    }
+    throw lastError;
   }
 
   /**
@@ -632,12 +663,21 @@ export class MediaWorker {
 
         if (peek.found && peek.status === 'error') {
           console.log(JSON.stringify({ ...logBase, status: 'recovery-error' }));
-          await this.client.rpc('archive_media_failed_job', {
+          const { error: archiveError } = await this.client.rpc('archive_media_failed_job', {
             p_msg_id: String(jobRow.pgmq_msg_id),
             p_media_job_id: jobRow.id,
             p_error_code: mapToArchiveCode('MEDIA_EXECUTION_ERROR'),
             p_provider_error_detail: (peek.errorDetail || 'ComfyUI execution error').slice(0, 512),
           });
+          if (archiveError) {
+            // Not swallowed: the job stays 'processing' and the next
+            // restart's recovery pass retries the archive.
+            console.error(JSON.stringify({
+              ...logBase,
+              errorCode: 'RECOVERY_ARCHIVE_ERROR',
+              message: archiveError.message,
+            }));
+          }
           continue;
         }
 
@@ -657,12 +697,19 @@ export class MediaWorker {
         // Genuinely lost: ComfyUI has no record. Fail loudly — never silently
         // resubmit work the render farm cannot account for.
         console.error(JSON.stringify({ ...logBase, status: 'recovery-lost' }));
-        await this.client.rpc('archive_media_failed_job', {
+        const { error: lostArchiveError } = await this.client.rpc('archive_media_failed_job', {
           p_msg_id: String(jobRow.pgmq_msg_id),
           p_media_job_id: jobRow.id,
           p_error_code: mapToArchiveCode('MEDIA_PROMPT_LOST'),
           p_provider_error_detail: 'ComfyUI has no record of prompt_id after worker restart; not resubmitted',
         });
+        if (lostArchiveError) {
+          console.error(JSON.stringify({
+            ...logBase,
+            errorCode: 'RECOVERY_ARCHIVE_ERROR',
+            message: lostArchiveError.message,
+          }));
+        }
       } catch (err: unknown) {
         console.error(JSON.stringify({
           ...logBase,
@@ -732,11 +779,20 @@ export class MediaWorker {
       throw new Error(`Storage upload failed: ${uploadError.message}`);
     }
 
-    await this.client.rpc('complete_media_job', {
+    // The completion record is the job's terminal state: if this RPC
+    // fails and the caller still treated the job as delivered, it would
+    // delete the queue message and strand the job in 'processing' with
+    // an uploaded artifact and no path forward until a restart's
+    // recovery scan. Throw instead — the live path archives the job
+    // visibly, the recovery path logs and leaves it for the next pass.
+    const { error: completeError } = await this.client.rpc('complete_media_job', {
       p_job_id: jobRow.id,
       p_result_path: storagePath,
       p_gpu_seconds: gpuSeconds,
     });
+    if (completeError) {
+      throw new Error(`complete_media_job failed: ${completeError.message}`);
+    }
 
     return { delivered: true };
   }

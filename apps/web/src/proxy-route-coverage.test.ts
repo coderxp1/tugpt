@@ -437,6 +437,17 @@ const ROUTES: RouteExpectation[] = [
       'analytics-usage-route.test.ts.',
   },
   {
+    path: '/api/v1/billing/overview',
+    kind: 'api',
+    type: 'public',
+    why:
+      'Handler authenticates, resolves the tenant and requires owner/admin itself; ' +
+      'the entitlement and usage reads run on the session client, so the RPCs ' +
+      'auth.uid() checks and RLS are the authorization layer. JSON 401/403, never ' +
+      'an HTML redirect — the same shape as /api/v1/analytics, and classified ' +
+      'public in proxy.ts for exactly that reason.',
+  },
+  {
     path: '/dashboard/knowledge',
     kind: 'page',
     type: 'protected',

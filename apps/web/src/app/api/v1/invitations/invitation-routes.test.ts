@@ -116,9 +116,14 @@ describe('create — what reaches the database', () => {
   it('T2: does not check the caller\'s role itself', async () => {
     // A viewer's request still reaches the RPC, which refuses it with P3D02.
     // A duplicate check here would be a second copy of an authorization rule.
+    // (Since 2026-12-13 the route also consults organization_entitlements
+    // for the seat decision before create_invitation; that is an
+    // entitlement read, not a role check, so the assertions below count
+    // only the create_invitation calls.)
     setup({ role: 'viewer' });
     await create({ email: 'nuevo@acme.test', role: 'agent' });
-    expect(mockRpc).toHaveBeenCalledTimes(1);
+    const createCalls = mockRpc.mock.calls.filter(([fn]) => fn === 'create_invitation');
+    expect(createCalls).toHaveLength(1);
   });
 
   it('T3: passes owner through rather than rejecting it locally', async () => {
@@ -126,7 +131,8 @@ describe('create — what reaches the database', () => {
     // RPC, which raises P3D08 for anyone below owner; refusing owner here
     // would put half of one rule in two places.
     await create({ email: 'nuevo@acme.test', role: 'owner' });
-    expect(mockRpc.mock.calls[0][1]).toMatchObject({ p_role: 'owner' });
+    const createCall = mockRpc.mock.calls.find(([fn]) => fn === 'create_invitation');
+    expect(createCall?.[1]).toMatchObject({ p_role: 'owner' });
   });
 });
 

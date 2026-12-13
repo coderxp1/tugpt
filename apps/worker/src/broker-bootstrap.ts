@@ -20,6 +20,7 @@ import {
   type KeyRing,
   type PgPoolLike,
   type TokenRefresher,
+  type TokenRevoker,
 } from '@tugpt/credential-broker';
 import type { BrokerConfig } from './broker-config.js';
 
@@ -27,19 +28,30 @@ export function buildBrokerServer(deps: {
   readonly config: BrokerConfig;
   readonly pool: PgPoolLike;
   readonly refresher: TokenRefresher;
+  /**
+   * Provider-side revocation for disconnect. The production entry point
+   * always passes it; it is optional here only so compositions that
+   * never serve a live disconnect (the boot smoke test) can omit it —
+   * BrokerService then reports 'not_attempted', the pre-revocation
+   * behaviour. Platform connections never match its provider map, so
+   * the platform service accepts it harmlessly.
+   */
+  readonly revoker?: TokenRevoker;
 }): Server {
-  const { config, pool, refresher } = deps;
+  const { config, pool, refresher, revoker } = deps;
   const service = new BrokerService({
     store: new PostgresCredentialStore({ pool }),
     keyRing: config.keyRing,
     writeKeyId: config.writeKeyId,
     refresher,
+    ...(revoker ? { revoker } : {}),
   });
   const platformService = new BrokerService({
     store: new PlatformPostgresCredentialStore({ pool }),
     keyRing: config.keyRing,
     writeKeyId: config.writeKeyId,
     refresher,
+    ...(revoker ? { revoker } : {}),
   });
   return createBrokerServer({
     service,

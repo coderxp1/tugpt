@@ -36,7 +36,50 @@ export class RefreshRejectedError extends Error {
   }
 }
 
+/**
+ * Internal marker: the stored credential cannot be read at all. Never
+ * crosses the service boundary — callers convert it into the durable
+ * DECRYPT_FAILED mark plus a BrokerError, so no crypto detail (and no
+ * raw CredentialCryptoError) ever reaches an API surface.
+ */
+class CredentialUnreadableError extends Error {
+  constructor() {
+    super('stored credential could not be read');
+    this.name = 'CredentialUnreadableError';
+  }
+}
+
 export type TokenRefresher = (provider: string, refreshToken: string) => Promise<RefreshResult>;
+
+/**
+ * The provider-side half of revocation: invalidate the grant at the vendor
+ * (Google's /revoke endpoint; Microsoft's revokeSignInSessions, reached
+ * with a freshly refreshed access token). Injected like the refresher —
+ * the production implementation is the broker's only other egress and
+ * rides the same CONNECT proxy (apps/worker/src/broker-refresher.ts);
+ * this package never reaches a vendor directly.
+ *
+ * Resolves 'revoked' when the vendor confirmed, 'already_revoked' when
+ * the grant was already gone (the goal state — not a failure), and
+ * 'unsupported' for providers with no upstream revocation surface
+ * (platform providers). Throws on failure; the service retries a bounded
+ * number of times and then records the failure durably — the local
+ * revocation never depends on this call succeeding.
+ */
+export type UpstreamRevocationOutcome = 'revoked' | 'already_revoked' | 'unsupported';
+export type TokenRevoker = (
+  provider: string,
+  tokenSet: { readonly refreshToken: string | null; readonly accessToken: string },
+) => Promise<UpstreamRevocationOutcome>;
+
+/** What the upstream half of a revoke did, as returned to the caller. */
+export type RevokeUpstreamOutcome = UpstreamRevocationOutcome | 'failed' | 'not_attempted';
+
+export interface RevokeResult {
+  readonly upstreamRevocation: RevokeUpstreamOutcome;
+  /** The last_error_code the revocation left on the row (null when clean). */
+  readonly recordedErrorCode: string | null;
+}
 
 export type BrokerErrorCode =
   | 'NOT_FOUND'
@@ -75,12 +118,28 @@ export class BrokerError extends Error {
 export const LAST_ERROR_REFRESH_REJECTED = 'REFRESH_REJECTED';
 export const LAST_ERROR_REFRESH_TOKEN_MISSING = 'REFRESH_TOKEN_MISSING';
 export const LAST_ERROR_PERSIST_FAILED = 'PERSIST_FAILED';
+/** The stored credential could not be decrypted/read at use time (task: credential-health correction). */
+export const LAST_ERROR_DECRYPT_FAILED = 'DECRYPT_FAILED';
+/** Disconnect destroyed the credential locally, but the vendor grant could not be revoked upstream. */
+export const LAST_ERROR_UPSTREAM_REVOKE_FAILED = 'UPSTREAM_REVOKE_FAILED';
+/** Disconnect destroyed the credential locally, but it could not be read, so no upstream revocation was attempted. */
+export const LAST_ERROR_UPSTREAM_REVOKE_SKIPPED = 'UPSTREAM_REVOKE_SKIPPED';
 
 export interface BrokerServiceOptions {
   readonly store: CredentialStore;
   readonly keyRing: KeyRing;
   readonly writeKeyId: string;
   readonly refresher: TokenRefresher;
+  /**
+   * Provider-side revocation for disconnect. Optional only so non-broker
+   * compositions (tests, the staging smoke service) can omit it; the
+   * production broker always wires it. Without it, revoke is local-only
+   * and reports upstreamRevocation 'not_attempted' with no error code —
+   * exactly the pre-revocation behaviour.
+   */
+  readonly revoker?: TokenRevoker;
+  /** Bounded in-call attempts for the upstream revocation (default 3). */
+  readonly upstreamRevokeAttempts?: number;
   readonly now?: () => number;
   /** Refresh this many seconds before expiry. */
   readonly expirySkewSeconds?: number;
@@ -116,7 +175,49 @@ export class BrokerService {
 
   private decrypt(row: StoredCredential): TokenSet {
     if (!row.encrypted) throw new BrokerError('NOT_CONNECTED', row.status);
-    return parseTokenSet(decryptCredential(row.encrypted, identityOf(row, row.credentialVersion), this.opts.keyRing));
+    try {
+      return parseTokenSet(decryptCredential(row.encrypted, identityOf(row, row.credentialVersion), this.opts.keyRing));
+    } catch {
+      // Decryption failed (wrong key, tampered or transplanted ciphertext)
+      // or the plaintext is not a token set. Either way the stored bytes
+      // will never become readable again; callers turn this into the
+      // durable DECRYPT_FAILED health mark, not a transient error.
+      throw new CredentialUnreadableError();
+    }
+  }
+
+  /**
+   * Read the stored token set for a token use. An unreadable credential
+   * is a durable health fact: mark the connection requires_authorization
+   * with DECRYPT_FAILED (the C1-G6 pattern) so every surface that reads
+   * the row — the integrations picker, the runtime's connection
+   * directory, connectionStatus — stops presenting it as 'connected',
+   * then refuse as REQUIRES_AUTHORIZATION (recovery is reconnecting,
+   * exactly as for a vendor-rejected refresh). The mark is guarded like
+   * markDegradedAfterPersistFailure's: only a still-'connected' row at
+   * exactly the version that failed to read is marked, so a credential
+   * stored meanwhile is never degraded by this stale failure. The mark
+   * is best-effort (C1-G3 posture): if it cannot be written, the refusal
+   * still stands and the state re-derives at the next use.
+   */
+  private async decryptForUse(organizationId: string, connectionId: string, row: StoredCredential): Promise<TokenSet> {
+    try {
+      return this.decrypt(row);
+    } catch (err) {
+      if (err instanceof CredentialUnreadableError) {
+        await this.markCredentialUnreadable(organizationId, connectionId, row.credentialVersion).catch(() => undefined);
+        throw new BrokerError('REQUIRES_AUTHORIZATION', 'requires_authorization');
+      }
+      throw err;
+    }
+  }
+
+  private async markCredentialUnreadable(organizationId: string, connectionId: string, fromVersion: number): Promise<void> {
+    await this.opts.store.withConnectionLock(organizationId, connectionId, async (tx) => {
+      const row = await tx.load(organizationId, connectionId);
+      if (!row || row.status !== 'connected' || row.credentialVersion !== fromVersion) return;
+      await this.markStatus(tx, row, 'requires_authorization', LAST_ERROR_DECRYPT_FAILED);
+    });
   }
 
   private fresh(ts: TokenSet): boolean {
@@ -154,7 +255,7 @@ export class BrokerService {
     if (!row) throw new BrokerError('NOT_FOUND');
     if (row.kind === STATIC_BEARER_KIND) throw new BrokerError('BAD_REQUEST');
     if (row.status !== 'connected') throw new BrokerError('NOT_CONNECTED', row.status);
-    const current = this.decrypt(row);
+    const current = await this.decryptForUse(organizationId, connectionId, row);
     if (this.fresh(current)) {
       return { accessToken: current.access_token, expiresAt: current.expires_at, credentialVersion: row.credentialVersion };
     }
@@ -168,7 +269,18 @@ export class BrokerService {
       const locked = await tx.load(organizationId, connectionId);
       if (!locked) throw new BrokerError('NOT_FOUND');
       if (locked.status !== 'connected') throw new BrokerError('NOT_CONNECTED', locked.status);
-      const latest = this.decrypt(locked);
+      let latest: TokenSet;
+      try {
+        latest = this.decrypt(locked);
+      } catch (err) {
+        if (err instanceof CredentialUnreadableError) {
+          // Same health correction as the unlocked read, written inside
+          // this transaction so the mark and the refusal are atomic.
+          await this.markStatus(tx, locked, 'requires_authorization', LAST_ERROR_DECRYPT_FAILED);
+          throw new BrokerError('REQUIRES_AUTHORIZATION', 'requires_authorization');
+        }
+        throw err;
+      }
       if (this.fresh(latest)) {
         // Someone refreshed while we waited for the lock.
         return { accessToken: latest.access_token, expiresAt: latest.expires_at, credentialVersion: locked.credentialVersion };
@@ -282,7 +394,13 @@ export class BrokerService {
     });
   }
 
-  /** The static secret of a connected MCP connection. Never refreshes; any decrypt/shape failure is NOT_CONNECTED. */
+  /**
+   * The static secret of a connected MCP connection. Never refreshes. A
+   * decrypt/shape failure is the same health defect as on the OAuth path:
+   * the row is marked requires_authorization with DECRYPT_FAILED (so it
+   * stops presenting as 'connected') and the refusal carries that status,
+   * so the error surface and the stored state agree.
+   */
   async getStaticSecret(organizationId: string, connectionId: string): Promise<StaticSecretGrant> {
     const row = await this.opts.store.load(organizationId, connectionId);
     if (!row) throw new BrokerError('NOT_FOUND');
@@ -292,27 +410,111 @@ export class BrokerService {
     try {
       secret = (JSON.parse(decryptCredential(row.encrypted, identityOf(row, row.credentialVersion), this.opts.keyRing)) as { secret?: unknown }).secret;
     } catch {
-      throw new BrokerError('NOT_CONNECTED', 'error');
+      secret = undefined;
     }
-    if (typeof secret !== 'string' || !STATIC_SECRET_RE.test(secret)) throw new BrokerError('NOT_CONNECTED', 'error');
+    if (typeof secret !== 'string' || !STATIC_SECRET_RE.test(secret)) {
+      await this.markCredentialUnreadable(organizationId, connectionId, row.credentialVersion).catch(() => undefined);
+      throw new BrokerError('NOT_CONNECTED', 'requires_authorization');
+    }
     return { secret, credentialVersion: row.credentialVersion };
   }
 
-  async revoke(organizationId: string, connectionId: string): Promise<void> {
+  /**
+   * Revoke a connection: destroy the stored credential locally (terminal)
+   * and, for OAuth providers, invalidate the grant at the vendor through
+   * the injected revoker.
+   *
+   * Ordering is deliberate, and differs from the refresh path in one
+   * respect: the upstream call does NOT run inside the connection lock.
+   * The token set is captured first (the upstream call needs it), the
+   * upstream revocation is attempted second — with bounded in-call
+   * retries — and the local destruction runs last and UNCONDITIONALLY:
+   * it never depends on the upstream outcome, and no upstream result can
+   * resurrect the connection. Holding a database transaction open across
+   * repeated vendor calls would let a hung vendor abort the local
+   * destruction via the store's idle-in-transaction timeout — exactly
+   * the dependency this ordering breaks. The destruction re-loads under
+   * the lock and CASes at the version it finds there, so the credential
+   * destroyed is the current one even if a refresh rotated it in the gap
+   * (the upstream call then used the pre-rotation token; a vendor that
+   * already rotated it away answers 'already_revoked', which is the
+   * goal state).
+   *
+   * The upstream outcome is durable, not just returned: failure leaves
+   * UPSTREAM_REVOKE_FAILED as the row's last_error_code, and a credential
+   * that could not even be read leaves UPSTREAM_REVOKE_SKIPPED; the
+   * server also records the code in the audit log. In both cases the
+   * vendor grant may still be live and operations can follow up (the
+   * user can be asked to revoke at the vendor). A durable retry of the
+   * upstream call after this method returns is impossible by design:
+   * the token it would need is destroyed here, and retaining a copy for
+   * retry would defeat the revocation.
+   */
+  async revoke(organizationId: string, connectionId: string): Promise<RevokeResult> {
+    // Phase 1: capture what the upstream call needs.
+    const row = await this.opts.store.load(organizationId, connectionId);
+    if (!row) throw new BrokerError('NOT_FOUND');
+
+    let upstream: RevokeUpstreamOutcome = 'not_attempted';
+    let unreadable = false;
+    if (row.encrypted && row.kind !== STATIC_BEARER_KIND && this.opts.revoker) {
+      let tokenSet: TokenSet | null = null;
+      try {
+        tokenSet = this.decrypt(row);
+      } catch (err) {
+        if (err instanceof CredentialUnreadableError) {
+          // Nothing readable to revoke with; the local destruction below
+          // still proceeds, and the skip is recorded on the row.
+          unreadable = true;
+        } else {
+          throw err;
+        }
+      }
+      if (tokenSet) {
+        upstream = await this.attemptUpstreamRevocation(row.provider, tokenSet);
+      }
+    }
+
+    const recordedErrorCode =
+      upstream === 'failed'
+        ? LAST_ERROR_UPSTREAM_REVOKE_FAILED
+        : unreadable
+          ? LAST_ERROR_UPSTREAM_REVOKE_SKIPPED
+          : null;
+
+    // Phase 2: destroy locally, whatever happened upstream.
     await this.opts.store.withConnectionLock(organizationId, connectionId, async (tx) => {
-      const row = await tx.load(organizationId, connectionId);
-      if (!row) throw new BrokerError('NOT_FOUND');
+      const current = await tx.load(organizationId, connectionId);
+      if (!current) throw new BrokerError('NOT_FOUND');
       // Ciphertext is dropped; the row (and its history) remains for audit.
-      const ok = await tx.compareAndSwap(organizationId, connectionId, row.credentialVersion, {
-        credentialVersion: row.credentialVersion + 1,
+      const ok = await tx.compareAndSwap(organizationId, connectionId, current.credentialVersion, {
+        credentialVersion: current.credentialVersion + 1,
         encrypted: null,
         expiresAt: null,
         status: 'disconnected',
-        // A disconnected connection is not degraded; the audit log keeps the history.
-        lastErrorCode: null,
+        // A clean disconnect records no error; an upstream failure or
+        // skip does (see the method comment) — the audit log keeps the
+        // rest of the history either way.
+        lastErrorCode: recordedErrorCode,
       });
       if (!ok) throw new BrokerError('PERSIST_FAILED');
     });
+    return { upstreamRevocation: upstream, recordedErrorCode };
+  }
+
+  /** Bounded in-call attempts; any throw is retried, any resolution is final. */
+  private async attemptUpstreamRevocation(provider: string, tokenSet: TokenSet): Promise<RevokeUpstreamOutcome> {
+    const revoker = this.opts.revoker;
+    if (!revoker) return 'not_attempted';
+    const attempts = Math.max(1, Math.floor(this.opts.upstreamRevokeAttempts ?? 3));
+    for (let i = 0; i < attempts; i += 1) {
+      try {
+        return await revoker(provider, { refreshToken: tokenSet.refresh_token, accessToken: tokenSet.access_token });
+      } catch {
+        // Retry; the outcome after the final attempt is 'failed'.
+      }
+    }
+    return 'failed';
   }
 
   private async markStatus(

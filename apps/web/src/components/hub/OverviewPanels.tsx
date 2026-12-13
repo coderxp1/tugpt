@@ -45,6 +45,13 @@ export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t:
   const members = data.members;
   const usage = data.usage;
   const ent = data.entitlements;
+  const plan = data.plan;
+  const metricLabel = (metric: string) => {
+    if (metric === 'seats') return t('overview.plan.metric.seats');
+    if (metric === 'whatsapp_numbers') return t('overview.plan.metric.whatsapp_numbers');
+    if (metric === 'ai_drafts') return t('overview.plan.metric.ai_drafts');
+    return metric;
+  };
 
   return (
     <>
@@ -148,7 +155,21 @@ export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t:
           <div className={s.fact}><dt>{t('overview.access.setup')}</dt><dd>{ent.setup}</dd></div>
           <div className={s.fact}><dt>{t('overview.access.off')}</dt><dd>{ent.disabled}</dd></div>
         </dl>
-        <p className={s.empty}>{t('overview.access.planNone')}</p>
+        {plan === null ? unavailable(t('overview.access.planUnavailable')) : plan.assigned ? (
+          <dl className={s.facts}>
+            {plan.rows.map((row) => (
+              <div className={s.fact} key={row.metric}>
+                <dt>{metricLabel(row.metric)}</dt>
+                <dd>{row.granted
+                  ? `${numbers.format(row.used)} / ${row.allowance === null ? t('overview.plan.unlimited') : numbers.format(row.allowance)}`
+                  : t('overview.plan.notIncluded')}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className={s.empty}>{t('overview.access.planNone')}</p>
+        )}
+        <p className={s.empty}>{t('overview.access.billingNone')}</p>
         <p><Link href="/dashboard/settings#features" prefetch={false} className={s.action}>{t('overview.access.details')} <span aria-hidden="true">→</span></Link></p>
       </section>
 

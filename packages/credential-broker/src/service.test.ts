@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encryptCredential, type KeyRing } from './crypto-v2.js';
 import { InMemoryCredentialStore, type CredentialTx, type StoredCredential } from './store.js';
-import { BrokerService, RefreshRejectedError, type RefreshResult, type TokenRefresher } from './service.js';
+import { BrokerService, RefreshRejectedError, type RefreshResult, type TokenRefresher, type TokenRevoker } from './service.js';
 import { CONN_A1, CONN_A2, CONN_B1, ORG_A, ORG_B, testRing } from './test-fixtures.js';
 
 const NOW = Date.parse('2026-11-12T12:00:00Z');
@@ -197,7 +197,88 @@ describe('BrokerService.getAccessToken', () => {
     const victim = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z', org: ORG_B, conn: CONN_B1 });
     const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
     store.seed({ ...store.snapshot(CONN_A1)!, encrypted: victim.snapshot(CONN_B1)!.encrypted });
-    await expect(svc(store, ring, vi.fn()).getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'DECRYPT_FAILED' });
+    // Was: the raw CredentialCryptoError (code DECRYPT_FAILED) escaped the
+    // service and the row stayed 'connected'. Now the refusal is the
+    // standard REQUIRES_AUTHORIZATION and the reason is durable on the
+    // row (see the credential-health describe below).
+    await expect(svc(store, ring, vi.fn()).getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'REQUIRES_AUTHORIZATION', status: 'requires_authorization' });
+  });
+});
+
+describe('BrokerService credential health (unreadable credential)', () => {
+  /** Re-seed CONN_A1 with one flipped ciphertext byte: decryption must fail. */
+  function tampered(ring: KeyRing, opts: { expiresAt: string }) {
+    const store = seeded(ring, opts);
+    const row = store.snapshot(CONN_A1)!;
+    const flipped = Buffer.from(row.encrypted!.ciphertext);
+    flipped[0] = flipped[0]! ^ 0xff;
+    store.seed({ ...row, encrypted: { ...row.encrypted!, ciphertext: flipped } });
+    return store;
+  }
+
+  it('marks a fresh-token decrypt failure requires_authorization + DECRYPT_FAILED and refuses as REQUIRES_AUTHORIZATION', async () => {
+    const ring = testRing();
+    const store = tampered(ring, { expiresAt: '2026-11-12T13:00:00Z' }); // fresh: the unlocked read is the failing site
+    const before = store.snapshot(CONN_A1)!;
+    const s = svc(store, ring, vi.fn());
+    await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'REQUIRES_AUTHORIZATION', status: 'requires_authorization' });
+    const after = store.snapshot(CONN_A1)!;
+    expect(after.status).toBe('requires_authorization');
+    expect(after.lastErrorCode).toBe('DECRYPT_FAILED');
+    // The credential itself is untouched: same version, same (unreadable) ciphertext.
+    expect(after.credentialVersion).toBe(before.credentialVersion);
+    expect(after.encrypted).toBe(before.encrypted);
+    // Every surface now agrees: the broker status read reports the marked state...
+    await expect(s.connectionStatus(ORG_A, CONN_A1)).resolves.toMatchObject({ status: 'requires_authorization' });
+    // ...and further use is refused from the stored state, without another decrypt attempt mattering.
+    await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'NOT_CONNECTED', status: 'requires_authorization' });
+  });
+
+  it('marks an expired-token decrypt failure inside the lock the same way', async () => {
+    const ring = testRing();
+    const store = tampered(ring, { expiresAt: '2026-11-12T11:59:00Z' }); // expired: the locked re-read is the failing site
+    const refresher = vi.fn<TokenRefresher>();
+    const s = svc(store, ring, refresher);
+    await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'REQUIRES_AUTHORIZATION', status: 'requires_authorization' });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'requires_authorization', lastErrorCode: 'DECRYPT_FAILED' });
+    expect(refresher).not.toHaveBeenCalled(); // no vendor call is possible without a readable refresh token
+  });
+
+  it('marks a credential whose plaintext is not a token set', async () => {
+    const ring = testRing();
+    const store = new InMemoryCredentialStore();
+    store.seed({
+      organizationId: ORG_A, connectionId: CONN_A1, provider: 'google', kind: 'oauth_token_set', credentialVersion: 1,
+      status: 'connected', expiresAt: '2026-11-12T13:00:00Z',
+      encrypted: encryptCredential('{"not":"a token set"}', { organizationId: ORG_A, connectionId: CONN_A1, provider: 'google', kind: 'oauth_token_set', credentialVersion: 1 }, 'org.v1', ring),
+    });
+    const s = svc(store, ring, vi.fn());
+    await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'REQUIRES_AUTHORIZATION' });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'requires_authorization', lastErrorCode: 'DECRYPT_FAILED' });
+  });
+
+  it('leaves a healthy credential fully unaffected when another connection is marked', async () => {
+    const ring = testRing();
+    const store = tampered(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const healthy = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z', conn: CONN_A2 });
+    store.seed(healthy.snapshot(CONN_A2)!);
+    const s = svc(store, ring, vi.fn());
+    await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'REQUIRES_AUTHORIZATION' });
+    await expect(s.getAccessToken(ORG_A, CONN_A2)).resolves.toMatchObject({ accessToken: 'old-access' });
+    expect(store.snapshot(CONN_A2)).toMatchObject({ status: 'connected' });
+    expect(store.snapshot(CONN_A2)?.lastErrorCode ?? null).toBeNull();
+  });
+
+  it('marks an unreadable static (MCP) secret and reports the marked status', async () => {
+    const ring = testRing();
+    const store = new InMemoryCredentialStore();
+    const enc = encryptCredential(JSON.stringify({ v: 1, secret: 'mcp-secret-123' }), { organizationId: ORG_A, connectionId: CONN_A1, provider: 'mcp_custom', kind: 'mcp_static_bearer', credentialVersion: 1 }, 'org.v1', ring);
+    const flipped = Buffer.from(enc.ciphertext);
+    flipped[0] = flipped[0]! ^ 0xff;
+    store.seed({ organizationId: ORG_A, connectionId: CONN_A1, provider: 'mcp_custom', kind: 'mcp_static_bearer', credentialVersion: 1, status: 'connected', expiresAt: null, encrypted: { ...enc, ciphertext: flipped } });
+    const s = svc(store, ring, vi.fn());
+    await expect(s.getStaticSecret(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'NOT_CONNECTED', status: 'requires_authorization' });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'requires_authorization', lastErrorCode: 'DECRYPT_FAILED' });
   });
 });
 
@@ -301,5 +382,101 @@ describe('BrokerService.revoke / storeOAuthResult', () => {
     await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'NOT_CONNECTED', status: 'disconnected' });
     expect(refresher).not.toHaveBeenCalled();
     expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null });
+  });
+});
+
+describe('BrokerService.revoke upstream (provider-side) revocation', () => {
+  const svcR = (store: InMemoryCredentialStore, ring: KeyRing, revoker: TokenRevoker, upstreamRevokeAttempts?: number) =>
+    new BrokerService({ store, keyRing: ring, writeKeyId: 'org.v2', refresher: vi.fn(), revoker, now: () => NOW, ...(upstreamRevokeAttempts !== undefined ? { upstreamRevokeAttempts } : {}) });
+
+  it('revokes upstream with the stored token set, then destroys the credential locally', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const revoker = vi.fn<TokenRevoker>().mockResolvedValue('revoked');
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'revoked', recordedErrorCode: null });
+    expect(revoker).toHaveBeenCalledTimes(1);
+    expect(revoker).toHaveBeenCalledWith('google', { refreshToken: 'rt-1', accessToken: 'old-access' });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null, lastErrorCode: null });
+  });
+
+  it('treats an already-revoked upstream grant as success (the goal state)', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const revoker = vi.fn<TokenRevoker>().mockResolvedValue('already_revoked');
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'already_revoked', recordedErrorCode: null });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null, lastErrorCode: null });
+  });
+
+  it('records an unsupported provider without an error code and still destroys locally', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const revoker = vi.fn<TokenRevoker>().mockResolvedValue('unsupported');
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'unsupported', recordedErrorCode: null });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null, lastErrorCode: null });
+  });
+
+  it('upstream failure NEVER blocks local revocation: bounded retries, then UPSTREAM_REVOKE_FAILED on the disconnected row', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const revoker = vi.fn<TokenRevoker>().mockRejectedValue(new Error('vendor unreachable'));
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'failed', recordedErrorCode: 'UPSTREAM_REVOKE_FAILED' });
+    expect(revoker).toHaveBeenCalledTimes(3); // the default bounded attempt count
+    const after = store.snapshot(CONN_A1)!;
+    expect(after.status).toBe('disconnected');
+    expect(after.encrypted).toBeNull();
+    expect(after.lastErrorCode).toBe('UPSTREAM_REVOKE_FAILED');
+    // Nothing was resurrected: token use stays refused.
+    await expect(s.getAccessToken(ORG_A, CONN_A1)).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
+  });
+
+  it('a retry that succeeds is a clean revocation', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const revoker = vi.fn<TokenRevoker>().mockRejectedValueOnce(new Error('transient')).mockResolvedValue('revoked');
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'revoked', recordedErrorCode: null });
+    expect(revoker).toHaveBeenCalledTimes(2);
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null, lastErrorCode: null });
+  });
+
+  it('an unreadable credential skips the upstream call, still destroys locally, and records UPSTREAM_REVOKE_SKIPPED', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const row = store.snapshot(CONN_A1)!;
+    const flipped = Buffer.from(row.encrypted!.ciphertext);
+    flipped[0] = flipped[0]! ^ 0xff;
+    store.seed({ ...row, encrypted: { ...row.encrypted!, ciphertext: flipped } });
+    const revoker = vi.fn<TokenRevoker>().mockResolvedValue('revoked');
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'not_attempted', recordedErrorCode: 'UPSTREAM_REVOKE_SKIPPED' });
+    expect(revoker).not.toHaveBeenCalled();
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null, lastErrorCode: 'UPSTREAM_REVOKE_SKIPPED' });
+  });
+
+  it('a static (MCP) credential never triggers an upstream call', async () => {
+    const ring = testRing();
+    const store = new InMemoryCredentialStore();
+    store.seed({
+      organizationId: ORG_A, connectionId: CONN_A1, provider: 'mcp_custom', kind: 'mcp_static_bearer', credentialVersion: 1,
+      status: 'connected', expiresAt: null,
+      encrypted: encryptCredential(JSON.stringify({ v: 1, secret: 'mcp-secret-123' }), { organizationId: ORG_A, connectionId: CONN_A1, provider: 'mcp_custom', kind: 'mcp_static_bearer', credentialVersion: 1 }, 'org.v1', ring),
+    });
+    const revoker = vi.fn<TokenRevoker>().mockResolvedValue('revoked');
+    const s = svcR(store, ring, revoker);
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'not_attempted', recordedErrorCode: null });
+    expect(revoker).not.toHaveBeenCalled();
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null });
+  });
+
+  it('without a configured revoker, revoke is the old local-only behaviour', async () => {
+    const ring = testRing();
+    const store = seeded(ring, { expiresAt: '2026-11-12T13:00:00Z' });
+    const s = svc(store, ring, vi.fn());
+    await expect(s.revoke(ORG_A, CONN_A1)).resolves.toEqual({ upstreamRevocation: 'not_attempted', recordedErrorCode: null });
+    expect(store.snapshot(CONN_A1)).toMatchObject({ status: 'disconnected', encrypted: null, lastErrorCode: null });
   });
 });

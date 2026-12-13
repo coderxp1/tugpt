@@ -186,6 +186,7 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
 
     try {
       let result: unknown;
+      let auditDetail: string | undefined;
       switch (operation) {
         case 'connection_status':
           result = await service.connectionStatus(orgArg, connectionId);
@@ -202,12 +203,16 @@ export function createBrokerServer(opts: BrokerServerOptions): Server {
         case 'get_static_secret':
           result = await service.getStaticSecret(orgArg, connectionId);
           break;
-        case 'revoke':
-          await service.revoke(orgArg, connectionId);
+        case 'revoke': {
+          const r = await service.revoke(orgArg, connectionId);
           result = { revoked: true };
+          // The response contract is unchanged; the upstream outcome is
+          // durable in the audit log (and on the row) via its error code.
+          if (r.recordedErrorCode) auditDetail = r.recordedErrorCode;
           break;
+        }
       }
-      if (!(await audited('ok', scope))) return;
+      if (!(await audited('ok', { ...scope, ...(auditDetail ? { detail: auditDetail } : {}) }))) return;
       return send(res, 200, result);
     } catch (err) {
       if (err instanceof BrokerError) {

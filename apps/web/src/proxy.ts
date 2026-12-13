@@ -88,6 +88,11 @@ const PUBLIC_PREFIXES: readonly string[] = [
   // redirect into a fetch.
   '/api/v1/analytics',
   // Same shape: the handler authenticates, resolves the tenant and
+  // requires owner/admin itself; the entitlement and usage reads run on
+  // the session client, so the RPCs' auth.uid() checks and RLS are the
+  // authorization layer. JSON 401/403, never an HTML redirect.
+  '/api/v1/billing',
+  // Same shape: the handler authenticates, resolves the tenant and
   // passes the draft feature gate; the data operations run on the
   // session client, so the knowledge_entries RLS policies (members
   // read, owner/admin write — 20261022000004) are the authorization

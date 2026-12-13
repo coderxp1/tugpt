@@ -186,6 +186,60 @@ describe('MediaJobDetail', () => {
     expect(screen.getByRole('button', { name: t('common.cancel') })).toBeTruthy();
   });
 
+  it('shows the provider-reported progress percentage while processing', async () => {
+    mockFetch.mockResolvedValue(jobOk(job({
+      kind: 'video', status: 'processing', progressPercent: 42, progressStage: 'generating',
+      startedAt: '2026-09-28T10:01:00Z',
+    })));
+    render(<MediaJobDetail jobId="job-1" />);
+
+    expect(await screen.findByText(t('media.detail.progressHeading'))).toBeTruthy();
+    expect(screen.getByText(t('media.detail.progressPercent', { percent: 42 }))).toBeTruthy();
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuenow')).toBe('42');
+  });
+
+  it('shows the recorded stage — never an invented percentage — when the provider reported none', async () => {
+    mockFetch.mockResolvedValue(jobOk(job({
+      kind: 'video', status: 'processing', progressPercent: null, progressStage: 'delivering',
+      startedAt: '2026-09-28T10:01:00Z',
+    })));
+    render(<MediaJobDetail jobId="job-1" />);
+
+    expect(await screen.findByText(t('media.detail.progressDelivering'))).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
+  });
+
+  it('shows the generating stage while processing with no stage recorded yet', async () => {
+    mockFetch.mockResolvedValue(jobOk(job({
+      status: 'processing', progressPercent: null, progressStage: null,
+      startedAt: '2026-09-28T10:01:00Z',
+    })));
+    render(<MediaJobDetail jobId="job-1" />);
+
+    expect(await screen.findByText(t('media.detail.progressGenerating'))).toBeTruthy();
+  });
+
+  it('shows the queued state in the progress section and no progress section once settled', async () => {
+    mockFetch.mockResolvedValue(jobOk(job({ status: 'queued' })));
+    render(<MediaJobDetail jobId="job-1" />);
+    expect(await screen.findByText(t('media.detail.progressQueued'))).toBeTruthy();
+    cleanup();
+
+    mockFetch.mockReset();
+    mockFetch
+      .mockResolvedValueOnce(jobOk(job({ status: 'completed', progressPercent: 100 })))
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ url: 'https://storage.example/signed.png', expiresIn: 300 }),
+      });
+    render(<MediaJobDetail jobId="job-1" />);
+    await waitFor(() => expect(screen.getByText(t('media.status.completed'))).toBeTruthy());
+    expect(screen.queryByText(t('media.detail.progressHeading'))).toBeNull();
+  });
+
   it('warns on the cancel section of a processing job that provider processing may continue', async () => {
     mockFetch.mockResolvedValue(jobOk(job({ status: 'processing' })));
     render(<MediaJobDetail jobId="job-1" />);

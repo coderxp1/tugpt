@@ -9,12 +9,14 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { GOOGLE_TOKEN_URL } from '@tugpt/appointments';
+import { GOOGLE_REVOKE_URL, GOOGLE_TOKEN_URL } from '@tugpt/appointments';
 import { encryptSecret, encodeBytea, type KeyRing } from '@tugpt/security';
 import { RefreshRejectedError } from '@tugpt/credential-broker';
 import {
+  MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL,
   MICROSOFT_TOKEN_URL,
   createTokenRefresher,
+  createTokenRevoker,
   createVaultClientCredentialsLoader,
   type BrokerFetch,
   type OAuthClientCredentials,
@@ -186,5 +188,118 @@ describe('createVaultClientCredentialsLoader', () => {
   it('rejects an unknown provider before touching the vault', async () => {
     const load = createVaultClientCredentialsLoader({ client: fakeClient(null), keyRing: RING });
     await expect(load('dropbox')).rejects.toThrow('no OAuth client is configured');
+  });
+});
+
+describe('createTokenRevoker', () => {
+  /** Fetch stub that answers per-URL from a script and records every call. */
+  function scriptedFetch(script: Record<string, { status: number; body?: unknown } | 'throw'>) {
+    const calls: { url: string; init: { method: string; headers: Readonly<Record<string, string>>; body: string } }[] = [];
+    const fetchFn: BrokerFetch = async (url, init) => {
+      calls.push({ url, init });
+      const step = script[url];
+      if (step === undefined) throw new Error(`unscripted URL ${url}`);
+      if (step === 'throw') throw new Error('network down');
+      return {
+        status: step.status,
+        json: async () => step.body,
+      };
+    };
+    return { calls, fetchFn };
+  }
+
+  function revokerWith(fetchFn: BrokerFetch) {
+    const loadClientCredentials = vi.fn(async () => CREDS);
+    return { loadClientCredentials, revoker: createTokenRevoker({ loadClientCredentials, fetchFn }) };
+  }
+
+  it('google: revokes the refresh token (the whole grant) with the client credentials in the form body', async () => {
+    const { calls, fetchFn } = scriptedFetch({ [GOOGLE_REVOKE_URL]: { status: 200, body: {} } });
+    const { revoker, loadClientCredentials } = revokerWith(fetchFn);
+    await expect(revoker('google', { refreshToken: 'refresh-1', accessToken: 'access-1' })).resolves.toBe('revoked');
+    expect(loadClientCredentials).toHaveBeenCalledWith('google');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(GOOGLE_REVOKE_URL);
+    const params = new URLSearchParams(calls[0]?.init.body);
+    expect(params.get('token')).toBe('refresh-1');
+    expect(params.get('client_id')).toBe('client-id');
+    expect(params.get('client_secret')).toBe('client-secret');
+    // The token never travels in a URL.
+    expect(calls[0]?.url).not.toContain('refresh-1');
+  });
+
+  it('google: falls back to the access token when no refresh token is stored', async () => {
+    const { calls, fetchFn } = scriptedFetch({ [GOOGLE_REVOKE_URL]: { status: 200, body: {} } });
+    const { revoker } = revokerWith(fetchFn);
+    await expect(revoker('google', { refreshToken: null, accessToken: 'access-1' })).resolves.toBe('revoked');
+    expect(new URLSearchParams(calls[0]?.init.body).get('token')).toBe('access-1');
+  });
+
+  it('google: a 400 invalid_token means the grant is already gone — already_revoked, not a failure', async () => {
+    const { fetchFn } = scriptedFetch({ [GOOGLE_REVOKE_URL]: { status: 400, body: { error: 'invalid_token' } } });
+    const { revoker } = revokerWith(fetchFn);
+    await expect(revoker('google', { refreshToken: 'refresh-1', accessToken: 'access-1' })).resolves.toBe('already_revoked');
+  });
+
+  it('google: other refusals and network failures throw (the service retries, then records)', async () => {
+    const refused = scriptedFetch({ [GOOGLE_REVOKE_URL]: { status: 500, body: {} } });
+    await expect(revokerWith(refused.fetchFn).revoker('google', { refreshToken: 'r', accessToken: 'a' })).rejects.toThrow('refused');
+    const down = scriptedFetch({ [GOOGLE_REVOKE_URL]: 'throw' });
+    await expect(revokerWith(down.fetchFn).revoker('google', { refreshToken: 'r', accessToken: 'a' })).rejects.toThrow('did not complete');
+  });
+
+  it('microsoft: mints a fresh access token, then calls revokeSignInSessions with it as a bearer', async () => {
+    const { calls, fetchFn } = scriptedFetch({
+      [MICROSOFT_TOKEN_URL]: { status: 200, body: { access_token: 'fresh-access', expires_in: 3600 } },
+      [MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL]: { status: 200, body: { value: true } },
+    });
+    const { revoker, loadClientCredentials } = revokerWith(fetchFn);
+    await expect(revoker('microsoft', { refreshToken: 'refresh-1', accessToken: 'stale-access' })).resolves.toBe('revoked');
+    expect(loadClientCredentials).toHaveBeenCalledWith('microsoft');
+    expect(calls).toHaveLength(2);
+    const mint = new URLSearchParams(calls[0]?.init.body);
+    expect(calls[0]?.url).toBe(MICROSOFT_TOKEN_URL);
+    expect(mint.get('grant_type')).toBe('refresh_token');
+    expect(mint.get('refresh_token')).toBe('refresh-1');
+    expect(calls[1]?.url).toBe(MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL);
+    expect(calls[1]?.init.headers.Authorization).toBe('Bearer fresh-access');
+    expect(calls[1]?.init.body).toBe('');
+  });
+
+  it('microsoft: invalid_grant on the mint means the grant was already withdrawn — already_revoked, no Graph call', async () => {
+    const { calls, fetchFn } = scriptedFetch({
+      [MICROSOFT_TOKEN_URL]: { status: 400, body: { error: 'invalid_grant' } },
+    });
+    const { revoker } = revokerWith(fetchFn);
+    await expect(revoker('microsoft', { refreshToken: 'dead-refresh', accessToken: 'stale' })).resolves.toBe('already_revoked');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('microsoft: without a refresh token it uses the stored access token directly', async () => {
+    const { calls, fetchFn } = scriptedFetch({
+      [MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL]: { status: 200, body: { value: true } },
+    });
+    const { revoker, loadClientCredentials } = revokerWith(fetchFn);
+    await expect(revoker('microsoft', { refreshToken: null, accessToken: 'access-1' })).resolves.toBe('revoked');
+    expect(loadClientCredentials).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.init.headers.Authorization).toBe('Bearer access-1');
+  });
+
+  it('microsoft: a Graph refusal throws so the failure is recorded', async () => {
+    const { fetchFn } = scriptedFetch({
+      [MICROSOFT_TOKEN_URL]: { status: 200, body: { access_token: 'fresh-access' } },
+      [MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL]: { status: 403, body: {} },
+    });
+    const { revoker } = revokerWith(fetchFn);
+    await expect(revoker('microsoft', { refreshToken: 'refresh-1', accessToken: 'stale' })).rejects.toThrow('refused');
+  });
+
+  it('an unknown provider is unsupported with no credential load and no network call', async () => {
+    const { calls, fetchFn } = scriptedFetch({});
+    const { revoker, loadClientCredentials } = revokerWith(fetchFn);
+    await expect(revoker('heygen', { refreshToken: 'r', accessToken: 'a' })).resolves.toBe('unsupported');
+    expect(loadClientCredentials).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
   });
 });

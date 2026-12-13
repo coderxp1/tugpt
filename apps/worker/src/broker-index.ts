@@ -36,6 +36,7 @@ import {
 } from './broker-bootstrap.js';
 import {
   createTokenRefresher,
+  createTokenRevoker,
   createVaultClientCredentialsLoader,
   type BrokerFetch,
 } from './broker-refresher.js';
@@ -89,9 +90,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // The refresher is the broker's only egress, and it goes through the
-  // CONNECT proxy (docs/connect/broker-egress.md): an explicit dispatcher on
-  // every call, never the global dispatcher, never direct.
+  // The refresher and the revoker are the broker's only egress, and both
+  // go through the CONNECT proxy (docs/connect/broker-egress.md): an
+  // explicit dispatcher on every call, never the global dispatcher,
+  // never direct.
   const dispatcher = new ProxyAgent(config.egressProxyUrl);
   const fetchFn: BrokerFetch = async (url, init) => {
     const res = await undiciFetch(url, {
@@ -105,11 +107,18 @@ async function main(): Promise<void> {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = createAdminSupabaseClient(config.supabaseUrl, config.supabaseServiceRoleKey) as any;
+  const loadClientCredentials = createVaultClientCredentialsLoader({
+    client: supabase,
+    keyRing: config.vaultKeyRing,
+  });
   const refresher: TokenRefresher = createTokenRefresher({
-    loadClientCredentials: createVaultClientCredentialsLoader({
-      client: supabase,
-      keyRing: config.vaultKeyRing,
-    }),
+    loadClientCredentials,
+    fetchFn,
+  });
+  // The revoker is the broker's only other egress: same vault-loaded
+  // client credentials, same explicit proxy dispatcher on every call.
+  const revoker = createTokenRevoker({
+    loadClientCredentials,
     fetchFn,
   });
 
@@ -117,6 +126,7 @@ async function main(): Promise<void> {
     config,
     pool: pool as unknown as PgPoolLike,
     refresher,
+    revoker,
   });
 
   await new Promise<void>((resolve) => {

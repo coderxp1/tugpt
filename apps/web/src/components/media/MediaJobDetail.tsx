@@ -169,6 +169,43 @@ export function MediaJobDetail({ jobId }: { jobId: string }) {
         )}
       </dl>
 
+      {/* Progress: the durable journal's own record, polled with the
+          job — a provider-reported percentage when one was persisted,
+          otherwise the recorded stage. A percentage is never invented
+          (the same rule the chat video card follows). */}
+      {(job.status === 'queued' || job.status === 'processing') && (
+        <div className="mb-6 rounded-lg border border-zinc-200 p-4 text-sm">
+          <h2 className="mb-2 font-medium text-zinc-700">{t('media.detail.progressHeading')}</h2>
+          {job.status === 'queued' ? (
+            <p className="text-zinc-600">{t('media.detail.progressQueued')}</p>
+          ) : job.progressPercent != null ? (
+            <>
+              <p className="text-zinc-600">
+                {t('media.detail.progressPercent', { percent: job.progressPercent })}
+              </p>
+              <div
+                className="mt-2 h-2 rounded bg-zinc-200"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={job.progressPercent}
+              >
+                <div
+                  className="h-2 rounded bg-zinc-700"
+                  style={{ width: `${job.progressPercent}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <p className="text-zinc-600">
+              {job.progressStage === 'delivering'
+                ? t('media.detail.progressDelivering')
+                : t('media.detail.progressGenerating')}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Params + GPU */}
       {(paramEntries.length > 0 || job.gpuSeconds != null) && (
         <div className="mb-6 rounded-lg border border-zinc-200 p-4 text-sm">

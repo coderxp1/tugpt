@@ -30,6 +30,7 @@ import { NextResponse } from 'next/server';
 import { defaultLogger } from '@tugpt/observability';
 import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { AuthService } from '@tugpt/auth';
+import { checkOrgEntitlement } from '@/lib/billing/entitlements';
 import { mapDraftRpcError } from '@/lib/draft-api/error-mapper';
 import type { ApiError } from '@/lib/draft-api/types';
 
@@ -75,6 +76,43 @@ export async function POST(request: Request) {
     }
     if (typeof body.role !== 'string' || !INVITABLE_ROLES.includes(body.role as (typeof INVITABLE_ROLES)[number])) {
       return errorResponse(400, 'INVALID_BODY', 'role must be a known organization role');
+    }
+
+    // Entitlement consultation (billing architecture, 2026-12-13): an
+    // invitation is a seat about to exist, so this is where the 'seats'
+    // metric is asked — through the one app-side entry point
+    // (lib/billing/entitlements), never a local copy of the precedence.
+    // Enforcement is off by default and the plan catalogue is empty, so
+    // today the decision is advisory only: a would-be excess is logged
+    // and the invitation proceeds exactly as before. In enforce mode a
+    // denied seat refuses here, before the RPC mints a token.
+    const seatDecision = await checkOrgEntitlement(
+      supabase as unknown as Rpc,
+      activeTenant.organizationId,
+      'seats',
+      1,
+    );
+    if (!seatDecision.allowed) {
+      defaultLogger.warn('Invitation refused by seat entitlement', {
+        requestId,
+        organizationId: activeTenant.organizationId,
+        denialReason: seatDecision.denialReason,
+        used: seatDecision.used,
+        allowance: seatDecision.allowance,
+      });
+      return errorResponse(403, 'ENTITLEMENT_DENIED', 'This organization has no seat available for a new invitation');
+    }
+    if (
+      seatDecision.granted &&
+      seatDecision.allowance !== null &&
+      seatDecision.used + 1 > seatDecision.allowance
+    ) {
+      defaultLogger.warn('Invitation exceeds the seat allowance (advisory — enforcement off)', {
+        requestId,
+        organizationId: activeTenant.organizationId,
+        used: seatDecision.used,
+        allowance: seatDecision.allowance,
+      });
     }
 
     const { data, error: rpcError } = await (supabase as unknown as Rpc).rpc('create_invitation', {

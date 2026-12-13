@@ -264,6 +264,29 @@ describe('ChatView integrations', () => {
     expect(block.querySelector('details')?.textContent).toContain('PROVIDER_UNAVAILABLE');
   });
 
+  it('a reloaded chat renders the stored structured output in the tool card details', async () => {
+    nav.path = `/workspace/c/${thread.id}`;
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [cap({})] });
+      if (u === `/api/v1/chat/threads/${thread.id}`) return ok({ thread, messages: [
+        { id: 'm1', role: 'user', content: 'When am I free?', status: 'complete', mentions: [], capabilityKey: null },
+        { id: 'm2', role: 'tool', content: 'Google Calendar responded', status: 'complete', mentions: [], capabilityKey: 'calendar.find_availability',
+          toolResult: { v: 1, ok: true, kind: 'json', data: { free: [{ start: '2026-12-14T09:00:00Z', end: '2026-12-14T10:00:00Z' }] } } },
+        { id: 'm3', role: 'assistant', content: 'You are free at nine.', status: 'complete', mentions: [], capabilityKey: null },
+      ] });
+      return ok({ threads: [thread] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderChat({ models: verified }, [thread]);
+    const block = await screen.findByRole('region', { name: 'Tool result: Google Calendar' });
+    expect(block.getAttribute('data-tool-state')).toBe('completed');
+    const details = block.querySelector('details');
+    expect(details?.textContent).toContain('start');
+    expect(details?.textContent).toContain('2026-12-14T09:00:00Z');
+    expect(details?.textContent).not.toContain('does not keep the raw tool output');
+  });
+
   it('a finished live turn files the same persistent tool card before the answer', async () => {
     const st = streamed();
     fetchMock = withCaps([cap({})], () => Promise.resolve(new Response(st.body, { status: 200 })));

@@ -20,6 +20,7 @@ supabase/tests/database/appointment_requests.test.sql
 supabase/tests/database/approve_and_enqueue.test.sql
 supabase/tests/database/automation_trigger_foundation.test.sql
 supabase/tests/database/connect_broker_store.test.sql
+supabase/tests/database/connect_disconnect_vocabulary.test.sql
 supabase/tests/database/connect_mcp_privilege_hygiene.test.sql
 supabase/tests/database/connect_mcp_static_credential.test.sql
 supabase/tests/database/connect_registry.test.sql
