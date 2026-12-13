@@ -32,6 +32,14 @@ const POPULATED: OverviewData = {
   },
   usageScope: 'organization',
   entitlements: { ready: 9, setup: 2, disabled: 1, review: 0, unknown: 0 },
+  plan: {
+    assigned: false,
+    rows: [
+      { metric: 'seats', kind: 'limit', unit: 'seat', granted: false, allowance: 0, used: 4, source: 'none' },
+      { metric: 'whatsapp_numbers', kind: 'limit', unit: 'number', granted: false, allowance: 0, used: 0, source: 'none' },
+      { metric: 'ai_drafts', kind: 'meter', unit: 'draft', granted: false, allowance: 0, used: 0, source: 'none' },
+    ],
+  },
 };
 
 const EMPTY: OverviewData = {
@@ -47,6 +55,19 @@ const UNAVAILABLE: OverviewData = {
   org: null, integrations: null, agents: null, agentsHeld: false, members: null,
   usage: null, usageScope: 'self',
   entitlements: { ready: 0, setup: 0, disabled: 0, review: 0, unknown: 3 },
+  plan: null,
+};
+
+const PLAN_ASSIGNED: OverviewData = {
+  ...POPULATED,
+  plan: {
+    assigned: true,
+    rows: [
+      { metric: 'seats', kind: 'limit', unit: 'seat', granted: true, allowance: 5, used: 4, source: 'plan' },
+      { metric: 'whatsapp_numbers', kind: 'limit', unit: 'number', granted: true, allowance: null, used: 2, source: 'override' },
+      { metric: 'ai_drafts', kind: 'meter', unit: 'draft', granted: false, allowance: 0, used: 0, source: 'none' },
+    ],
+  },
 };
 
 describe('OverviewPanelsView — populated from real reads', () => {
@@ -90,6 +111,24 @@ describe('OverviewPanelsView — populated from real reads', () => {
     const access = within(panel('access'));
     expect(access.getByText('9')).toBeTruthy();
     expect(access.getByText('No plan or billing information is available for your organization yet.')).toBeTruthy();
+    // Billing itself is stated as unavailable — no plan names, prices or checkout.
+    expect(access.getByText('Billing is not available yet. There are no charges and no checkout.')).toBeTruthy();
+    expect(panel('access').textContent).not.toMatch(/\$|€|EUR|USD|Subscribe now|Buy now/);
+  });
+
+  it('renders the resolved plan entitlements when a plan is assigned', () => {
+    render(<OverviewPanelsView data={PLAN_ASSIGNED} t={en} locale="en" />);
+    const access = within(panel('access'));
+    expect(access.getByText('Team seats')).toBeTruthy();
+    expect(access.getByText('4 / 5')).toBeTruthy();
+    expect(access.getByText('2 / Unlimited')).toBeTruthy();
+    expect(access.getByText('Not included')).toBeTruthy();
+    expect(access.queryByText('No plan or billing information is available for your organization yet.')).toBeNull();
+  });
+
+  it('says the plan details could not be loaded when the read failed', () => {
+    render(<OverviewPanelsView data={UNAVAILABLE} t={en} locale="en" />);
+    expect(within(panel('access')).getByText('The plan details could not be loaded.')).toBeTruthy();
   });
 
   it('links security & administration to real settings surfaces', () => {

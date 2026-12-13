@@ -4,9 +4,10 @@
  * Each panel's data is read through the signed-in user's own RLS-bound
  * client, from the same source its full page uses — the organizations row,
  * the Connect capability rows behind the catalogue, the custom-agent list,
- * the organization member list, and the customer usage report
+ * the organization member list, the customer usage report
  * (`org_usage_report`, the only customer read path for usage; it carries
- * quantities, never costs). Every read fails independently to `null`, and
+ * quantities, never costs), and the resolved plan entitlements
+ * (`organization_entitlements`, read through lib/billing). Every read fails independently to `null`, and
  * the panels render `null` as "couldn't check", never as zero or empty.
  */
 
@@ -16,11 +17,12 @@ import { listAgents } from '@/lib/workspace-data/agents';
 import { asWorkspaceDb } from '@/lib/workspace-data/db';
 import { agentsApiAvailable } from '@/lib/workspace/agents';
 import { loadMembers } from '@/lib/team/members.server';
+import { loadOrgEntitlements } from '@/lib/billing/entitlements';
 import { resolveUsageWindow } from '@/lib/analytics/window';
 import type { UsageReport, UsageScope } from '@/lib/analytics/usage-report';
 import type { SessionContext } from '@/lib/tenant/server';
 import {
-  summarizeAgents, summarizeIntegrations, summarizeMembers,
+  summarizeAgents, summarizeIntegrations, summarizeMembers, summarizePlanEntitlements,
   type OverviewData, type OverviewOrg,
 } from './overview-summary';
 
@@ -28,7 +30,7 @@ type OverviewFacts = Omit<OverviewData, 'entitlements'>;
 
 const UNAVAILABLE: OverviewFacts = {
   org: null, integrations: null, agents: null, agentsHeld: false,
-  members: null, usage: null, usageScope: 'self',
+  members: null, usage: null, usageScope: 'self', plan: null,
 };
 
 interface RpcClient {
@@ -98,8 +100,13 @@ export async function loadOverviewData(session: SessionContext): Promise<Overvie
     } catch { return null; }
   })();
 
-  const [org, integrations, agents, members, usage] = await Promise.all([
-    orgPromise, integrationsPromise, agentsPromise, membersPromise, usagePromise,
+  const planPromise = (async () => {
+    const rows = await loadOrgEntitlements(db as unknown as RpcClient, organizationId);
+    return rows === null ? null : summarizePlanEntitlements(rows);
+  })();
+
+  const [org, integrations, agents, members, usage, plan] = await Promise.all([
+    orgPromise, integrationsPromise, agentsPromise, membersPromise, usagePromise, planPromise,
   ]);
-  return { org, integrations, agents, agentsHeld: !agentsApiAvailable, members, usage, usageScope };
+  return { org, integrations, agents, agentsHeld: !agentsApiAvailable, members, usage, usageScope, plan };
 }

@@ -1,7 +1,7 @@
 /**
  * @file broker-refresher.ts
- * @description Production TokenRefresher for the credential broker
- * (docs/connect/BROKER-DEPLOYMENT.md §1.3).
+ * @description Production TokenRefresher and TokenRevoker for the
+ * credential broker (docs/connect/BROKER-DEPLOYMENT.md §1.3).
  *
  * The broker service calls this when a stored access token is inside its
  * expiry skew. It performs the OAuth refresh-token grant against the
@@ -25,17 +25,31 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { GOOGLE_OAUTH_CLIENT_SECRET_NAME, GOOGLE_TOKEN_URL } from '@tugpt/appointments';
+import { GOOGLE_OAUTH_CLIENT_SECRET_NAME, GOOGLE_REVOKE_URL, GOOGLE_TOKEN_URL } from '@tugpt/appointments';
 import { readPlatformSecret, type KeyRing } from '@tugpt/security';
 import {
   RefreshRejectedError,
   type RefreshResult,
   type TokenRefresher,
+  type TokenRevoker,
+  type UpstreamRevocationOutcome,
 } from '@tugpt/credential-broker';
 
 /** Microsoft v2.0 token endpoint (packages/connect-server/src/microsoft-oauth.ts). */
 export const MICROSOFT_TOKEN_URL =
   'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+
+/**
+ * Microsoft Graph sign-in session revocation. This is the only upstream
+ * revocation surface the Microsoft identity platform offers for a user's
+ * OAuth grant: it invalidates the user's refresh tokens. It needs a
+ * valid access token, so the revoker mints one from the stored refresh
+ * token first (the stored access token is routinely expired by the time
+ * a disconnect happens). graph.microsoft.com is in the CP-2 egress
+ * allowlist alongside the token endpoints.
+ */
+export const MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL =
+  'https://graph.microsoft.com/v1.0/me/revokeSignInSessions';
 
 /** Platform-secret name for the Microsoft client, as in connect-server. */
 const MICROSOFT_CLIENT_SECRET_NAME = 'oauth_client';
@@ -180,5 +194,115 @@ export function createTokenRefresher(deps: {
           : null,
       expiresInSeconds,
     };
+  };
+}
+
+/** Parse a vendor JSON body the same way the refresher does: object or null. */
+async function jsonObject(response: BrokerFetchResponse): Promise<Record<string, unknown> | null> {
+  try {
+    const value: unknown = await response.json();
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Production TokenRevoker for the credential broker: the provider-side
+ * half of disconnect. Like the refresher, the fetch is injected and the
+ * bootstrap binds it to the egress proxy dispatcher — this module must
+ * never reach a vendor directly — and client credentials come from the
+ * platform vault, never from env and never logged. Tokens travel in
+ * POST bodies / the Authorization header, never in a URL (URLs are
+ * logged by every proxy and server on the path).
+ *
+ *   - Google: POST the refresh token (preferred — revoking it revokes
+ *     the whole grant; the access token is the fallback) to
+ *     oauth2.googleapis.com/revoke with the client credentials. A 400
+ *     `invalid_token` means the token is already gone at Google, which
+ *     is the goal state: 'already_revoked', not a failure.
+ *   - Microsoft: no RFC 7009 endpoint exists for user grants. Mint a
+ *     fresh access token from the stored refresh token, then POST
+ *     /me/revokeSignInSessions on Graph, which invalidates the user's
+ *     refresh tokens. `invalid_grant` on the mint means the grant was
+ *     already withdrawn at Microsoft: 'already_revoked'.
+ *   - Any other provider has no upstream surface here: 'unsupported',
+ *     with no credential load and no network call.
+ *
+ * Every other outcome throws; BrokerService retries a bounded number of
+ * times and then records the failure durably — the local revocation
+ * never depends on this succeeding.
+ */
+export function createTokenRevoker(deps: {
+  readonly loadClientCredentials: ClientCredentialsLoader;
+  readonly fetchFn: BrokerFetch;
+}): TokenRevoker {
+  const post = async (url: string, init: BrokerFetchInit): Promise<BrokerFetchResponse> => {
+    try {
+      return await deps.fetchFn(url, init);
+    } catch {
+      throw new Error('the upstream revocation did not complete');
+    }
+  };
+  const form = (fields: Record<string, string>): BrokerFetchInit => ({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(fields).toString(),
+  });
+
+  return async (provider, tokenSet): Promise<UpstreamRevocationOutcome> => {
+    if (provider === 'google') {
+      const client = await deps.loadClientCredentials(provider);
+      const response = await post(
+        GOOGLE_REVOKE_URL,
+        form({
+          token: tokenSet.refreshToken ?? tokenSet.accessToken,
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
+        }),
+      );
+      if (response.status === 200) return 'revoked';
+      const body = await jsonObject(response);
+      if (response.status === 400 && body !== null && body.error === 'invalid_token') {
+        return 'already_revoked';
+      }
+      throw new Error(`the upstream revocation was refused (HTTP ${response.status})`);
+    }
+
+    if (provider === 'microsoft') {
+      let accessToken = tokenSet.accessToken;
+      if (tokenSet.refreshToken) {
+        const client = await deps.loadClientCredentials(provider);
+        const minted = await post(
+          MICROSOFT_TOKEN_URL,
+          form({
+            grant_type: 'refresh_token',
+            refresh_token: tokenSet.refreshToken,
+            client_id: client.clientId,
+            client_secret: client.clientSecret,
+          }),
+        );
+        const body = await jsonObject(minted);
+        if (minted.status !== 200) {
+          if (body !== null && body.error === 'invalid_grant') return 'already_revoked';
+          throw new Error(`the upstream revocation was refused (HTTP ${minted.status})`);
+        }
+        if (body === null || typeof body.access_token !== 'string' || body.access_token === '') {
+          throw new Error('the upstream revocation returned no access token');
+        }
+        accessToken = body.access_token;
+      }
+      const response = await post(MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: '',
+      });
+      if (response.status === 200) return 'revoked';
+      throw new Error(`the upstream revocation was refused (HTTP ${response.status})`);
+    }
+
+    return 'unsupported';
   };
 }

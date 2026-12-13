@@ -11,6 +11,7 @@
  * panel shows quantities and says costs are not available.
  */
 
+import type { ResolvedEntitlement } from '@tugpt/database';
 import type { CapabilityRow } from '@/lib/chat/store';
 import type { Member } from '@/lib/team/members.server';
 import type { CustomAgent } from '@/lib/workspace-data/agents';
@@ -60,6 +61,28 @@ export interface EntitlementsSummary {
   readonly unknown: number;
 }
 
+/**
+ * The organization's plan position, from `public.organization_entitlements`
+ * via lib/billing — a different thing from {@link EntitlementsSummary}
+ * above, which counts feature-gate statuses and predates the billing
+ * layer. `assigned` is true only when at least one metric resolves from
+ * a plan or an override; with the catalogue empty every organization is
+ * unassigned, and the panel says so rather than naming a plan.
+ */
+export interface PlanSummary {
+  readonly assigned: boolean;
+  readonly rows: readonly ResolvedEntitlement[];
+}
+
+export function summarizePlanEntitlements(
+  rows: readonly ResolvedEntitlement[],
+): PlanSummary {
+  return {
+    assigned: rows.some((r) => r.source === 'plan' || r.source === 'override'),
+    rows,
+  };
+}
+
 export interface OverviewData {
   readonly org: OverviewOrg | null;
   readonly integrations: IntegrationsSummary | null;
@@ -70,6 +93,8 @@ export interface OverviewData {
   readonly usage: UsageTotals | null;
   readonly usageScope: 'organization' | 'self';
   readonly entitlements: EntitlementsSummary;
+  /** Plan entitlements from the billing layer; null when the read failed. */
+  readonly plan: PlanSummary | null;
 }
 
 /** A provider counts once, however many capabilities it carries; its state is its best capability state. */

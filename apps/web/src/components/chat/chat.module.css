@@ -28,8 +28,8 @@
 .typing{color:#686963;display:inline-flex;align-items:center;gap:8px}
 .typing::before{content:"";width:8px;height:8px;border-radius:50%;background:#171715;animation:pulse 1s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
-.toolOk,.toolFail{align-self:flex-start;font-size:12px;margin:0;padding:5px 11px;border-radius:100px;border:1px solid #e2e0d6;background:#fff}
-.toolOk{color:#36644d}.toolFail{color:#9b1c1c;border-color:#f0c4c4;background:#fff6f6}
+.toolLive{align-self:flex-start;font-size:12px;margin:0;padding:5px 11px;border:1px solid #e2e0d6;background:#fff;color:#36644d}
+.toolLiveFail{color:#9b1c1c;border-color:#f0c4c4;background:#fff6f6}
 .mentions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .chip{display:inline-flex;align-items:center;gap:6px;background:#fff1f6;color:#171715;border:1px solid #f2c4d6;border-radius:100px;padding:3px 10px;font-size:12px}
 .chip button{border:0;background:transparent;font-size:16px;line-height:1;padding:0 2px;min-width:24px;min-height:24px;cursor:pointer}
@@ -202,7 +202,7 @@
 .toolPill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;border-radius:100px;padding:2px 8px;border:1px solid #deded6;background:#fff;color:#3e3f3a;white-space:nowrap}
 .tool_running{color:#5c4a00;background:#fff8c9;border-color:#e3d782}.tool_completed{color:#1f5137;background:#eaf6ef;border-color:#b9dcc7}
 .tool_awaiting{color:#3b3486;background:#f0efff;border-color:#c9c5f3}.tool_failed{color:#9b1c1c;background:#fff6f6;border-color:#f0c4c4}.tool_not_run{color:#4e4f49;background:#f3f1e8}
-.toolOk,.toolFail{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-radius:12px}
+.toolLive{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-radius:12px}
 .threadGroups{display:grid;gap:10px;overflow-y:auto;min-height:0}
 .histGroup{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#686963;margin:6px 10px 4px;font-weight:700}
 .threadList .thread,.threadList .threadActive{display:flex!important;align-items:center;gap:8px}
@@ -224,6 +224,12 @@
 .toolBlock details summary:focus-visible{outline:3px solid #8c4bce;outline-offset:2px}
 .toolBlock dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:6px 0 0;font-size:12px}
 .toolBlock dt{color:#686963;font-weight:600}.toolBlock dd{margin:0;overflow-wrap:anywhere}
+/* Structured tool output inside the details (ToolResultData) */
+.toolDataDl{display:grid;grid-template-columns:max-content 1fr;gap:2px 10px;margin:0}
+.toolDataRow{display:contents}
+.toolDataList{margin:0;padding-left:16px;display:grid;gap:2px}
+.toolDataPre{margin:0;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
+.toolDataNote{color:#686963;font-size:12px;margin:4px 0 0}
 
 /* Video generation card in a conversation */
 .videoBlock p{margin:0}

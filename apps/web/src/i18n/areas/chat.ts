@@ -96,6 +96,8 @@ export const chatEs = {
   'chat.result.code': 'Código técnico',
   'chat.result.approval': 'Aprobación',
   'chat.result.approvedCall': 'Aprobada antes de ejecutarse',
+  'chat.result.truncated': 'El resultado guardado se acortó porque era muy grande.',
+  'chat.result.more': '+{count} más',
   // Video generation jobs in chat
   'chat.video.title': 'Generación de video',
   'chat.video.loading': 'Consultando el estado del video…',
@@ -313,6 +315,8 @@ export const chatEn: Record<keyof typeof chatEs, string> = {
   'chat.result.code': 'Technical code',
   'chat.result.approval': 'Approval',
   'chat.result.approvedCall': 'Approved before it ran',
+  'chat.result.truncated': 'The stored result was shortened because it was very large.',
+  'chat.result.more': '+{count} more',
   // Video generation jobs in chat
   'chat.video.title': 'Video generation',
   'chat.video.loading': 'Checking the video status…',

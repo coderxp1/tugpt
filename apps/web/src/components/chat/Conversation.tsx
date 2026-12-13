@@ -6,6 +6,7 @@ import { Fragment, type RefObject } from 'react';
 import { ApprovalCard } from './ApprovalCard';
 import { Markdown } from './Markdown';
 import { ToolResult } from './ToolResult';
+import { ToolState, type ToolRunState } from './ToolState';
 import { VideoJobCard } from './VideoJobCard';
 import { Icon } from '@/components/workspace/icons';
 import { splitAttachments } from '@/lib/workspace/attachments';
@@ -63,7 +64,20 @@ function capabilityFor(m: Message, capabilities: readonly Capability[]): Capabil
 function ToolMessage({ m, capabilities }: { m: Message; capabilities: readonly Capability[] }) {
   const videoJobId = parseStoredToolResult(m.content, m.status).videoJobId;
   if (videoJobId) return <VideoJobCard jobId={videoJobId} />;
-  return <ToolResult content={m.content} status={m.status} capabilityKey={m.capabilityKey} capability={capabilityFor(m, capabilities)} />;
+  return <ToolResult content={m.content} status={m.status} capabilityKey={m.capabilityKey} capability={capabilityFor(m, capabilities)} toolResult={m.toolResult ?? null} />;
+}
+
+/** One in-flight tool step of the live answer, in the same pill language as every saved tool card. */
+function LiveToolRow({ tool }: { tool: NonNullable<Live>['tools'][number] }) {
+  const t = useT();
+  const state: ToolRunState = tool.ok === undefined ? 'running' : tool.ok ? 'completed' : 'failed';
+  const problem = tool.ok === false ? toolProblem(tool.code) : null;
+  return (
+    <p className={`${s.toolLive} ${tool.ok === false ? s.toolLiveFail : ''}`}>
+      <ToolState state={state} /> <span>{toolLabel(tool.tool, tool.provider)}</span>
+      {problem && <span>· {problem.text}{problem.connect && <> <Link href="/dashboard/connect">{t('chat.openConnect')}</Link></>}</span>}
+    </p>
+  );
 }
 
 /** The message log of one chat: messages, tool steps, approval cards and the answer that is streaming. */
@@ -93,7 +107,7 @@ export function Conversation({ messages, approvals, live, busy, canApprove, logR
       {approvals.filter((a) => a.afterId === null || !placed.has(a.afterId)).map(card)}
       {live && (
         <article className={s.assistant} aria-label={t('chat.answering')}>
-          {live.tools.map((tool, i) => <p key={i} className={tool.ok === false ? s.toolFail : s.toolOk}>{toolLabel(tool.tool, tool.provider)}{tool.ok === undefined ? '…' : tool.ok ? <> · {t('chat.tool.done')}</> : <> · {toolProblem(tool.code).text}{toolProblem(tool.code).connect && <> <Link href="/dashboard/connect">{t('chat.openConnect')}</Link></>}</>}</p>)}
+          {live.tools.map((tool, i) => <LiveToolRow key={i} tool={tool} />)}
           {live.text ? <Markdown text={live.text} /> : <div className={s.text}><span className={s.typing}>{t('chat.thinking')}</span></div>}
         </article>
       )}
