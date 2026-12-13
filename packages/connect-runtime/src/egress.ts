@@ -19,9 +19,21 @@
 
 export const EGRESS_PROXY_ENV = 'CONNECT_EGRESS_PROXY';
 
-/** True only when the mandatory egress proxy URL is configured. */
+/**
+ * The CUSTOMER MCP egress plane (architecture D1): customer traffic uses a
+ * dedicated proxy instance named by its own variable, never the platform
+ * (CP-2) proxy in CONNECT_EGRESS_PROXY — that proxy's fixed allowlist is a
+ * platform trust boundary customer traffic must not share or widen. The
+ * activation gate below therefore reads ONLY the customer variable: a
+ * configured platform proxy does not count as customer egress enforcement.
+ * The variable defaults to unset, and unset means customer MCP stays
+ * disabled.
+ */
+export const CUSTOMER_EGRESS_PROXY_ENV = 'CONNECT_CUSTOMER_EGRESS_PROXY';
+
+/** True only when the mandatory CUSTOMER egress proxy URL is configured. */
 export function isEgressConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  const value = env[EGRESS_PROXY_ENV];
+  const value = env[CUSTOMER_EGRESS_PROXY_ENV];
   return typeof value === 'string' && value.trim().length > 0;
 }
 
@@ -44,7 +56,7 @@ export async function verifyEgressEnforced(
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
 ): Promise<boolean> {
-  const url = env[EGRESS_PROXY_ENV];
+  const url = env[CUSTOMER_EGRESS_PROXY_ENV];
   if (typeof url !== 'string' || url.trim().length === 0) return false;
   return probeEgressProxy(url.trim(), fetchFn);
 }
@@ -65,7 +77,7 @@ export function decideActivation(opts: {
     return { ok: false, reason: 'activation requires the organization owner or admin role' };
   }
   if (!opts.egressEnforced) {
-    return { ok: false, reason: 'egress enforcement is not verified (CONNECT_EGRESS_PROXY unset or unreachable); activation is refused' };
+    return { ok: false, reason: 'egress enforcement is not verified (CONNECT_CUSTOMER_EGRESS_PROXY unset or unreachable); activation is refused' };
   }
   if (!opts.snapshotApproved) {
     return { ok: false, reason: 'no approved snapshot exists for this endpoint' };

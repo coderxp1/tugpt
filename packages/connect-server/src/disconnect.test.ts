@@ -45,10 +45,14 @@ describe('disconnectProvider', () => {
 
     expect(result).toEqual({ connectionId: 'conn-1' });
     expect(broker.revokeCalls).toEqual([{ organizationId: ORG, connectionId: 'conn-1' }]);
-    expect(db.rows('connected_accounts')[0]?.['status']).toBe('revoked');
+    // The schema vocabulary for a revoked connection is status 'disconnected'
+    // with revoked_at set (the status CHECK has no 'revoked' value).
+    expect(db.rows('connected_accounts')[0]?.['status']).toBe('disconnected');
+    expect(typeof db.rows('connected_accounts')[0]?.['revoked_at']).toBe('string');
     // The status update is scoped to the same org + connection.
     const update = db.calls.find((c) => c.table === 'connected_accounts' && c.op === 'update');
-    expect(update?.payload).toEqual({ status: 'revoked' });
+    expect(update?.payload?.['status']).toBe('disconnected');
+    expect(typeof update?.payload?.['revoked_at']).toBe('string');
     expect(update?.filters).toEqual([
       { column: 'id', op: 'eq', value: 'conn-1' },
       { column: 'organization_id', op: 'eq', value: ORG },
@@ -142,7 +146,7 @@ describe('disconnectProvider', () => {
     expect(result).toEqual({ connectionId: 'conn-new' });
     expect(broker.revokeCalls).toEqual([{ organizationId: ORG, connectionId: 'conn-new' }]);
     const rows = db.rows('connected_accounts');
-    expect(rows.find((r) => r['id'] === 'conn-new')?.['status']).toBe('revoked');
+    expect(rows.find((r) => r['id'] === 'conn-new')?.['status']).toBe('disconnected');
     expect(rows.find((r) => r['id'] === 'conn-old')?.['status']).toBe('connected');
   });
 
@@ -176,6 +180,46 @@ describe('disconnectProvider', () => {
     });
 
     expect(result).toEqual({ connectionId: 'conn-ms' });
-    expect(db.rows('connected_accounts')[0]?.['status']).toBe('revoked');
+    expect(db.rows('connected_accounts')[0]?.['status']).toBe('disconnected');
+  });
+
+  it('disconnects the live connection, not a newer abandoned reconnect attempt', async () => {
+    const db = new FakeSupabase();
+    db.seed('connected_accounts', [
+      connection({ id: 'conn-live', created_at: '2026-01-10T00:00:00.000Z' }),
+      connection({ id: 'conn-pending', status: 'requires_authorization', created_at: '2026-01-12T00:00:00.000Z' }),
+    ]);
+    const broker = new FakeBroker();
+
+    const result = await disconnectProvider({
+      db: db.asClient(),
+      broker: broker.asClient(),
+      provider: 'google',
+      organizationId: ORG,
+    });
+
+    expect(result).toEqual({ connectionId: 'conn-live' });
+    expect(broker.revokeCalls).toEqual([{ organizationId: ORG, connectionId: 'conn-live' }]);
+    const rows = db.rows('connected_accounts');
+    expect(rows.find((r) => r['id'] === 'conn-live')?.['status']).toBe('disconnected');
+    expect(rows.find((r) => r['id'] === 'conn-pending')?.['status']).toBe('requires_authorization');
+  });
+
+  it('an already-disconnected connection is terminal: no-op, broker never called', async () => {
+    const db = new FakeSupabase();
+    db.seed('connected_accounts', [
+      connection({ status: 'disconnected', revoked_at: '2026-01-11T00:00:00.000Z' }),
+    ]);
+    const broker = new FakeBroker();
+
+    const result = await disconnectProvider({
+      db: db.asClient(),
+      broker: broker.asClient(),
+      provider: 'google',
+      organizationId: ORG,
+    });
+
+    expect(result).toEqual({ connectionId: null });
+    expect(broker.revokeCalls).toHaveLength(0);
   });
 });

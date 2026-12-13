@@ -7,14 +7,17 @@ const unreachable = (async () => {
 }) as unknown as typeof fetch;
 
 describe('isEgressConfigured', () => {
-  it('is true when the proxy URL is set', () => {
-    expect(isEgressConfigured({ CONNECT_EGRESS_PROXY: 'http://egress-proxy:3128' })).toBe(true);
+  it('is true when the CUSTOMER proxy URL is set', () => {
+    expect(isEgressConfigured({ CONNECT_CUSTOMER_EGRESS_PROXY: 'http://customer-egress-proxy:3128' })).toBe(true);
   });
   it('is false when unset', () => {
     expect(isEgressConfigured({})).toBe(false);
   });
   it('is false when blank', () => {
-    expect(isEgressConfigured({ CONNECT_EGRESS_PROXY: '   ' })).toBe(false);
+    expect(isEgressConfigured({ CONNECT_CUSTOMER_EGRESS_PROXY: '   ' })).toBe(false);
+  });
+  it('D1 split: the platform (CP-2) proxy alone does NOT count as customer egress', () => {
+    expect(isEgressConfigured({ CONNECT_EGRESS_PROXY: 'http://egress-proxy:3128' })).toBe(false);
   });
 });
 
@@ -29,10 +32,13 @@ describe('probeEgressProxy', () => {
 
 describe('verifyEgressEnforced', () => {
   it('is false when configured but unreachable (fail closed)', async () => {
-    expect(await verifyEgressEnforced({ CONNECT_EGRESS_PROXY: 'http://proxy' }, unreachable)).toBe(false);
+    expect(await verifyEgressEnforced({ CONNECT_CUSTOMER_EGRESS_PROXY: 'http://proxy' }, unreachable)).toBe(false);
   });
   it('is true when configured and reachable', async () => {
-    expect(await verifyEgressEnforced({ CONNECT_EGRESS_PROXY: 'http://proxy' }, reachable)).toBe(true);
+    expect(await verifyEgressEnforced({ CONNECT_CUSTOMER_EGRESS_PROXY: 'http://proxy' }, reachable)).toBe(true);
+  });
+  it('D1 split: a reachable platform proxy does not satisfy the customer gate', async () => {
+    expect(await verifyEgressEnforced({ CONNECT_EGRESS_PROXY: 'http://proxy' }, reachable)).toBe(false);
   });
 });
 

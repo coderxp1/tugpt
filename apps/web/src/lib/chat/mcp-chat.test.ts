@@ -86,7 +86,7 @@ describe.skipIf(!opensslAvailable())('customer MCP in chat: real runtime, real p
     server.onTool = (name, args) => ({ text: `${name}:${JSON.stringify(args)}` });
     proxy.refuse = false;
     deps = {
-      env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true', CONNECT_EGRESS_PROXY: proxy.url },
+      env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true', CONNECT_CUSTOMER_EGRESS_PROXY: proxy.url },
       audit, resolveHostname,
       fetchFn: createEgressMcpFetch({ proxyUrl: proxy.url, ca: tlsMaterial.cert }),
     };
@@ -284,7 +284,7 @@ describe.skipIf(!opensslAvailable())('customer MCP in chat: real runtime, real p
     });
 
     it('offers nothing when the MCP gate is closed', async () => {
-      const closed: McpDeps = { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'false', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'false', CONNECT_EGRESS_PROXY: proxy.url } };
+      const closed: McpDeps = { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'false', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'false', CONNECT_CUSTOMER_EGRESS_PROXY: proxy.url } };
       const { registry, rows } = await session(OWNER_A, ORG_A, closed);
       expect(autoOfferedReadTools(rows, [], registry)).toEqual([]);
     });
@@ -799,24 +799,30 @@ describe.skipIf(!opensslAvailable())('customer MCP in chat: real runtime, real p
 
   describe('gate: MCP stays unavailable unless provably runnable', () => {
     it('customer MCP switch off', async () => {
-      const { registry, pick } = await session(OWNER_A, ORG_A, { ...deps, env: { CONNECT_EGRESS_PROXY: proxy.url } });
+      const { registry, pick } = await session(OWNER_A, ORG_A, { ...deps, env: { CONNECT_CUSTOMER_EGRESS_PROXY: proxy.url } });
       expect(registry.mcpGate).toEqual({ open: false, reason: 'FEATURE_OFF' });
       expect(toolAvailable(pick(EP_A, 'search_docs'), registry)).toBe(false);
     });
     it('no or invalid egress proxy', async () => {
-      for (const env of [{ TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true' }, { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true', CONNECT_EGRESS_PROXY: 'https://proxy:443' }]) {
+      for (const env of [{ TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true' }, { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true', CONNECT_CUSTOMER_EGRESS_PROXY: 'https://proxy:443' }]) {
         const { registry } = await session(OWNER_A, ORG_A, { ...deps, env });
         expect(registry.mcpGate).toEqual({ open: false, reason: 'EGRESS_NOT_CONFIGURED' });
         expect(registry.mcp).toEqual([]);
       }
     });
+    it('D1 split: a valid platform (CP-2) proxy alone never opens the customer gate', async () => {
+      const { registry, pick } = await session(OWNER_A, ORG_A, { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: 'true', CONNECT_EGRESS_PROXY: proxy.url } });
+      expect(registry.mcpGate).toEqual({ open: false, reason: 'EGRESS_NOT_CONFIGURED' });
+      expect(registry.mcp).toEqual([]);
+      expect(toolAvailable(pick(EP_A, 'search_docs'), registry)).toBe(false);
+    });
     it('chat execution switch off: the Connect switch alone never runs MCP from chat', async () => {
-      const { registry, pick } = await session(OWNER_A, ORG_A, { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', CONNECT_EGRESS_PROXY: proxy.url } });
+      const { registry, pick } = await session(OWNER_A, ORG_A, { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', CONNECT_CUSTOMER_EGRESS_PROXY: proxy.url } });
       expect(registry.mcpGate).toEqual({ open: false, reason: 'CHAT_EXECUTION_OFF' });
       expect(registry.mcp).toEqual([]);
       expect(mcpUnavailableReason(pick(EP_A, 'search_docs'), registry)).toBe('MCP_CHAT_EXECUTION_OFF');
       for (const v of ['1', 'TRUE', 'yes', ' true']) {
-        const r = await loadChatToolRegistry(fakeDb(state, OWNER_A), ORG_A, { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: v, CONNECT_EGRESS_PROXY: proxy.url } });
+        const r = await loadChatToolRegistry(fakeDb(state, OWNER_A), ORG_A, { ...deps, env: { TUGPT_CUSTOMER_MCP_ENABLED: 'true', TUGPT_CHAT_MCP_EXECUTION_ENABLED: v, CONNECT_CUSTOMER_EGRESS_PROXY: proxy.url } });
         expect(r.mcpGate).toEqual({ open: false, reason: 'CHAT_EXECUTION_OFF' });
       }
     });

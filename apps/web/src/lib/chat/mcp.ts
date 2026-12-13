@@ -13,7 +13,8 @@
  *   1. TUGPT_CUSTOMER_MCP_ENABLED=true             (off by default; Connect admin screens)
  *   2. TUGPT_CHAT_MCP_EXECUTION_ENABLED=true       (off by default; running MCP tools
  *      from chat is a separate decision from managing endpoints in Connect)
- *   3. CONNECT_EGRESS_PROXY is a valid CONNECT proxy (no proxy, no network)
+ *   3. CONNECT_CUSTOMER_EGRESS_PROXY is a valid CONNECT proxy (the dedicated
+ *      customer egress plane, D1; the platform CP-2 proxy never counts)
  *   4. an audit sink that can record MCP calls. Production wires Agent 2's
  *      createMcpAuditSink() (record_mcp_tool_call) on the TRUSTED server-side
  *      client (deps.serviceDb = createSsoControlClient()): since
@@ -44,7 +45,7 @@ import { customerMcpEnabled } from '../connect-ui/flags.server';
 
 /** The client type Agent 2's functions take (supabase-js), without a direct dependency on it. */
 type SupabaseClient = Parameters<typeof listActiveMcpTools>[0];
-import { createEgressMcpFetch, EGRESS_PROXY_ENV, parseEgressProxy } from './mcp-egress';
+import { createEgressMcpFetch, CUSTOMER_EGRESS_PROXY_ENV, parseEgressProxy } from './mcp-egress';
 import type { CapabilityRow, ChatDb } from './store';
 import { createCrmTools, crmToolReaderFor } from '@/lib/crm-api/tools';
 
@@ -74,7 +75,7 @@ export function chatMcpExecutionEnabled(env: Env): boolean {
 export function mcpGate(env: Env, audit: McpAuditSink | null | undefined): McpGate {
   if (!customerMcpEnabled(env)) return { open: false, reason: 'FEATURE_OFF' };
   if (!chatMcpExecutionEnabled(env)) return { open: false, reason: 'CHAT_EXECUTION_OFF' };
-  if (!parseEgressProxy(env[EGRESS_PROXY_ENV])) return { open: false, reason: 'EGRESS_NOT_CONFIGURED' };
+  if (!parseEgressProxy(env[CUSTOMER_EGRESS_PROXY_ENV])) return { open: false, reason: 'EGRESS_NOT_CONFIGURED' };
   if (!audit) return { open: false, reason: 'AUDIT_UNAVAILABLE' };
   return { open: true };
 }
@@ -126,7 +127,7 @@ export interface McpDeps {
   readonly env?: Env;
   /** Defaults to Agent 2's createMcpAuditSink on serviceDb (trusted client); no serviceDb or null means "no sink" (gate closed). */
   readonly audit?: McpAuditSink | null;
-  /** Defaults to the proxy-only fetch built from CONNECT_EGRESS_PROXY. */
+  /** Defaults to the proxy-only fetch built from CONNECT_CUSTOMER_EGRESS_PROXY. */
   readonly fetchFn?: ExternalMcpFetch;
   readonly resolveHostname?: HostnameResolver;
   readonly listTools?: (db: SupabaseClient, orgId: string) => Promise<ActiveMcpTool[]>;
@@ -232,7 +233,7 @@ export async function loadChatToolRegistry(db: ChatDb, orgId: string, deps: McpD
   const gate = mcpGate(env, audit);
   if (!gate.open || !audit) return makeRegistry(builtins, [], gate);
 
-  const fetchFn = deps.fetchFn ?? createEgressMcpFetch({ proxyUrl: env[EGRESS_PROXY_ENV] });
+  const fetchFn = deps.fetchFn ?? createEgressMcpFetch({ proxyUrl: env[CUSTOMER_EGRESS_PROXY_ENV] });
   let tools: ActiveMcpTool[] = [];
   let runnable = new Set<string>();
   try {

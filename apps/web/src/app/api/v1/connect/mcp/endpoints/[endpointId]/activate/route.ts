@@ -5,7 +5,8 @@
  * point the endpoint becomes executable, so it is gated by:
  *   - owner/admin authorization,
  *   - an approved snapshot (tools were reviewed + permissions assigned),
- *   - mandatory egress enforcement being configured (CONNECT_EGRESS_PROXY).
+ *   - mandatory CUSTOMER egress enforcement being configured
+ *     (CONNECT_CUSTOMER_EGRESS_PROXY, the dedicated customer plane — D1).
  * If the proxy is unavailable, activation fails closed (409).
  */
 

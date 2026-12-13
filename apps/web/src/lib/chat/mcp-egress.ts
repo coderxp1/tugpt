@@ -3,8 +3,10 @@
  *
  * `createExternalMcpTool` (connect-runtime) never touches the network itself:
  * without an injected fetch it refuses every call. This module is that fetch.
- * It can only reach a customer endpoint through the egress proxy named in
- * CONNECT_EGRESS_PROXY, using an HTTP CONNECT tunnel:
+ * Customer MCP callers inject the proxy named by CONNECT_CUSTOMER_EGRESS_PROXY
+ * (the dedicated customer plane, D1); platform-plane callers inject
+ * CONNECT_EGRESS_PROXY. Either way the fetch can only reach its target
+ * through the configured egress proxy, using an HTTP CONNECT tunnel:
  *
  *   web -> CONNECT host:443 -> egress proxy (resolves once, checks the address,
  *   connects) -> TLS to the customer endpoint, verified end to end here.
@@ -27,6 +29,25 @@ import { isIP, type Socket } from 'node:net';
 import type { ExternalMcpFetch, ExternalMcpFetchResponse } from '@tugpt/connect-runtime';
 
 export const EGRESS_PROXY_ENV = 'CONNECT_EGRESS_PROXY';
+
+/**
+ * The CUSTOMER MCP egress plane (architecture D1): customer MCP fetches —
+ * chat execution, endpoint snapshots, customer MCP OAuth — go through the
+ * dedicated customer proxy named by CONNECT_CUSTOMER_EGRESS_PROXY, never
+ * through the platform (CP-2) proxy in CONNECT_EGRESS_PROXY. The platform
+ * variable remains in use only by platform-plane callers (platform endpoint
+ * OAuth/snapshots in the control center). The customer variable defaults to
+ * unset, and unset means every customer MCP fetch refuses: customer MCP
+ * stays disabled until the dedicated plane is deployed and verified.
+ */
+export const CUSTOMER_EGRESS_PROXY_ENV = 'CONNECT_CUSTOMER_EGRESS_PROXY';
+
+/** The configured customer-plane proxy URL, or undefined when the plane is not deployed. */
+export function customerEgressProxyUrl(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  return env[CUSTOMER_EGRESS_PROXY_ENV];
+}
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
 
