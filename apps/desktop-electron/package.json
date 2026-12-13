@@ -1,0 +1,30 @@
+{
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "description": "TuGPT Desktop \u2014 secure Electron shell for the TuGPT web application (same backend, auth and conversations as web).",
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.1",
+    "typescript": "^5.4.5",
+    "vitest": "^4.1.10"
+  },
+  "main": "dist/main/main.js",
+  "name": "@tugpt/desktop-electron",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/bundle-preload.mjs && node scripts/bundle-renderer.mjs && node scripts/copy-assets.mjs",
+    "dist:linux": "pnpm build && electron-builder --linux zip AppImage",
+    "dist:win": "pnpm build && electron-builder --win nsis portable",
+    "pack": "pnpm build && electron-builder --dir",
+    "start": "pnpm build && electron .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
+  },
+  "version": "0.1.0"
+}

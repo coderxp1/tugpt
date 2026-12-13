@@ -1,0 +1,75 @@
+# TuGPT Desktop — packaging (electron-builder).
+#
+# Windows is the first delivery target (D5). Builds produced before D5
+# are UNSIGNED: no code-signing certificate has been purchased or
+# configured, and automatic updates stay disabled until signed update
+# verification exists. Do not add a publish provider or certificate
+# reference here without the owner's explicit approval.
+appId: pro.tugpt.desktop
+productName: TuGPT
+copyright: Copyright © 2026 Paul-Hartmann GmbH
+
+directories:
+  output: release
+  buildResources: assets
+
+files:
+  - dist/**
+  - package.json
+
+asar: true
+
+# D2 sign-in callback: the installed app owns the tugpt:// scheme so the
+# system browser can hand the one-time sign-in code back to the shell
+# after web sign-in completes (see src/shared/auth.ts). The scheme name
+# must stay in sync with DESKTOP_PROTOCOL in src/shared/auth.ts.
+protocols:
+  - name: TuGPT Desktop Sign-In
+    schemes:
+      - tugpt
+
+# Keep artifact names product-facing (the npm package name is scoped,
+# which would otherwise leak into file names).
+artifactName: TuGPT-${version}-${os}-${arch}.${ext}
+
+win:
+  target:
+    - nsis
+    - portable
+  executableName: TuGPT
+  icon: assets/icon.png
+  # signing intentionally unset — unsigned builds until D5 approval
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: TuGPT
+  # Distinct artifact names per target: with the shared artifactName
+  # pattern the NSIS installer and the portable exe collide on one
+  # filename and overwrite each other in the release directory
+  # (observed on the first combined build).
+  artifactName: TuGPT-Setup-${version}-${os}-${arch}.${ext}
+
+portable:
+  artifactName: TuGPT-Portable-${version}-${os}-${arch}.${ext}
+
+mac:
+  target:
+    - dmg
+    - zip
+  icon: assets/icon.png
+  category: public.app-category.productivity
+  # identity intentionally unset — no signing/notarization until the
+  # macOS build environment and credentials exist (D5)
+
+linux:
+  target:
+    - AppImage
+    - zip
+  executableName: TuGPT
+  icon: assets/icon.png
+  category: Utility
+
+# No publish block: auto-update is disabled in D1–D4 and may only be
+# enabled with signed update verification (D5 gate).
