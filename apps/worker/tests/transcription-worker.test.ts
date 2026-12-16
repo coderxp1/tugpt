@@ -330,6 +330,16 @@ describe('TranscriptionWorker — recording the submission', () => {
    * before it starts waiting, and that is the behaviour wanted: a handle we
    * could not store is work we cannot resume, so the honest move is to fail
    * loudly rather than wait for a result nobody can collect later.
+   *
+   * UPDATED FOR F4 (2026-12-15): this test originally expected the failure
+   * to back off for a queue retry. That retry is the defect F4 closes —
+   * the job carries no provider_job_reference (recording it is what just
+   * failed), so the redelivery would run submitFresh and bill a SECOND
+   * submission for the same voice note. The propagation guarantee above
+   * is unchanged (nothing completes, nothing waits); what changed is the
+   * disposition: the job now terminates as submission-uncertain, with the
+   * captured provider id in the marker, for manual reconciliation. The
+   * dedicated F4 group below pins the same case end to end.
    */
   it('propagates a failure to record it, rather than waiting anyway', async () => {
     const h = harness({
@@ -344,10 +354,13 @@ describe('TranscriptionWorker — recording the submission', () => {
 
     await process(h);
 
-    // The attempt failed, so nothing was completed. read_ct is 1, so it backs
-    // off rather than dead-lettering.
+    // The attempt failed, so nothing was completed — and it does NOT back
+    // off: a retry would resubmit and double-bill (see the note above).
     expect(rpcNames(h.client)).not.toContain('complete_transcription_job');
-    expect(rpcNames(h.client)).toContain('set_transcription_visibility');
+    expect(rpcNames(h.client)).not.toContain('set_transcription_visibility');
+    expect(rpcCall(h.client, 'archive_transcription_failed_job')!.p_provider_error_detail).toBe(
+      `submission_uncertain:SUBMISSION_RECORD_FAILED:${MOCK_PROVIDER_JOB_ID}`
+    );
   });
 });
 
@@ -811,5 +824,109 @@ describe('TranscriptionWorker — what reaches the logs', () => {
     }
 
     expect(lines.join('\n')).toContain(MOCK_JOB_ID);
+  });
+});
+
+// ===========================================================================
+// X: submission ambiguity (F4) — an ambiguous submit is never retried
+// ===========================================================================
+//
+// Gladia's submit has no idempotency key and no lookup by correlation, so
+// when the submit call fails without producing a provider reference, in a
+// way that cannot prove the provider refused the job, a queue retry is a
+// SECOND billed submission. These tests pin the rule: the job terminates
+// on the first attempt, under the submission_uncertain marker, for manual
+// reconciliation — and the two controls pin what did NOT change: an
+// upload-phase transient failure still backs off (nothing was submitted),
+// and a polling failure after the reference was recorded still backs off
+// (the retry resumes the recorded job and submits nothing).
+
+describe('TranscriptionWorker — submission ambiguity (F4)', () => {
+  it.each(['NETWORK_FAILURE', 'TIMEOUT', 'HTTP_408', 'HTTP_429', 'HTTP_5XX', 'MALFORMED_PROVIDER_RESPONSE'])(
+    'terminates a submit-phase %s on the FIRST attempt, marked submission_uncertain, and never retries',
+    async (category) => {
+      const h = harness({
+        transcribe: async () => {
+          throw new ProviderError('gladia', category as never, undefined, 'lost');
+        },
+      });
+      await process(h, { ...MOCK_QUEUE_MESSAGE, readCt: 1 });
+
+      const archive = rpcCall(h.client, 'archive_transcription_failed_job')!;
+      expect(archive.p_error_code).toBe('TRANSCRIPTION_SUBMISSION_UNCERTAIN');
+      expect(archive.p_provider_error_detail).toBe(`submission_uncertain:${category}`);
+      expect(rpcNames(h.client)).not.toContain('set_transcription_visibility');
+      expect(h.provider.transcribe).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('terminates even on the third attempt — the retry budget does not apply to an ambiguous submit', async () => {
+    const h = harness({
+      transcribe: async () => {
+        throw new ProviderError('gladia', 'NETWORK_FAILURE');
+      },
+    });
+    await process(h, { ...MOCK_QUEUE_MESSAGE, readCt: 3 });
+
+    expect(rpcCall(h.client, 'archive_transcription_failed_job')!.p_provider_error_detail).toBe(
+      'submission_uncertain:NETWORK_FAILURE'
+    );
+    expect(rpcNames(h.client)).not.toContain('set_transcription_visibility');
+  });
+
+  it('captures the provider reference when the provider accepted but recording the handle failed', async () => {
+    const h = harness({
+      rpc: {
+        record_transcription_submission: { error: { code: 'PGRST', message: 'db down' } },
+      },
+    });
+    await process(h, { ...MOCK_QUEUE_MESSAGE, readCt: 1 });
+
+    const archive = rpcCall(h.client, 'archive_transcription_failed_job')!;
+    expect(archive.p_provider_error_detail).toBe(
+      `submission_uncertain:SUBMISSION_RECORD_FAILED:${MOCK_PROVIDER_JOB_ID}`
+    );
+    expect(rpcNames(h.client)).not.toContain('set_transcription_visibility');
+  });
+
+  it('control: a definitive submit rejection (HTTP_400) archives WITHOUT the uncertain marker', async () => {
+    const h = harness({
+      transcribe: async () => {
+        throw new ProviderError('gladia', 'HTTP_400', 400, 'audio too short');
+      },
+    });
+    await process(h, { ...MOCK_QUEUE_MESSAGE, readCt: 1 });
+
+    const archive = rpcCall(h.client, 'archive_transcription_failed_job')!;
+    expect(archive.p_error_code).toBe('TRANSCRIPTION_PROVIDER_ERROR');
+    expect(archive.p_provider_error_detail).toBe('audio too short');
+  });
+
+  it('control: an upload-phase transient failure still backs off — nothing was submitted yet', async () => {
+    const h = harness({
+      uploadAudio: async () => {
+        throw new ProviderError('gladia', 'NETWORK_FAILURE');
+      },
+    });
+    await process(h, { ...MOCK_QUEUE_MESSAGE, readCt: 1 });
+
+    expect(rpcNames(h.client)).toContain('set_transcription_visibility');
+    expect(rpcNames(h.client)).not.toContain('archive_transcription_failed_job');
+    expect(h.provider.transcribe).not.toHaveBeenCalled();
+  });
+
+  it('control: a polling TIMEOUT after the reference was recorded still backs off to resume, not resubmit', async () => {
+    const h = harness({
+      transcribe: async (_audio: unknown, opts: Record<string, unknown>) => {
+        const onSubmitted = opts.onSubmitted as ((id: string) => Promise<void>) | undefined;
+        if (onSubmitted) await onSubmitted(MOCK_PROVIDER_JOB_ID);
+        throw new ProviderError('gladia', 'TIMEOUT', undefined, 'still processing');
+      },
+    });
+    await process(h, { ...MOCK_QUEUE_MESSAGE, readCt: 1 });
+
+    expect(rpcNames(h.client)).toContain('record_transcription_submission');
+    expect(rpcNames(h.client)).toContain('set_transcription_visibility');
+    expect(rpcNames(h.client)).not.toContain('archive_transcription_failed_job');
   });
 });

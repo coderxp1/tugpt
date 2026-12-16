@@ -11,7 +11,7 @@ import { runPlatformVideoJob, type PlatformMediaExecutorDeps } from '../src/plat
 import {
   HEYGEN_AVATAR_BINDING, HEYGEN_AVATAR_TOOLS, HEYGEN_VIDEO_BINDING, HEYGEN_VIDEO_TOOLS,
 } from '../src/platform-media-heygen-preset';
-import type { MediaJobRow } from '../src/platform-media-jobs';
+import type { MediaJobRow, MediaSubmissionAttempt } from '../src/platform-media-jobs';
 import type { PlatformMediaRepository } from '../src/platform-media-repo';
 
 const ORG = '00000000-0000-4000-8000-0000000000aa';
@@ -27,6 +27,7 @@ const jobRow: MediaJobRow = {
 };
 
 function makeDeps() {
+  let persistedAttempt: MediaSubmissionAttempt | null = null;
   const order: string[] = [];
   const calls: { tool: string; args: Record<string, unknown> }[] = [];
   const auditEvents: Record<string, unknown>[] = [];
@@ -63,9 +64,9 @@ function makeDeps() {
       },
     },
     jobs: {
-      getJob: async () => jobRow,
+      getJob: async () => ({ ...jobRow, submissionAttempt: persistedAttempt }),
       hasClaimablePlatformJob: async () => true,
-      beginSubmission: async () => { order.push('begin'); },
+      beginSubmission: async (_j: string, attempt: MediaSubmissionAttempt) => { order.push('begin'); persistedAttempt = { ...attempt, attemptNo: 1 }; },
       markSubmissionUncertain: async () => { order.push('uncertain'); },
       recordReconciliation: async () => { order.push('reconcile'); },
       resolveSubmissionUncertain: async () => { order.push('resolve'); },
@@ -146,6 +147,7 @@ describe('HeyGen avatar preset through the executor', () => {
         }
         : null),
     } as unknown as PlatformMediaRepository;
+    let persistedAttempt: MediaSubmissionAttempt | null = null;
     const deps: PlatformMediaExecutorDeps = {
       repo,
       caller: {
@@ -167,9 +169,9 @@ describe('HeyGen avatar preset through the executor', () => {
         },
       },
       jobs: {
-        getJob: async () => avatarJob,
+        getJob: async () => ({ ...avatarJob, submissionAttempt: persistedAttempt }),
         hasClaimablePlatformJob: async () => true,
-        beginSubmission: async () => { order.push('begin'); },
+        beginSubmission: async (_j: string, attempt: MediaSubmissionAttempt) => { order.push('begin'); persistedAttempt = { ...attempt, attemptNo: 1 }; },
       markSubmissionUncertain: async () => { order.push('uncertain'); },
       recordReconciliation: async () => { order.push('reconcile'); },
       resolveSubmissionUncertain: async () => { order.push('resolve'); },

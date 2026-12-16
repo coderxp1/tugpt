@@ -80,6 +80,11 @@ export function createMediaJobsPort(db: SupabaseClient): MediaJobsPort {
           endpointId: attempt.endpointId, toolName: attempt.toolName,
           capability: attempt.capability, args: attempt.args,
           ...(attempt.correlationId ? { correlationId: attempt.correlationId } : {}),
+          ...(attempt.submissionState ? { submissionState: attempt.submissionState } : {}),
+          ...(attempt.reconciliationPending !== undefined
+            ? { reconciliationPending: attempt.reconciliationPending }
+            : {}),
+          ...(attempt.idempotencyIdentity ? { idempotencyIdentity: attempt.idempotencyIdentity } : {}),
         },
       });
       if (error) throw new Error(`begin_media_submission failed: ${error.message}`);

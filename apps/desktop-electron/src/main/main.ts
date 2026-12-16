@@ -1,11 +1,16 @@
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import * as fs from "node:fs";
 import { resolveConfig, type DesktopConfig } from "./config";
+import type { BakedBuildConfig } from "../shared/buildFlavor";
 import { createIpcHandlers, registerIpcHandlers } from "./ipc";
 import { createAuthController, type AuthController } from "./auth";
+import { createRedemptionClient, type FetchResponseLike } from "./redemption";
 import { installDownloadHandler } from "./downloads";
+import { installApplicationMenu } from "./menu";
+import { APP_ID, APP_NAME, buildAboutMetadata } from "../shared/branding";
 import { decideNavigation } from "../shared/navigation";
 import { isPermissionAllowed } from "../shared/permissions";
 import { DESKTOP_PROTOCOL, findDeepLink } from "../shared/auth";
@@ -35,11 +40,21 @@ import { DESKTOP_PROTOCOL, findDeepLink } from "../shared/auth";
  *    path, D3 — see shared/permissions.ts)
  *  - downloads only from the app origin, always via the OS save dialog
  *  - sign-in (D2) happens in the SYSTEM browser; the shell receives a
- *    one-time code through the registered tugpt:// callback, validates
- *    it (state, freshness, single use) and hands it to the web app by
- *    navigation — the desktop layer never handles a token or password
+ *    one-time code through the registered tugpt:// callback (code +
+ *    state only), validates it (state, single use) and redeems it
+ *    from this process via a protected HTTPS POST whose body carries
+ *    the PKCE verifier — the verifier never appears in any URL,
+ *    navigation or log; the desktop layer never handles a token or
+ *    password
  *  - the only IPC surface is the typed preload bridge (see ipc.ts)
  */
+
+app.setName(APP_NAME);
+if (process.platform === "win32") {
+  // Stable Windows identity so notifications and taskbar grouping stay
+  // attached to TuGPT rather than to a generic Electron host.
+  app.setAppUserModelId(APP_ID);
+}
 
 const FALLBACK_PAGE = path.join(__dirname, "..", "renderer", "fallback.html");
 const FALLBACK_PATHNAME = pathToFileURL(FALLBACK_PAGE).pathname;
@@ -63,6 +78,38 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 let mainWindow: BrowserWindow | null = null;
 let auth: AuthController | null = null;
 
+/**
+ * Read the build flavor baked into the packaged package.json by
+ * electron-builder's extraMetadata (the `tugpt` key). Unpackaged runs
+ * have no such key and resolve to the dev flavor. Any read or parse
+ * failure resolves to no baked config — never a startup failure.
+ */
+function readBakedBuildConfig(): BakedBuildConfig {
+  try {
+    const raw = fs.readFileSync(path.join(app.getAppPath(), "package.json"), "utf8");
+    const pkg = JSON.parse(raw) as { tugpt?: BakedBuildConfig };
+    return pkg.tugpt ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Navigation log lines must never carry query values on auth paths.
+ * The redemption design keeps every secret out of URLs entirely
+ * (verifier in a POST body, code in the deep link only); this
+ * redaction stays as defense in depth for the auth routes.
+ */
+function redactedForLog(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl);
+    if (url.pathname.startsWith("/auth/")) return `${url.origin}${url.pathname}`;
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
 function focusMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -71,7 +118,7 @@ function focusMainWindow(): void {
 
 function handleDeepLink(rawUrl: string): void {
   focusMainWindow();
-  auth?.handleDeepLink(rawUrl);
+  void auth?.handleDeepLink(rawUrl);
 }
 
 function attachNavigationGuard(win: BrowserWindow, config: DesktopConfig): void {
@@ -82,7 +129,7 @@ function attachNavigationGuard(win: BrowserWindow, config: DesktopConfig): void 
     // Decision log: the shell's only navigation audit trail (no URLs with
     // credentials are ever loaded in-window; external URLs are the web
     // app's own outbound links).
-    console.log(`[tugpt-desktop] navigation ${decision.action}: ${rawUrl}`);
+    console.log(`[tugpt-desktop] navigation ${decision.action}: ${redactedForLog(rawUrl)}`);
     if (decision.action === "external") {
       void shell.openExternal(decision.url);
     }
@@ -120,7 +167,7 @@ function createWindow(config: DesktopConfig): BrowserWindow {
     height: 800,
     minWidth: 900,
     minHeight: 600,
-    title: "TuGPT",
+    title: APP_NAME,
     icon: path.join(__dirname, "..", "..", "assets", "icon.png"),
     autoHideMenuBar: true,
     webPreferences: {
@@ -201,8 +248,18 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
-    const config = resolveConfig(process.env);
+    const config = resolveConfig(process.env, readBakedBuildConfig());
     hardenSession(config);
+
+    // Addendum v2: the redemption POST is issued through the window
+    // session's own fetch, so the response's Set-Cookie lands in
+    // that session's cookie jar — a fetch outside the session would
+    // not persist the session cookie where the window can use it.
+    const redemption = createRedemptionClient({
+      appOrigin: config.appOrigin,
+      fetchFn: async (url, init) =>
+        (await session.defaultSession.fetch(url, init)) as unknown as FetchResponseLike,
+    });
 
     auth = createAuthController({
       config,
@@ -212,11 +269,39 @@ if (!gotSingleInstanceLock) {
           void mainWindow.loadURL(url);
         }
       },
+      postRedemption: (body) => redemption.redeem(body),
+      // Second, idempotent path: the session jar already received
+      // the cookie via session.fetch; explicitly setting any cookie
+      // the response also exposed keeps the transfer certain.
+      applySessionCookies: async (cookies) => {
+        for (const cookie of cookies) {
+          await session.defaultSession.cookies.set({
+            url: `${config.appOrigin}${cookie.path}`,
+            name: cookie.name,
+            value: cookie.value,
+            path: cookie.path,
+            secure: cookie.secure,
+            httpOnly: cookie.httpOnly,
+            expirationDate: cookie.expirationDate,
+            sameSite: cookie.sameSite,
+          });
+        }
+      },
       randomBytes: (n) => randomBytes(n),
+      sha256Base64Url: (input) =>
+        createHash("sha256").update(input, "utf8").digest("base64url"),
       log: (message) => console.log(`[tugpt-desktop] ${message}`),
     });
 
-    registerIpcHandlers(ipcMain, createIpcHandlers({ beginSignIn: auth.beginSignIn }));
+    app.setAboutPanelOptions(buildAboutMetadata(app.getVersion(), config.buildId));
+    registerIpcHandlers(
+      ipcMain,
+      createIpcHandlers({
+        beginSignIn: auth.beginSignIn,
+        onNotificationClick: focusMainWindow,
+      }),
+    );
+    installApplicationMenu(() => mainWindow);
     createWindow(config);
 
     // Cold start via deep link (Windows/Linux): the OS may have

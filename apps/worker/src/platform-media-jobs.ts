@@ -62,6 +62,28 @@ export interface MediaSubmissionAttempt {
    * before the hardening).
    */
   correlationId?: string;
+  /**
+   * F4 enforcement state (ChatGPT review ruling): the attempt is
+   * written with the reservation ALREADY transitioned to
+   * reconciliation-pending — `submissionState` is the state name and
+   * `reconciliationPending` its boolean form (both spellings are read
+   * back by the mapper). The stamp is part of the SAME durable write
+   * that records the submission intent (begin_media_submission): from
+   * that write on, the reservation can never be auto-released or
+   * treated as fresh work — it can only be recorded, reconciled, or
+   * explicitly resolved. A submission port must refuse to call the
+   * provider for an attempt that does not carry this stamp (see
+   * media-submission-lifecycle.ts, armSubmission).
+   */
+  submissionState?: 'reconciliation_pending';
+  reconciliationPending?: boolean;
+  /**
+   * The idempotency identity of this submission: the correlation
+   * identifier when the binding embeds one, otherwise
+   * `media-job:<jobId>:<attemptNo>` — one job row (one reservation)
+   * carries exactly one live submission identity per attempt.
+   */
+  idempotencyIdentity?: string;
   history?: MediaSubmissionAttempt[];
 }
 
@@ -263,6 +285,19 @@ export function submissionAttemptFromPersisted(raw: unknown): MediaSubmissionAtt
       }
       : {}),
     ...(typeof record.correlationId === 'string' ? { correlationId: record.correlationId } : {}),
+    ...(record.submission_state === 'reconciliation_pending' || record.submissionState === 'reconciliation_pending'
+      ? { submissionState: 'reconciliation_pending' as const }
+      : {}),
+    ...(typeof record.reconciliation_pending === 'boolean'
+      ? { reconciliationPending: record.reconciliation_pending }
+      : typeof record.reconciliationPending === 'boolean'
+        ? { reconciliationPending: record.reconciliationPending }
+        : {}),
+    ...(typeof record.idempotency_identity === 'string'
+      ? { idempotencyIdentity: record.idempotency_identity }
+      : typeof record.idempotencyIdentity === 'string'
+        ? { idempotencyIdentity: record.idempotencyIdentity }
+        : {}),
     ...(history !== undefined ? { history } : {}),
   };
 }
@@ -348,6 +383,11 @@ export function createPlatformMediaJobsPort(db: SupabaseClient): PlatformMediaJo
           endpointId: attempt.endpointId, toolName: attempt.toolName,
           capability: attempt.capability, args: attempt.args,
           ...(attempt.correlationId ? { correlationId: attempt.correlationId } : {}),
+          ...(attempt.submissionState ? { submissionState: attempt.submissionState } : {}),
+          ...(attempt.reconciliationPending !== undefined
+            ? { reconciliationPending: attempt.reconciliationPending }
+            : {}),
+          ...(attempt.idempotencyIdentity ? { idempotencyIdentity: attempt.idempotencyIdentity } : {}),
         },
       });
       if (error) return rpcFail(error);

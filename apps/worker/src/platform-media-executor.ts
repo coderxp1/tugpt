@@ -68,6 +68,21 @@
  * and payload paths are NOT hardcoded: they live in the operator's
  * capability binding config, set after discovery against the approved
  * snapshot.
+ *
+ * F4 (ChatGPT review ruling): the billable submit runs ONLY through
+ * the media submission lifecycle gate (media-submission-lifecycle.ts).
+ * The intent write (begin_media_submission) carries the
+ * reconciliation-pending transition in the same durable step, the
+ * arm is verified by re-reading the persisted attempt, and the
+ * provider call itself goes through the single-use submitOnce token.
+ * An AMBIGUOUS submit outcome — the call threw after it may have
+ * reached the provider, its success response could not be read, or
+ * it carried no identifiable result — is never terminally failed
+ * and never retried: it enters submission_uncertain and reconciles,
+ * exactly like an unrecorded external id. Only a DEFINITIVE
+ * pre-acceptance rejection (endpoint resolution failure, or the tool
+ * returning an error result) fails the job typed, because no
+ * submission can have been accepted on those paths.
  */
 import type { ToolOutput } from '@tugpt/connect-runtime';
 import type { PlatformMediaRepository } from './platform-media-repo.js';
@@ -77,6 +92,9 @@ import type { ScreeningOutcomeCode } from './media-screening.js';
 import {
   capabilityKeyOf, VIDEO_CAPABILITY_KEY, type MediaJobRow, type PlatformMediaJobsPort,
 } from './platform-media-jobs.js';
+import {
+  armSubmission, submitOnce, SubmissionLifecycleError,
+} from './media-submission-lifecycle.js';
 import { MediaProbeError, type Mp4Metadata } from './platform-media-probe.js';
 
 export interface VideoBindingConfig {
@@ -566,19 +584,28 @@ export async function runPlatformVideoJob(
       }
     }
 
-    // 3. Record the submission INTENT before the billable call. From
-    // this write on, any crash leaves a detectable attempt — the
-    // difference between "never submitted" and "unknown" is exactly
-    // this row. A failure here means the provider was never called:
-    // propagate and let the redelivery retry the whole run.
+    // 3. Record the submission INTENT and ARM the reservation before
+    // the billable call (F4 steps 3+4): armSubmission writes the
+    // attempt — rendered args, idempotency identity — stamped
+    // reconciliation-pending in the SAME durable step
+    // (begin_media_submission), then re-reads the job and refuses
+    // unless the persisted attempt carries the stamp and the armed
+    // identity. From this write on, any crash leaves a detectable,
+    // non-releasable attempt — the difference between "never
+    // submitted" and "unknown" is exactly this row. A failure here
+    // means the provider was never called: propagate and let the
+    // redelivery retry the whole run.
     //
     // The correlation identifier is rendered into the binding's
     // correlation argument FIRST, so the preserved attempt carries
     // the exact args the provider will store — reconciliation later
     // matches provider history against this token, and nothing else.
     // The token minted here carries a fresh CSPRNG nonce: it is
-    // recorded on the attempt by beginSubmission below, and only
-    // that recorded value is ever expected back from history.
+    // recorded on the attempt by the arm below, and only that
+    // recorded value is ever expected back from history. The
+    // attempt's idempotency identity IS the correlation identifier
+    // when the binding embeds one; otherwise it is the
+    // job-and-attempt identity the lifecycle gate derives.
     if (cfg.correlationArg) {
       vars.correlationId = correlationIdFor(
         job.id, nextAttemptNo(job), deps.correlationNonce?.() ?? newCorrelationNonce(),
@@ -591,28 +618,58 @@ export async function runPlatformVideoJob(
       );
       submitArgs[cfg.correlationArg] = rendered.value;
     }
-    await deps.jobs.beginSubmission(job.id, {
+    const armed = await armSubmission(deps.jobs, job.id, {
       endpointId: binding.endpointId, toolName: binding.toolName,
       capability: capabilityKey, args: submitArgs,
       ...(cfg.correlationArg ? { correlationId: vars.correlationId } : {}),
     });
 
-    // 4. Submit (the caller re-resolves endpoint/snapshot/token per call).
-    let submitPayload: Record<string, unknown>;
+    // 4. Submit exactly once, through the armed token (the caller
+    // re-resolves endpoint/snapshot/token per call). Outcome
+    // classification (F4 retry policy):
+    //   - endpoint RESOLUTION failure: the call never reached the
+    //     provider — definitive, fail typed.
+    //   - the tool returned an ERROR result: the provider/broker
+    //     rejected the call itself — definitive, fail typed.
+    //   - the call THREW, or its success response could not be
+    //     read, or it carried neither an external id nor a result
+    //     URL: the provider may have accepted a submission we
+    //     cannot name — AMBIGUOUS. Never retry, never
+    //     terminal-fail-and-forget: enter uncertain and reconcile.
+    let submitOut: ToolOutput;
     try {
-      const out = await deps.caller.callTool(binding.endpointId, binding.toolName, submitArgs);
-      submitPayload = parseToolJson(out);
+      submitOut = await submitOnce(armed, () => deps.caller.callTool(
+        binding.endpointId, binding.toolName, submitArgs,
+      ));
     } catch (e) {
       if (e instanceof PlatformResolveError) return fail(e.code, e.message);
-      if (e instanceof PlatformMediaError) return fail(e.code, e.message);
-      return fail('PLATFORM_SUBMIT_FAILED', e instanceof Error ? e.message : 'submit failed');
+      if (e instanceof SubmissionLifecycleError) throw e; // gate misuse: a bug, not a provider outcome
+      return enterUncertain(
+        deps, job,
+        `the provider submission call did not complete cleanly (${e instanceof Error ? e.message : 'unknown error'}); the provider may have accepted it`,
+      );
+    }
+    if (!submitOut.ok) {
+      return fail('PLATFORM_CALL_FAILED', `platform tool call failed (${submitOut.code})`);
+    }
+    let submitPayload: Record<string, unknown>;
+    try {
+      submitPayload = parseToolJson(submitOut);
+    } catch {
+      return enterUncertain(
+        deps, job,
+        'the provider answered the submission but its result could not be read; the submission may exist without a readable id',
+      );
     }
     const idValue = getPath(submitPayload, cfg.idPath ?? 'video_id') ?? getPath(submitPayload, 'id');
     if (typeof idValue !== 'string' || idValue === '') {
       // A synchronous tool may return the finished URL directly.
       const directUrl = getPath(submitPayload, cfg.resultUrlPath ?? 'video_url');
       if (typeof directUrl !== 'string' || directUrl === '') {
-        return fail('PLATFORM_RESULT_MALFORMED', 'the submit result carried no external id and no result URL');
+        return enterUncertain(
+          deps, job,
+          'the submit result carried no external id and no result URL; the provider may hold a submission we cannot identify',
+        );
       }
       // complete_media_job requires a recorded submission; an inline result
       // records the job's own id as the (non-pollable) submission handle.

@@ -12,9 +12,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /**
- * Usage is partly tracked: only usage written to the provider usage ledger is summed.
- * Chat, image generation and MCP tool use write no usage records yet, so the page says
- * so up front instead of letting an empty total read as "nothing used".
+ * This page sums only the provider usage ledger (org_usage_report: chat, agents,
+ * drafts, transcription, images). Media generation jobs and tool/integration calls
+ * are recorded in their own ledgers and surfaces, not in these totals, so the page
+ * says so up front instead of letting an empty total read as "nothing used".
+ * (Corrected 2026-12-15: chat IS metered via record_chat_usage — the previous
+ * "not tracked yet" copy predated the chat usage meter and understated coverage.)
  */
 export default async function AnalyticsPage() {
   const t = createTranslator(await getRequestLocale());
@@ -25,7 +28,7 @@ export default async function AnalyticsPage() {
         <div data-coverage="recorded"><h3>{t('usage.recorded')}</h3>
           <p>{t('usage.recordedBody')}</p></div>
         <div data-coverage="untracked"><h3>{t('usage.untracked')}</h3>
-          <ul><li>{t('usage.untracked.chat')}</li><li>{t('usage.untracked.images')}</li><li>{t('usage.untracked.mcp')}</li></ul>
+          <ul><li>{t('usage.untracked.media')}</li><li>{t('usage.untracked.mcp')}</li></ul>
           <p>{t('usage.untrackedNote')}</p></div>
       </div>
     </section>} />;

@@ -23,7 +23,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
-  ConnectToolRuntime, createBuiltInCalendarTools, createBuiltInMicrosoftTools,
+  ConnectToolRuntime, createBuiltInCalendarTools, createBuiltInGoogleTools, createBuiltInMicrosoftTools,
   type AccessTokenSource, type ApprovalChecker, type ConnectTool, type ConnectionRecord, type ToolAuditEvent,
 } from '@tugpt/connect-runtime';
 // Client only: the package root also exports the broker server and key ring.
@@ -53,7 +53,7 @@ export interface ChatToolContext {
  * loadChatToolRegistry() in ./mcp.ts, behind its gate.
  */
 export function registeredTools(): ConnectTool<never>[] {
-  return [...createBuiltInCalendarTools(), ...createBuiltInMicrosoftTools()];
+  return [...createBuiltInCalendarTools(), ...createBuiltInGoogleTools(), ...createBuiltInMicrosoftTools()];
 }
 
 /** Built-in lookup kept for callers that only deal with catalogue providers. */

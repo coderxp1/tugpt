@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  AUTH_STATE_TTL_MS,
   AuthFlow,
-  buildCallbackCompletionUrl,
+  buildRedemptionBody,
   buildSignInUrl,
+  buildWorkspaceUrl,
   findDeepLink,
   parseAuthCallback,
 } from "../src/shared/auth";
@@ -16,6 +16,8 @@ const callback = (state: string, code: string = CODE) =>
 
 // Deterministic "random" bytes so states are stable per test run.
 const fixedRandom = (n: number) => new Uint8Array(n).fill(7);
+// Fake SHA-256 for the PKCE challenge: deterministic and inspectable.
+const fakeSha256 = (input: string) => `digest<${input}>`;
 
 describe("parseAuthCallback", () => {
   it("accepts a well-formed callback", () => {
@@ -50,59 +52,94 @@ describe("parseAuthCallback", () => {
 
 describe("AuthFlow", () => {
   it("round-trips a state it issued", () => {
-    const flow = new AuthFlow(fixedRandom);
-    const state = flow.begin(1_000);
-    expect(flow.consume(callback(state), 2_000)).toEqual({ ok: true, code: CODE });
+    const flow = new AuthFlow(fixedRandom, fakeSha256);
+    const { state, codeVerifier } = flow.begin();
+    expect(flow.consume(callback(state))).toEqual({
+      ok: true,
+      code: CODE,
+      state,
+      codeVerifier,
+    });
   });
 
   it("rejects a callback with no sign-in in progress", () => {
-    const flow = new AuthFlow(fixedRandom);
-    expect(flow.consume(callback("anything"), 0).ok).toBe(false);
+    const flow = new AuthFlow(fixedRandom, fakeSha256);
+    expect(flow.consume(callback("anything")).ok).toBe(false);
   });
 
   it("rejects a state mismatch — and consumes the pending state doing so", () => {
-    const flow = new AuthFlow(fixedRandom);
-    flow.begin(0);
-    expect(flow.consume(callback("forged-state"), 1).ok).toBe(false);
+    const flow = new AuthFlow(fixedRandom, fakeSha256);
+    flow.begin();
+    expect(flow.consume(callback("forged-state")).ok).toBe(false);
     // The genuine callback arriving second must ALSO fail: single-use.
-    const state = new AuthFlow(fixedRandom).begin(0);
-    expect(flow.consume(callback(state), 2).ok).toBe(false);
+    const { state } = new AuthFlow(fixedRandom, fakeSha256).begin();
+    expect(flow.consume(callback(state)).ok).toBe(false);
   });
 
-  it("rejects an expired state", () => {
-    const flow = new AuthFlow(fixedRandom);
-    const state = flow.begin(0);
-    expect(flow.consume(callback(state), AUTH_STATE_TTL_MS + 1).ok).toBe(false);
+  it("does not pre-filter callbacks by age — the server enforces code expiry", () => {
+    // Agent 4 shell addendum: the code TTL runs from server-side
+    // issuance (after browser sign-in, which may take minutes), and
+    // the exchange handler burns the code on take either way. The
+    // shell forwards a state-matching callback regardless of how long
+    // the attempt has been pending; it keeps no clock for this.
+    const flow = new AuthFlow(fixedRandom, fakeSha256);
+    const { state, codeVerifier } = flow.begin();
+    expect(flow.consume(callback(state))).toEqual({
+      ok: true,
+      code: CODE,
+      state,
+      codeVerifier,
+    });
   });
 
   it("a new begin() invalidates the previous state", () => {
     let fill = 1;
-    const flow = new AuthFlow((n) => new Uint8Array(n).fill(fill));
-    const first = flow.begin(0);
+    const flow = new AuthFlow((n) => new Uint8Array(n).fill(fill), fakeSha256);
+    const first = flow.begin().state;
     fill = 2;
-    const second = flow.begin(0);
+    const second = flow.begin().state;
     expect(first).not.toBe(second);
-    expect(flow.consume(callback(first), 1).ok).toBe(false);
+    expect(flow.consume(callback(first)).ok).toBe(false);
   });
 
   it("an error callback consumes the pending state", () => {
-    const flow = new AuthFlow(fixedRandom);
-    const state = flow.begin(0);
-    const res = flow.consume("tugpt://auth/callback?error=access_denied", 1);
+    const flow = new AuthFlow(fixedRandom, fakeSha256);
+    const { state } = flow.begin();
+    const res = flow.consume("tugpt://auth/callback?error=access_denied");
     expect(res.ok).toBe(false);
-    expect(flow.consume(callback(state), 2).ok).toBe(false);
+    expect(flow.consume(callback(state)).ok).toBe(false);
   });
 });
 
 describe("URL builders", () => {
-  it("builds the sign-in URL on the app origin", () => {
-    const url = buildSignInUrl("http://127.0.0.1:3002/", "st");
-    expect(url).toBe("http://127.0.0.1:3002/auth/desktop?state=st");
+  it("builds the sign-in URL on the app origin, with the PKCE challenge", () => {
+    const url = buildSignInUrl("http://127.0.0.1:3002/", "st", "ch123");
+    expect(url).toBe(
+      "http://127.0.0.1:3002/auth/desktop?state=st&code_challenge=ch123&code_challenge_method=S256",
+    );
   });
 
-  it("builds the completion URL on the app origin", () => {
-    const url = buildCallbackCompletionUrl("https://staging.tugpt.pro/", CODE);
-    expect(url).toBe(`https://staging.tugpt.pro/auth/desktop-callback?code=${CODE}`);
+  it("builds the post-redemption Workspace URL carrying no values at all", () => {
+    const url = buildWorkspaceUrl("https://staging.tugpt.pro/");
+    expect(url).toBe("https://staging.tugpt.pro/workspace");
+    expect(url).not.toContain("?");
+  });
+
+  it("puts the verifier ONLY in the redemption body, never in a URL", () => {
+    const body = buildRedemptionBody(CODE, "st", "ver456");
+    expect(body).toEqual({ code: CODE, state: "st", code_verifier: "ver456" });
+    // Neither URL the shell ever constructs may contain the verifier.
+    expect(buildSignInUrl("http://127.0.0.1:3002/", "st", "ch123")).not.toContain("ver456");
+    expect(buildWorkspaceUrl("http://127.0.0.1:3002/")).not.toContain("ver456");
+  });
+
+  it("begin() derives the challenge from the verifier and keeps them distinct values", () => {
+    let fill = 0;
+    const flow = new AuthFlow((n) => new Uint8Array(n).fill(++fill), fakeSha256);
+    const begin = flow.begin();
+    expect(begin.codeVerifier).not.toBe(begin.state);
+    expect(begin.codeChallenge).toBe(`digest<${begin.codeVerifier}>`);
+    expect(begin.codeChallenge).not.toBe(begin.codeVerifier);
   });
 });
 
@@ -119,6 +156,8 @@ describe("createAuthController", () => {
     const opened: string[] = [];
     const loaded: string[] = [];
     const logs: string[] = [];
+    const redemptionBodies: unknown[] = [];
+    const appliedCookies: unknown[] = [];
     const controller = createAuthController({
       config: resolveConfig({ TUGPT_DESKTOP_APP_URL: "http://127.0.0.1:3002" }),
       openExternal: async (url) => {
@@ -127,11 +166,30 @@ describe("createAuthController", () => {
       loadInWindow: (url) => {
         loaded.push(url);
       },
+      postRedemption: async (body) => {
+        redemptionBodies.push(body);
+        return {
+          ok: true as const,
+          redirectPath: "/workspace",
+          cookies: [
+            {
+              name: "__Host-tugpt_session",
+              value: "session-value",
+              path: "/",
+              secure: true,
+              httpOnly: true,
+            },
+          ],
+        };
+      },
+      applySessionCookies: async (cookies) => {
+        appliedCookies.push(...cookies);
+      },
       randomBytes: fixedRandom,
-      now: () => 1_000,
+      sha256Base64Url: fakeSha256,
       log: (m) => logs.push(m),
     });
-    return { controller, opened, loaded, logs };
+    return { controller, opened, loaded, logs, redemptionBodies, appliedCookies };
   }
 
   it("beginSignIn opens the constructed sign-in URL in the system browser", async () => {
@@ -142,21 +200,58 @@ describe("createAuthController", () => {
     expect(controller.hasPending()).toBe(true);
   });
 
-  it("a valid callback completes sign-in by navigating the window — code never logged", async () => {
-    const { controller, opened, loaded, logs } = setup();
+  it("a valid callback redeems via POST body, applies cookies, then navigates to a bare Workspace URL", async () => {
+    const { controller, opened, loaded, logs, redemptionBodies, appliedCookies } = setup();
     await controller.beginSignIn();
     const state = new URL(opened[0]).searchParams.get("state")!;
-    controller.handleDeepLink(callback(state));
-    expect(loaded).toEqual([`http://127.0.0.1:3002/auth/desktop-callback?code=${CODE}`]);
+    await controller.handleDeepLink(callback(state));
+    // fixedRandom makes the verifier byte-equal to the state in this
+    // double; the shape is what is pinned. The verifier travels ONLY
+    // in the redemption body:
+    expect(redemptionBodies).toEqual([
+      { code: CODE, state, code_verifier: state },
+    ]);
+    expect(appliedCookies).toHaveLength(1);
+    // The window navigates to a URL with no code, state or verifier:
+    expect(loaded).toEqual(["http://127.0.0.1:3002/workspace"]);
+    expect(loaded[0]).not.toContain(CODE);
+    expect(loaded[0]).not.toContain(state);
     expect(logs.join("\n")).not.toContain(CODE);
     expect(logs.join("\n")).not.toContain(state);
     expect(controller.hasPending()).toBe(false);
   });
 
-  it("a forged callback navigates nowhere", async () => {
-    const { controller, loaded } = setup();
+  it("a forged callback triggers no redemption and navigates nowhere", async () => {
+    const { controller, loaded, redemptionBodies } = setup();
     await controller.beginSignIn();
-    controller.handleDeepLink(callback("forged-state-value"));
+    await controller.handleDeepLink(callback("forged-state-value"));
+    expect(redemptionBodies).toEqual([]);
+    expect(loaded).toEqual([]);
+  });
+
+  it("a failed redemption applies no cookies and navigates nowhere", async () => {
+    const opened: string[] = [];
+    const loaded: string[] = [];
+    const appliedCookies: unknown[] = [];
+    const controller = createAuthController({
+      config: resolveConfig({ TUGPT_DESKTOP_APP_URL: "http://127.0.0.1:3002" }),
+      openExternal: async (url) => {
+        opened.push(url);
+      },
+      loadInWindow: (url) => {
+        loaded.push(url);
+      },
+      postRedemption: async () => ({ ok: false as const, reason: "redemption rejected (401: verifier_mismatch)" }),
+      applySessionCookies: async (cookies) => {
+        appliedCookies.push(...cookies);
+      },
+      randomBytes: fixedRandom,
+      sha256Base64Url: fakeSha256,
+    });
+    await controller.beginSignIn();
+    const state = new URL(opened[0]).searchParams.get("state")!;
+    await controller.handleDeepLink(callback(state));
+    expect(appliedCookies).toEqual([]);
     expect(loaded).toEqual([]);
   });
 
@@ -167,7 +262,10 @@ describe("createAuthController", () => {
         throw new Error("no browser");
       },
       loadInWindow: () => undefined,
+      postRedemption: async () => ({ ok: false as const, reason: "unused" }),
+      applySessionCookies: async () => undefined,
       randomBytes: fixedRandom,
+      sha256Base64Url: fakeSha256,
     });
     expect(await controller.beginSignIn()).toBe(false);
     expect(controller.hasPending()).toBe(false);

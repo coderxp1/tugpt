@@ -50,7 +50,7 @@ SELECT lives_ok($$UPDATE public.chat_threads SET title='Week plan', updated_at=n
 SELECT ok(public.record_connect_tool_call('ea000000-0000-4000-8000-00000000000a','e7000000-0000-4000-8000-000000000001','calendar.find_availability','google',NULL,'requires_connection','CONNECT_NO_CONNECTION',3,repeat('a',64)) IS NOT NULL, 'member records a tool call'); -- 13
 SELECT is((SELECT actor_user_id FROM public.connect_tool_calls), 'e2222222-2222-4222-8222-222222222222'::uuid, 'actor is fixed to the caller'); -- 14
 SELECT throws_ok($$SELECT public.record_connect_tool_call('eb000000-0000-4000-8000-00000000000b',NULL,'calendar.find_availability','google',NULL,'failed',NULL,1,repeat('b',64))$$, '42501', NULL, 'cannot record into another organization'); -- 15
-SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google'), 'not_available', 'google is not available until rollout'); -- 16
+SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google' AND capability_key='calendar.find_availability'), 'not_available', 'google is not available until rollout'); -- 16 (capability-qualified: the provider now lists many capabilities, one row each)
 SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='microsoft' AND capability_key='calendar.find_availability'), 'not_available', 'microsoft is listed but not available'); -- 17 (capability-qualified: the provider now lists many capabilities, one row each)
 
 -- org owner A1: cannot read A2's chat, can read A2's audit, cannot post into A2's thread
@@ -74,20 +74,20 @@ INSERT INTO public.connected_accounts (id, organization_id, provider_key, owner_
  ('ec0000a1-0000-4000-8000-000000000001','ea000000-0000-4000-8000-00000000000a','google','user','e1111111-1111-4111-8111-111111111111','g-owner-a','connected',ARRAY['https://www.googleapis.com/auth/calendar.freebusy']);
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims','{"sub":"e2222222-2222-4222-8222-222222222222","role":"authenticated"}',true);
-SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google'), 'requires_connection', 'another user''s personal connection is not usable'); -- 25
+SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google' AND capability_key='calendar.find_availability'), 'requires_connection', 'another user''s personal connection is not usable'); -- 25
 SELECT throws_ok($$SELECT public.record_connect_tool_call('ea000000-0000-4000-8000-00000000000a',NULL,'calendar.find_availability','google','ec0000a1-0000-4000-8000-000000000001','succeeded',NULL,1,repeat('d',64))$$, '42501', NULL, 'cannot record use of another user''s connection'); -- 26
 SELECT set_config('request.jwt.claims','{"sub":"e1111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
-SELECT is((SELECT state || ':' || connection_id::text FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google'),
+SELECT is((SELECT state || ':' || connection_id::text FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google' AND capability_key='calendar.find_availability'),
   'connected:ec0000a1-0000-4000-8000-000000000001', 'own connection with the required scope is connected'); -- 27
 RESET ROLE;
 UPDATE public.connected_accounts SET scopes = '{}' WHERE id = 'ec0000a1-0000-4000-8000-000000000001';
 INSERT INTO public.organization_integration_policies (organization_id, allowed_provider_keys) VALUES ('ea000000-0000-4000-8000-00000000000a', ARRAY['microsoft']);
 SET LOCAL ROLE authenticated;
-SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google'), 'disabled_by_policy', 'organization policy disables the provider'); -- 28
+SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google' AND capability_key='calendar.find_availability'), 'disabled_by_policy', 'organization policy disables the provider'); -- 28
 RESET ROLE;
 DELETE FROM public.organization_integration_policies WHERE organization_id = 'ea000000-0000-4000-8000-00000000000a';
 SET LOCAL ROLE authenticated;
-SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google'), 'requires_connection', 'connection without the required scope does not count'); -- 29
+SELECT is((SELECT state FROM public.list_chat_capabilities('ea000000-0000-4000-8000-00000000000a') WHERE provider_key='google' AND capability_key='calendar.find_availability'), 'requires_connection', 'connection without the required scope does not count'); -- 29
 RESET ROLE;
 
 -- a removed member loses access to their own threads in that organization

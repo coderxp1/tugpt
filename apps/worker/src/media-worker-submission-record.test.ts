@@ -11,9 +11,14 @@ import { MediaWorker } from '../src/media-worker';
  *    own header: a worker that loses it "has no recovery except
  *    re-rendering"). An unchecked failure left the job silently
  *    resubmittable — a crash after a successful ComfyUI submit would
- *    double-render. The record now gets bounded retries and a
- *    persistent failure fails the job loudly; polling never starts
- *    with an unrecorded prompt_id.
+ *    double-render. The record now gets bounded retries; under the
+ *    F4 lifecycle a persistent failure moves the job to
+ *    submission_uncertain (ComfyUI may hold the render; it is never
+ *    stranded by a terminal archive and never resubmitted), and
+ *    polling never starts with an unrecorded prompt_id. The
+ *    submission itself is armed (intent + reconciliation-pending
+ *    stamp) before ComfyUI is called — see
+ *    media-worker-f4.test.ts for the crash-window suite.
  *
  *  - complete_media_job: an unchecked failure was reported to the
  *    caller as "delivered", which deleted the queue message and
@@ -68,6 +73,10 @@ function createMockClient(opts: {
   const failuresSeen = new Map<string, number>();
   const rpc = vi.fn(async (name: string, args: unknown) => {
     rpcCalls.push({ name, args });
+    // F4: the arm persists on the row, like begin_media_submission.
+    if (name === 'begin_media_submission' && opts.singleJobRow) {
+      opts.singleJobRow.submission_attempt = (args as { p_attempt?: unknown }).p_attempt ?? null;
+    }
     const spec = opts.rpcErrors?.[name];
     if (spec) {
       const seen = (failuresSeen.get(name) ?? 0) + 1;
@@ -123,7 +132,7 @@ const callsNamed = (
 ) => client.rpcCalls.filter((c) => c.name === name);
 
 describe('media-worker persistence boundaries', () => {
-  it('record_media_submission failing on every attempt: job fails loudly, polling never starts', async () => {
+  it('record_media_submission failing on every attempt: job enters submission_uncertain (F4), polling never starts', async () => {
     const adapter = createMockAdapter();
     const client = createMockClient({
       singleJobRow: makeJobRow({ status: 'queued', prompt_id: null }),
@@ -133,18 +142,19 @@ describe('media-worker persistence boundaries', () => {
 
     await worker.processJob(makeQueueMessage(), new AbortController().signal);
 
-    // One ComfyUI submission, three record attempts, no polling: the
-    // render is orphaned in ComfyUI but never delivered and never
-    // silently resubmittable.
+    // One armed ComfyUI submission, three record attempts, no
+    // polling: the render may exist in ComfyUI but is never
+    // delivered, never terminally archived (which would strand the
+    // possible charge), and never silently resubmittable — the job
+    // waits in submission_uncertain for explicit resolution.
+    expect(callsNamed(client, 'begin_media_submission')).toHaveLength(1);
     expect(adapter.submitPrompt).toHaveBeenCalledTimes(1);
     expect(callsNamed(client, 'record_media_submission')).toHaveLength(3);
     expect(adapter.pollHistory).not.toHaveBeenCalled();
-    const archiveCalls = callsNamed(client, 'archive_media_failed_job');
-    expect(archiveCalls).toHaveLength(1);
-    expect(archiveCalls[0].args).toMatchObject({
-      p_media_job_id: MOCK_JOB_ID,
-      p_error_code: 'MEDIA_INTERNAL_ERROR',
-    });
+    const uncertainCalls = callsNamed(client, 'mark_media_submission_uncertain');
+    expect(uncertainCalls).toHaveLength(1);
+    expect(uncertainCalls[0].args).toMatchObject({ p_job_id: MOCK_JOB_ID });
+    expect(callsNamed(client, 'archive_media_failed_job')).toHaveLength(0);
     expect(callsNamed(client, 'complete_media_job')).toHaveLength(0);
   });
 

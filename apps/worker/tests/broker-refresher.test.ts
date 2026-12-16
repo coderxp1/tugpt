@@ -13,7 +13,6 @@ import { GOOGLE_REVOKE_URL, GOOGLE_TOKEN_URL } from '@tugpt/appointments';
 import { encryptSecret, encodeBytea, type KeyRing } from '@tugpt/security';
 import { RefreshRejectedError } from '@tugpt/credential-broker';
 import {
-  MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL,
   MICROSOFT_TOKEN_URL,
   createTokenRefresher,
   createTokenRevoker,
@@ -248,51 +247,29 @@ describe('createTokenRevoker', () => {
     await expect(revokerWith(down.fetchFn).revoker('google', { refreshToken: 'r', accessToken: 'a' })).rejects.toThrow('did not complete');
   });
 
-  it('microsoft: mints a fresh access token, then calls revokeSignInSessions with it as a bearer', async () => {
-    const { calls, fetchFn } = scriptedFetch({
-      [MICROSOFT_TOKEN_URL]: { status: 200, body: { access_token: 'fresh-access', expires_in: 3600 } },
-      [MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL]: { status: 200, body: { value: true } },
-    });
+  // Wave 3 correction (2026-12-15): Microsoft has no per-app/per-token
+  // revocation an app can invoke for its own grant, and Graph
+  // revokeSignInSessions invalidates ALL of the user's refresh tokens
+  // and session cookies across every application — a TuGPT disconnect
+  // must never call it. The revoker reports 'unsupported' and the
+  // broker's local credential destruction stands alone. These tests pin
+  // that NO network call and NO credential load happen for microsoft,
+  // in either token shape: any regression that reintroduces an upstream
+  // Microsoft call fails here (the scripted fetch throws on any URL).
+  it('microsoft: unsupported with no credential load and no network call (refresh token stored)', async () => {
+    const { calls, fetchFn } = scriptedFetch({});
     const { revoker, loadClientCredentials } = revokerWith(fetchFn);
-    await expect(revoker('microsoft', { refreshToken: 'refresh-1', accessToken: 'stale-access' })).resolves.toBe('revoked');
-    expect(loadClientCredentials).toHaveBeenCalledWith('microsoft');
-    expect(calls).toHaveLength(2);
-    const mint = new URLSearchParams(calls[0]?.init.body);
-    expect(calls[0]?.url).toBe(MICROSOFT_TOKEN_URL);
-    expect(mint.get('grant_type')).toBe('refresh_token');
-    expect(mint.get('refresh_token')).toBe('refresh-1');
-    expect(calls[1]?.url).toBe(MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL);
-    expect(calls[1]?.init.headers.Authorization).toBe('Bearer fresh-access');
-    expect(calls[1]?.init.body).toBe('');
-  });
-
-  it('microsoft: invalid_grant on the mint means the grant was already withdrawn — already_revoked, no Graph call', async () => {
-    const { calls, fetchFn } = scriptedFetch({
-      [MICROSOFT_TOKEN_URL]: { status: 400, body: { error: 'invalid_grant' } },
-    });
-    const { revoker } = revokerWith(fetchFn);
-    await expect(revoker('microsoft', { refreshToken: 'dead-refresh', accessToken: 'stale' })).resolves.toBe('already_revoked');
-    expect(calls).toHaveLength(1);
-  });
-
-  it('microsoft: without a refresh token it uses the stored access token directly', async () => {
-    const { calls, fetchFn } = scriptedFetch({
-      [MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL]: { status: 200, body: { value: true } },
-    });
-    const { revoker, loadClientCredentials } = revokerWith(fetchFn);
-    await expect(revoker('microsoft', { refreshToken: null, accessToken: 'access-1' })).resolves.toBe('revoked');
+    await expect(revoker('microsoft', { refreshToken: 'refresh-1', accessToken: 'stale-access' })).resolves.toBe('unsupported');
     expect(loadClientCredentials).not.toHaveBeenCalled();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.init.headers.Authorization).toBe('Bearer access-1');
+    expect(calls).toHaveLength(0);
   });
 
-  it('microsoft: a Graph refusal throws so the failure is recorded', async () => {
-    const { fetchFn } = scriptedFetch({
-      [MICROSOFT_TOKEN_URL]: { status: 200, body: { access_token: 'fresh-access' } },
-      [MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL]: { status: 403, body: {} },
-    });
-    const { revoker } = revokerWith(fetchFn);
-    await expect(revoker('microsoft', { refreshToken: 'refresh-1', accessToken: 'stale' })).rejects.toThrow('refused');
+  it('microsoft: unsupported with no credential load and no network call (no refresh token)', async () => {
+    const { calls, fetchFn } = scriptedFetch({});
+    const { revoker, loadClientCredentials } = revokerWith(fetchFn);
+    await expect(revoker('microsoft', { refreshToken: null, accessToken: 'access-1' })).resolves.toBe('unsupported');
+    expect(loadClientCredentials).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
   });
 
   it('an unknown provider is unsupported with no credential load and no network call', async () => {

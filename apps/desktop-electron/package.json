@@ -1,9 +1,13 @@
 {
+  "author": {
+    "name": "Paul-Hartmann GmbH"
+  },
+  "homepage": "https://tugpt.pro",
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
-  "description": "TuGPT Desktop \u2014 secure Electron shell for the TuGPT web application (same backend, auth and conversations as web).",
+  "description": "TuGPT Desktop — secure Electron shell for the TuGPT web application (same backend, auth and conversations as web).",
   "devDependencies": {
     "@types/node": "^20",
     "@types/react": "^19",
@@ -26,5 +30,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
   },
-  "version": "0.1.0"
+  "version": "0.2.0",
+  "tugpt": {
+    "flavor": "staging",
+    "appUrl": "https://staging.tugpt.pro",
+    "buildId": "26c981db20fc+staging"
+  }
 }

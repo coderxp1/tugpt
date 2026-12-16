@@ -73,6 +73,7 @@ function harness(over: {
         provider: 'google',
         status: 'connected',
         grantedScopes: [],
+        externalAccountId: null,
       }),
     },
     policy: { isCapabilityEnabled: async () => true },

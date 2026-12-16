@@ -14,9 +14,7 @@ import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@tugpt/database';
 import { AuthService } from '@tugpt/auth';
 import { BrokerClient, completeMicrosoftConnectOAuth } from '@tugpt/connect-server';
-import { publicAppOrigin, settingsIntegrationsUrl } from '@/lib/google-integrations/redirect-uri';
-
-const CONNECT_CALLBACK_PATH = '/api/v1/connect/oauth/callback/microsoft';
+import { resolveMicrosoftConnectRedirectUri, settingsIntegrationsUrl } from '@/lib/google-integrations/redirect-uri';
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -53,7 +51,7 @@ export async function GET(request: Request) {
       key: Buffer.from(brokerKeyHex, 'hex'),
     });
 
-    const redirectUri = `${publicAppOrigin(request)}${CONNECT_CALLBACK_PATH}`;
+    const redirectUri = resolveMicrosoftConnectRedirectUri(request);
     await completeMicrosoftConnectOAuth({
       db: adminClient,
       broker,

@@ -45,6 +45,23 @@ function makeFakeClient(opts: {
     rpc: async (name: string, args: Record<string, unknown>) => {
       calls.push({ name, args });
       if (opts.failRpc === name) return { data: null, error: { code: 'XX000', message: 'db down' } };
+      // F4: mirror the real RPCs' persistence on the shared row —
+      // begin_media_submission writes the (stamped) attempt and
+      // record_media_submission writes the external id, so the port's
+      // reads (arm verification, resume routing) see them.
+      const targetRow = typeof args.p_job_id === 'string' ? jobRows[args.p_job_id] : undefined;
+      if (name === 'begin_media_submission' && targetRow) {
+        targetRow.submission_attempt = {
+          ...(args.p_attempt as Record<string, unknown>),
+          attempted_at: '2026-12-15T00:00:00.000Z', attempt_no: 1, authorized_resubmit: false,
+        };
+      }
+      if (name === 'record_media_submission' && targetRow) {
+        targetRow.prompt_id = args.p_prompt_id as string;
+      }
+      if (name === 'mark_media_submission_uncertain' && targetRow) {
+        targetRow.status = 'submission_uncertain';
+      }
       switch (name) {
         case 'is_feature_enabled':
           if (opts.flag === 'error') return { data: null, error: { code: 'XX000', message: 'db down' } };

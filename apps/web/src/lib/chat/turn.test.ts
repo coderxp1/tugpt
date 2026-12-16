@@ -62,6 +62,16 @@ describe('runTurn', () => {
     expect(events).toContainEqual({ type: 'tool_result', tool: tool.name, callId: 'a', ok: true, mediaJobId: 'job-1' });
   });
 
+  it('carries the media job kind on the tool result event', async () => {
+    let round = 0;
+    const p = ports({
+      async completeWithTools() { round++; return round === 1 ? { text: null, toolCalls: [call('a', {})] } : { text: null, toolCalls: [] }; },
+      async executeTool() { return { ok: true, content: '{"jobId":"job-2"}', mediaJobId: 'job-2', mediaJobKind: 'image' as const }; },
+    });
+    const { events } = await collect(runTurn({ messages: [{ role: 'user', content: 'make an image' }], tools: [tool] }, p));
+    expect(events).toContainEqual({ type: 'tool_result', tool: tool.name, callId: 'a', ok: true, mediaJobId: 'job-2', mediaJobKind: 'image' });
+  });
+
   it('stops offering tools after the round budget', async () => {
     let rounds = 0;
     const p = ports({ async completeWithTools() { rounds++; return { text: null, toolCalls: [call(`c${rounds}`, { n: rounds })] }; } });

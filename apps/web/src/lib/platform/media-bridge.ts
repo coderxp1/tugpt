@@ -28,6 +28,9 @@ import type { ToolOutput } from '@tugpt/connect-runtime';
 import type { PlatformRepository } from './platform-repo';
 import { PlatformResolveError } from './platform-resolver';
 import {
+  armSubmission, submitOnce, SubmissionLifecycleError,
+} from './media-submission-lifecycle';
+import {
   assertMediaPromptAllowed,
   mediaPromptFilterConfigFromEnv,
   MediaPromptBlockedError,
@@ -122,6 +125,18 @@ export interface MediaSubmissionAttempt {
   consumedAuthorization?: { by: string; at: string; note: string };
   /** The correlation identifier embedded in the submission (`tugpt:<jobId>:<attemptNo>:<nonce>`, CSPRNG nonce — unguessable); adoption requires it as the anchored suffix. */
   correlationId?: string;
+  /**
+   * F4 enforcement state (identical to the worker port): the attempt
+   * is written with the reservation ALREADY transitioned to
+   * reconciliation-pending, in the same durable write that records
+   * the intent. A submission port must refuse to call the provider
+   * for an attempt that does not carry this stamp (see
+   * media-submission-lifecycle.ts, armSubmission).
+   */
+  submissionState?: 'reconciliation_pending';
+  reconciliationPending?: boolean;
+  /** The idempotency identity of this submission (the correlation identifier when embedded, else `media-job:<jobId>:<attemptNo>`). */
+  idempotencyIdentity?: string;
   history?: MediaSubmissionAttempt[];
 }
 
@@ -283,6 +298,19 @@ export function submissionAttemptFromPersisted(raw: unknown): MediaSubmissionAtt
       }
       : {}),
     ...(typeof record.correlationId === 'string' ? { correlationId: record.correlationId } : {}),
+    ...(record.submission_state === 'reconciliation_pending' || record.submissionState === 'reconciliation_pending'
+      ? { submissionState: 'reconciliation_pending' as const }
+      : {}),
+    ...(typeof record.reconciliation_pending === 'boolean'
+      ? { reconciliationPending: record.reconciliation_pending }
+      : typeof record.reconciliationPending === 'boolean'
+        ? { reconciliationPending: record.reconciliationPending }
+        : {}),
+    ...(typeof record.idempotency_identity === 'string'
+      ? { idempotencyIdentity: record.idempotency_identity }
+      : typeof record.idempotencyIdentity === 'string'
+        ? { idempotencyIdentity: record.idempotencyIdentity }
+        : {}),
     ...(history !== undefined ? { history } : {}),
   };
 }
@@ -394,6 +422,11 @@ export function createMediaJobsPort(admin: TypedSupabaseClient): MediaJobsPort {
           endpointId: attempt.endpointId, toolName: attempt.toolName,
           capability: attempt.capability, args: attempt.args,
           ...(attempt.correlationId ? { correlationId: attempt.correlationId } : {}),
+          ...(attempt.submissionState ? { submissionState: attempt.submissionState } : {}),
+          ...(attempt.reconciliationPending !== undefined
+            ? { reconciliationPending: attempt.reconciliationPending }
+            : {}),
+          ...(attempt.idempotencyIdentity ? { idempotencyIdentity: attempt.idempotencyIdentity } : {}),
         },
       });
       if (error) return rpcFail(error);
@@ -836,12 +869,17 @@ export async function runPlatformVideoJob(
       }
     }
 
-    // Record the submission INTENT before the billable call. The
-    // correlation identifier is rendered into the binding's
-    // correlation argument FIRST, so the preserved attempt carries
-    // the exact args the provider will store. The token minted here
-    // carries a fresh CSPRNG nonce and is recorded on the attempt
-    // by beginSubmission below.
+    // Record the submission INTENT and ARM the reservation before
+    // the billable call (F4 steps 3+4, identical to the worker
+    // executor): armSubmission writes the attempt — rendered args,
+    // idempotency identity — stamped reconciliation-pending in the
+    // SAME durable step, then re-reads the job and refuses unless
+    // the persisted attempt carries the stamp and the armed
+    // identity. The correlation identifier is rendered into the
+    // binding's correlation argument FIRST, so the preserved
+    // attempt carries the exact args the provider will store. The
+    // token minted here carries a fresh CSPRNG nonce and is
+    // recorded on the attempt by the arm below.
     if (cfg.correlationArg) {
       vars.correlationId = correlationIdFor(
         job.id, nextAttemptNo(job), deps.correlationNonce?.() ?? newCorrelationNonce(),
@@ -854,27 +892,55 @@ export async function runPlatformVideoJob(
       );
       submitArgs[cfg.correlationArg] = rendered.value;
     }
-    await deps.jobs.beginSubmission(job.id, {
+    const armed = await armSubmission(deps.jobs, job.id, {
       endpointId: binding.endpointId, toolName: binding.toolName,
       capability: capabilityKey, args: submitArgs,
       ...(cfg.correlationArg ? { correlationId: vars.correlationId } : {}),
     });
 
-    let submitPayload: Record<string, unknown>;
+    // Submit exactly once, through the armed token. Outcome
+    // classification (F4 retry policy, identical to the worker
+    // executor): endpoint RESOLUTION failure and a tool ERROR
+    // result are definitive pre-acceptance rejections (fail typed);
+    // a THROWN call, an unreadable success response, or a result
+    // with neither an external id nor a result URL is AMBIGUOUS —
+    // the provider may hold a submission we cannot name — and
+    // enters submission_uncertain to reconcile, never a retry and
+    // never a terminal fail-and-forget.
+    let submitOut: ToolOutput;
     try {
-      const out = await deps.caller.callTool(binding.endpointId, binding.toolName, submitArgs);
-      submitPayload = parseToolJson(out);
+      submitOut = await submitOnce(armed, () => deps.caller.callTool(
+        binding.endpointId, binding.toolName, submitArgs,
+      ));
     } catch (e) {
       if (e instanceof PlatformResolveError) return fail(e.code, e.message);
-      if (e instanceof MediaBridgeError) return fail(e.code, e.message);
-      return fail('PLATFORM_SUBMIT_FAILED', e instanceof Error ? e.message : 'submit failed');
+      if (e instanceof SubmissionLifecycleError) throw e; // gate misuse: a bug, not a provider outcome
+      return enterUncertain(
+        deps, job,
+        `the provider submission call did not complete cleanly (${e instanceof Error ? e.message : 'unknown error'}); the provider may have accepted it`,
+      );
+    }
+    if (!submitOut.ok) {
+      return fail('PLATFORM_CALL_FAILED', `platform tool call failed (${submitOut.code})`);
+    }
+    let submitPayload: Record<string, unknown>;
+    try {
+      submitPayload = parseToolJson(submitOut);
+    } catch {
+      return enterUncertain(
+        deps, job,
+        'the provider answered the submission but its result could not be read; the submission may exist without a readable id',
+      );
     }
     const idValue = getPath(submitPayload, cfg.idPath ?? 'video_id') ?? getPath(submitPayload, 'id');
     if (typeof idValue !== 'string' || idValue === '') {
       // A synchronous tool may return the finished URL directly.
       const directUrl = getPath(submitPayload, cfg.resultUrlPath ?? 'video_url');
       if (typeof directUrl !== 'string' || directUrl === '') {
-        return fail('PLATFORM_RESULT_MALFORMED', 'the submit result carried no external id and no result URL');
+        return enterUncertain(
+          deps, job,
+          'the submit result carried no external id and no result URL; the provider may hold a submission we cannot identify',
+        );
       }
       // complete_media_job requires a recorded submission; an inline result
       // records the job's own id as the (non-pollable) submission handle.

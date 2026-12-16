@@ -46,12 +46,12 @@ export const DISCONNECT_PATH: Record<ConnectProvider, string> = {
 };
 
 /**
- * Start URL for ONE capability (M365 scope upgrade): the browser names a
+ * Start URL for ONE capability (scope upgrade): the browser names a
  * registry capability key, never a scope — the server resolves the scope
  * union from integration_provider_capabilities, so a tampered URL cannot
- * widen consent beyond what the catalogue declares. Only the Microsoft
- * start route accepts the parameter today; the catalogue renders these
- * per-capability actions for Microsoft rows only.
+ * widen consent beyond what the catalogue declares. Both start routes
+ * accept the parameter (Microsoft since the M365 expansion, Google since
+ * the capability-driven Google flow, wave 4).
  */
 export function capabilityStartUrl(provider: ConnectProvider, capabilityKey: string): string {
   return `${START_PATH[provider]}?capability=${encodeURIComponent(capabilityKey)}`;

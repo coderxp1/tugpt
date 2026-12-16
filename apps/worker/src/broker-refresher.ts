@@ -40,16 +40,22 @@ export const MICROSOFT_TOKEN_URL =
   'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 
 /**
- * Microsoft Graph sign-in session revocation. This is the only upstream
- * revocation surface the Microsoft identity platform offers for a user's
- * OAuth grant: it invalidates the user's refresh tokens. It needs a
- * valid access token, so the revoker mints one from the stored refresh
- * token first (the stored access token is routinely expired by the time
- * a disconnect happens). graph.microsoft.com is in the CP-2 egress
- * allowlist alongside the token endpoints.
+ * There is deliberately NO Microsoft revocation URL here (wave 3
+ * correction, 2026-12-15). The only session-revocation surface the
+ * Microsoft identity platform offers, Graph `revokeSignInSessions`,
+ * invalidates ALL of the user's refresh tokens — for every application
+ * they consented to, not just TuGPT — and their browser session cookies,
+ * by resetting the user's `signInSessionsValidFromDateTime` (Microsoft
+ * Learn, user: revokeSignInSessions). It is a lost/stolen-device
+ * containment action, not a per-app grant revocation, so disconnecting
+ * TuGPT must never call it. Microsoft offers an app no RFC 7009
+ * token-revocation endpoint and no per-token or per-app programmatic
+ * revocation an application can invoke for its own grant; the user can
+ * withdraw consent per app themselves in the Microsoft account / My Apps
+ * portal. The revoker therefore reports Microsoft as 'unsupported' and
+ * the broker's local credential destruction stands alone — see
+ * createTokenRevoker below.
  */
-export const MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL =
-  'https://graph.microsoft.com/v1.0/me/revokeSignInSessions';
 
 /** Platform-secret name for the Microsoft client, as in connect-server. */
 const MICROSOFT_CLIENT_SECRET_NAME = 'oauth_client';
@@ -223,11 +229,18 @@ async function jsonObject(response: BrokerFetchResponse): Promise<Record<string,
  *     oauth2.googleapis.com/revoke with the client credentials. A 400
  *     `invalid_token` means the token is already gone at Google, which
  *     is the goal state: 'already_revoked', not a failure.
- *   - Microsoft: no RFC 7009 endpoint exists for user grants. Mint a
- *     fresh access token from the stored refresh token, then POST
- *     /me/revokeSignInSessions on Graph, which invalidates the user's
- *     refresh tokens. `invalid_grant` on the mint means the grant was
- *     already withdrawn at Microsoft: 'already_revoked'.
+ *   - Microsoft: 'unsupported', with no credential load and no network
+ *     call. Microsoft has no per-app/per-token revocation an app can
+ *     invoke for its own grant (no RFC 7009 endpoint), and the one
+ *     session surface it does offer — Graph `revokeSignInSessions` —
+ *     invalidates ALL of the user's refresh tokens across every
+ *     application plus their browser session cookies, which is far
+ *     beyond a TuGPT disconnect (wave 3 correction, 2026-12-15; see the
+ *     note at MICROSOFT_TOKEN_URL). The broker destroys the credential
+ *     locally and the disconnect is complete from TuGPT's side; the
+ *     residual limitation is that the Microsoft grant itself remains
+ *     until the user withdraws consent in their Microsoft account /
+ *     My Apps portal, the token expires, or an admin removes the grant.
  *   - Any other provider has no upstream surface here: 'unsupported',
  *     with no credential load and no network call.
  *
@@ -272,35 +285,11 @@ export function createTokenRevoker(deps: {
     }
 
     if (provider === 'microsoft') {
-      let accessToken = tokenSet.accessToken;
-      if (tokenSet.refreshToken) {
-        const client = await deps.loadClientCredentials(provider);
-        const minted = await post(
-          MICROSOFT_TOKEN_URL,
-          form({
-            grant_type: 'refresh_token',
-            refresh_token: tokenSet.refreshToken,
-            client_id: client.clientId,
-            client_secret: client.clientSecret,
-          }),
-        );
-        const body = await jsonObject(minted);
-        if (minted.status !== 200) {
-          if (body !== null && body.error === 'invalid_grant') return 'already_revoked';
-          throw new Error(`the upstream revocation was refused (HTTP ${minted.status})`);
-        }
-        if (body === null || typeof body.access_token !== 'string' || body.access_token === '') {
-          throw new Error('the upstream revocation returned no access token');
-        }
-        accessToken = body.access_token;
-      }
-      const response = await post(MICROSOFT_REVOKE_SIGN_IN_SESSIONS_URL, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken}` },
-        body: '',
-      });
-      if (response.status === 200) return 'revoked';
-      throw new Error(`the upstream revocation was refused (HTTP ${response.status})`);
+      // Deliberately no upstream call — see the doc comment above. The
+      // local credential destruction in BrokerService.revoke is the
+      // whole disconnect for Microsoft; nothing here may mint a token
+      // or touch Graph on the disconnect path.
+      return 'unsupported';
     }
 
     return 'unsupported';

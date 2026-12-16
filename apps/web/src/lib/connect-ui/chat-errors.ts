@@ -76,23 +76,61 @@ export function toolLabel(tool: string, provider?: string | null, t: Translator 
  * output is not stored, so this is all a reloaded chat can know about the call. The
  * approved-call route adds an approved-call marker to a success it ran after
  * approval; the parser reports it so the card can say the call was approved.
- * A platform video submission's success line also carries the media job it
- * created (" (video job <uuid>)"); the parser reports it so the conversation
- * can render the job's card instead of the generic result block.
+ * A platform media submission's line also carries the media job it created,
+ * kind-aware: " (video job <uuid>)" or " (image job <uuid>)"; the parser
+ * reports the matching id field so the conversation can render the job's card
+ * instead of the generic result block. Lines written before the kind-aware
+ * contract (video-only suffix, or no suffix at all) parse exactly as before:
+ * the new imageJobId field is simply null for them.
  */
-export interface StoredToolResult { readonly provider: string | null; readonly ok: boolean; readonly code: string | null; readonly approved: boolean; readonly videoJobId: string | null }
+export interface StoredToolResult { readonly provider: string | null; readonly ok: boolean; readonly code: string | null; readonly approved: boolean; readonly videoJobId: string | null; readonly imageJobId: string | null }
 
-/** A platform video submission's stored line ends with the media job it created: " (video job <uuid>)". */
-const VIDEO_JOB_SUFFIX = / \(video job ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)$/i;
+/** The two media job kinds a stored line can reference. */
+export type StoredMediaJobKind = 'image' | 'video';
+
+/** The kind-aware suffix a stored line ends with when the call created a media job: " (<kind> job <uuid>)". */
+export function mediaJobSuffix(kind: StoredMediaJobKind, jobId: string): string {
+  return ` (${kind} job ${jobId})`;
+}
+
+export interface StoredToolLineInput {
+  readonly providerName?: string | null;
+  readonly ok: boolean;
+  readonly code?: string | null;
+  readonly approved?: boolean;
+  readonly mediaJobId?: string | null;
+  /** Kind of the created media job; absent means 'video' (the only kind early writers could produce). */
+  readonly mediaJobKind?: StoredMediaJobKind | null;
+}
+
+/**
+ * The ONE builder for a stored tool line, used by all three writers (messages
+ * route, approved-call route, agent-turn) so every writer emits the exact same
+ * format: "<Provider> responded[ (approved call)][ (<kind> job <uuid>)]" or
+ * "<Provider> failed: <CODE>[ (<kind> job <uuid>)]". parseStoredToolResult is
+ * its inverse.
+ */
+export function storedToolContent(input: StoredToolLineInput): string {
+  const provider = input.providerName ?? 'Integration';
+  const suffix = input.mediaJobId ? mediaJobSuffix(input.mediaJobKind ?? 'video', input.mediaJobId) : '';
+  if (!input.ok) return `${provider} failed: ${input.code ?? 'ERROR'}${suffix}`;
+  return `${provider} responded${input.approved ? ' (approved call)' : ''}${suffix}`;
+}
+
+const MEDIA_JOB_SUFFIX = / \((image|video) job ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)$/i;
 
 export function parseStoredToolResult(content: string, status: 'complete' | 'error' | 'stopped'): StoredToolResult {
   let videoJobId: string | null = null;
+  let imageJobId: string | null = null;
   let line = content;
-  const suffix = VIDEO_JOB_SUFFIX.exec(content);
-  if (suffix) { videoJobId = suffix[1]; line = content.slice(0, suffix.index); }
+  const suffix = MEDIA_JOB_SUFFIX.exec(content);
+  if (suffix) {
+    if (suffix[1].toLowerCase() === 'image') imageJobId = suffix[2]; else videoJobId = suffix[2];
+    line = content.slice(0, suffix.index);
+  }
   const failed = /^(.+?) failed: ([A-Z0-9_]+)$/.exec(line);
-  if (failed) return { provider: failed[1] === 'Integration' ? null : failed[1], ok: false, code: failed[2], approved: false, videoJobId };
+  if (failed) return { provider: failed[1] === 'Integration' ? null : failed[1], ok: false, code: failed[2], approved: false, videoJobId, imageJobId };
   const ok = /^(.+?) responded( \(approved call\))?$/.exec(line);
-  if (ok) return { provider: ok[1] === 'Integration' ? null : ok[1], ok: status !== 'error', code: null, approved: ok[2] !== undefined, videoJobId };
-  return { provider: null, ok: status === 'complete', code: null, approved: false, videoJobId };
+  if (ok) return { provider: ok[1] === 'Integration' ? null : ok[1], ok: status !== 'error', code: null, approved: ok[2] !== undefined, videoJobId, imageJobId };
+  return { provider: null, ok: status === 'complete', code: null, approved: false, videoJobId, imageJobId };
 }

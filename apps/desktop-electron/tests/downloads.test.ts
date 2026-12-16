@@ -6,12 +6,13 @@ import {
 } from "../src/main/downloads";
 import { resolveConfig } from "../src/main/config";
 
-function fakeItem(url: string, filename: string) {
+function fakeItem(url: string, filename: string, urlChain?: string[]) {
   const setSavePath = vi.fn<(path: string) => void>();
   const cancel = vi.fn<() => void>();
   const once = vi.fn<DownloadItemLike["once"]>();
   const item: DownloadItemLike = {
     getURL: () => url,
+    getURLChain: urlChain ? () => urlChain : undefined,
     getFilename: () => filename,
     setSavePath,
     cancel,
@@ -35,6 +36,19 @@ describe("sanitizeFilename", () => {
     expect(sanitizeFilename("re\u0007port.pdf")).toBe("report.pdf");
     expect(sanitizeFilename("")).toBe("download");
     expect(sanitizeFilename("poster.png")).toBe("poster.png");
+  });
+
+  it("neutralizes Windows device names, trailing dots and leading-dot names", () => {
+    expect(sanitizeFilename("CON.pdf")).toBe("_CON.pdf");
+    expect(sanitizeFilename("nul")).toBe("_nul");
+    expect(sanitizeFilename("report.pdf...")).toBe("report.pdf");
+    expect(sanitizeFilename(".env")).toBe("_.env");
+  });
+
+  it("caps long names while preserving a short extension", () => {
+    const result = sanitizeFilename(`${"a".repeat(240)}.pdf`);
+    expect(result).toHaveLength(180);
+    expect(result.endsWith(".pdf")).toBe(true);
   });
 });
 
@@ -60,6 +74,30 @@ describe("handleWillDownload", () => {
     handleWillDownload(item, d);
     expect(d.showSaveDialog).toHaveBeenCalledWith("/home/user/Downloads/poster.png");
     expect(setSavePath).toHaveBeenCalledWith("/home/user/Pictures/poster.png");
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels when any redirect in the URL chain leaves the app origin", () => {
+    const { item, setSavePath, cancel } = fakeItem(
+      "http://127.0.0.1:3002/api/files/abc",
+      "poster.png",
+      ["http://127.0.0.1:3002/api/files/abc", "https://evil.example.com/poster.png"],
+    );
+    const d = deps("/home/user/Downloads/poster.png");
+    handleWillDownload(item, d);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(setSavePath).not.toHaveBeenCalled();
+    expect(d.showSaveDialog).not.toHaveBeenCalled();
+  });
+
+  it("allows a redirect chain that stays on the app origin", () => {
+    const { item, setSavePath, cancel } = fakeItem(
+      "http://127.0.0.1:3002/api/files/abc",
+      "poster.png",
+      ["http://127.0.0.1:3002/start", "http://127.0.0.1:3002/api/files/abc"],
+    );
+    handleWillDownload(item, deps("/home/user/Downloads/poster.png"));
+    expect(setSavePath).toHaveBeenCalledWith("/home/user/Downloads/poster.png");
     expect(cancel).not.toHaveBeenCalled();
   });
 

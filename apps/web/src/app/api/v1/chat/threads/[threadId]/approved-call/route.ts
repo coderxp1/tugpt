@@ -30,6 +30,7 @@ import { CAPABILITY_FIELDS, configuredModels, endpointFor, findModel, requestedC
 import { ModelCallError, streamCompletion, type WireMessage, turnDeadline } from '@/lib/chat/openai-compatible';
 import { runApprovedCall, systemPrompt, type ToolExecution, type TurnEvent } from '@/lib/chat/turn';
 import { toolResultFromContent } from '@/lib/chat/tool-result';
+import { storedToolContent } from '@/lib/connect-ui/chat-errors';
 import { buildChatToolset, toolAvailable } from '@/lib/chat/connect';
 import { loadChatToolRegistry, MCP_PROVIDER } from '@/lib/chat/mcp';
 import { argumentsSha256, MAX_ARGUMENT_BYTES } from '@/lib/chat/approval.server';
@@ -139,7 +140,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
             const cap = toolset.describe(ev.tool);
             const savedTool = await appendServerMessage(control, {
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool',
-              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded (approved call)` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              content: storedToolContent({ providerName: cap?.providerName, ok: ev.ok, code: ev.code, approved: true, mediaJobId: ev.mediaJobId, mediaJobKind: ev.mediaJobKind }),
               toolResult: executions.has(ev.callId) ? toolResultFromContent(executions.get(ev.callId)!.content, { ok: ev.ok, code: ev.code }) : undefined,
               status: ev.ok ? 'complete' : 'error',
             }, ctx.db).catch(() => undefined);

@@ -269,15 +269,28 @@ describe('media-worker customer cancellation', () => {
    */
   function createCancelClient(nextRow: () => Record<string, unknown>) {
     const rpcCalls: Array<{ name: string; args: unknown }> = [];
+    // F4: like the real begin_media_submission, the arm persists — later
+    // row reads carry the attempt the arm wrote (the row factory itself
+    // is stateless, so the client holds it).
+    let persistedAttempt: unknown = null;
     const rpc = vi.fn(async (name: string, args: unknown) => {
       rpcCalls.push({ name, args });
+      if (name === 'begin_media_submission') {
+        persistedAttempt = (args as { p_attempt?: unknown }).p_attempt ?? null;
+      }
       return { data: null, error: null };
     });
     const qb = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       not: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn(async () => ({ data: nextRow(), error: null })),
+      maybeSingle: vi.fn(async () => {
+        const row = nextRow() as { submission_attempt?: unknown };
+        return {
+          data: { ...row, submission_attempt: row.submission_attempt ?? persistedAttempt },
+          error: null,
+        };
+      }),
       then: vi.fn((resolve: (v: unknown) => void) =>
         resolve({ data: [], error: null })
       ) as never,

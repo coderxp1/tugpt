@@ -52,6 +52,10 @@ function createMockClient(jobRow: Record<string, unknown>): MockClient {
   const rpcCalls: MockClient['rpcCalls'] = [];
   const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
     rpcCalls.push({ name, args });
+    // F4: the arm persists on the row, like begin_media_submission.
+    if (name === 'begin_media_submission') {
+      jobRow.submission_attempt = (args as { p_attempt?: unknown }).p_attempt ?? null;
+    }
     return { data: null, error: null };
   });
 

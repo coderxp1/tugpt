@@ -240,3 +240,7 @@
 @media(prefers-reduced-motion:reduce){.videoSpinner{animation:none}}
 .videoRetry{justify-self:start;border:1px solid #c9c9bf;border-radius:8px;background:#fff;padding:4px 10px;font-size:12px;cursor:pointer}
 .videoRetry:hover{background:#f2f0e6}
+/* Image generation card in a conversation + media download action (both cards) */
+.imageFrame{display:block;max-width:min(480px,100%);max-height:320px;width:auto;height:auto;border-radius:8px;background:#f6f5f0}
+.mediaDownload{justify-self:start;border:1px solid #c9c9bf;border-radius:8px;background:#fff;padding:4px 10px;font-size:12px;color:#171715;text-decoration:none;cursor:pointer}
+.mediaDownload:hover{background:#f2f0e6}

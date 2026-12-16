@@ -161,15 +161,31 @@ describe('platform media recovery — exactly one billable submission', () => {
     expect(w.completed).toBe(true);
   });
 
-  it('crash before the submission is acknowledged (submit call never returns): terminal typed failure, no silent resubmit path', async () => {
+  it('crash before the submission is acknowledged (submit call never returns): AMBIGUOUS under F4 — uncertain, never terminally failed, never resubmitted', async () => {
+    // F4 supersedes the previous expectation (terminal
+    // PLATFORM_SUBMIT_FAILED): a submit call that throws may have
+    // reached the provider, so the charge — if any — must stay
+    // attributable. The job enters submission_uncertain (message
+    // settled by the mark RPC, not archived as a failure) and every
+    // later run reconciles instead of submitting.
     const w = makeWorld();
     const deps = depsOf(w);
     deps.caller.callTool = async () => { w.submits += 1; throw new Error('connection refused'); };
     const res = await runPlatformVideoJob(deps, rowOf(w));
-    expect(res).toEqual({ outcome: 'failed', errorCode: 'PLATFORM_SUBMIT_FAILED' });
+    expect(res).toEqual({ outcome: 'uncertain', messageSettled: true });
     expect(w.submits).toBe(1);
     expect(w.promptId).toBeNull();
-    expect(w.archived).toEqual(['PLATFORM_SUBMIT_FAILED']); // terminal: the queue message is archived, not redelivered
+    expect(w.archived).toEqual([]); // NOT archived as failed: the submission may exist
+    expect(w.status).toBe('submission_uncertain');
+    // The armed attempt carries the F4 stamp and identity.
+    expect(w.attempt?.submissionState).toBe('reconciliation_pending');
+    expect(w.attempt?.reconciliationPending).toBe(true);
+    expect(w.attempt?.idempotencyIdentity).toBeTruthy();
+
+    // Restart replay: reconciliation only, still exactly one submit.
+    const res2 = await runPlatformVideoJob(depsOf(w), rowOf(w));
+    expect(res2.outcome).toBe('uncertain');
+    expect(w.submits).toBe(1);
   });
 
   it('progress recorded before the crash survives into the resumed run (monotonic surface state)', async () => {

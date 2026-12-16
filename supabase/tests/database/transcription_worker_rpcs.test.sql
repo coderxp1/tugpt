@@ -168,6 +168,15 @@ SELECT is(
 SELECT pg_temp.only((SELECT pgmq_msg_id FROM public.transcription_jobs
                      WHERE id = (SELECT id FROM _f_job)));
 
+-- QA8-F1: lease assertions in this file are anchored to a clock_timestamp()
+-- captured immediately before the call under test, never to pg_catalog.now().
+-- now() is the transaction-start timestamp and this file runs in one
+-- transaction, so a now()-anchored window silently charges every preceding
+-- assertion's wall-clock time against the lease tolerance (V2's 40-50 window
+-- gave the whole file a 5-second budget and failed under load with the
+-- application behaving correctly). The windows themselves are unchanged.
+CREATE TEMP TABLE _r_t0 AS SELECT pg_catalog.clock_timestamp() AS t;
+
 CREATE TEMP TABLE _r_claim1 AS
 SELECT msg_id, read_ct, payload, vt FROM public.read_transcription_jobs(120, 1) LIMIT 1;
 
@@ -181,7 +190,7 @@ SELECT is(
 -- waits on Gladia for up to 300s, and a lease that expires mid-wait hands the
 -- same job to a second worker while the first is still legitimately waiting.
 SELECT ok(
-  (SELECT EXTRACT(EPOCH FROM (vt - pg_catalog.now())) BETWEEN 110 AND 125
+  (SELECT EXTRACT(EPOCH FROM (vt - (SELECT t FROM _r_t0))) BETWEEN 110 AND 125
    FROM _r_claim1),
   'R2: the lease reflects the requested visibility timeout'
 );
@@ -195,10 +204,12 @@ CREATE TEMP TABLE _r_dflt_job AS SELECT pg_temp.deliver_audio('wamid.tw001d') AS
 SELECT pg_temp.only((SELECT pgmq_msg_id FROM public.transcription_jobs
                      WHERE id = (SELECT id FROM _r_dflt_job)));
 
+CREATE TEMP TABLE _r_dflt_t0 AS SELECT pg_catalog.clock_timestamp() AS t;
+
 CREATE TEMP TABLE _r_dflt AS SELECT vt FROM public.read_transcription_jobs() LIMIT 1;
 
 SELECT ok(
-  (SELECT EXTRACT(EPOCH FROM (vt - pg_catalog.now())) BETWEEN 110 AND 125 FROM _r_dflt),
+  (SELECT EXTRACT(EPOCH FROM (vt - (SELECT t FROM _r_dflt_t0))) BETWEEN 110 AND 125 FROM _r_dflt),
   'R2b: called with no arguments, the lease is the 120s the cost argument asks for'
 );
 
@@ -835,6 +846,8 @@ CREATE TEMP TABLE _v_job AS SELECT pg_temp.deliver_audio('wamid.tw007') AS id;
 CREATE TEMP TABLE _v_msg AS
 SELECT pgmq_msg_id AS msg_id FROM public.transcription_jobs WHERE id = (SELECT id FROM _v_job);
 
+CREATE TEMP TABLE _v_t0 AS SELECT pg_catalog.clock_timestamp() AS t;
+
 SELECT is(
   (SELECT public.set_transcription_visibility((SELECT msg_id FROM _v_msg), 45)),
   true,
@@ -842,7 +855,7 @@ SELECT is(
 );
 
 SELECT ok(
-  (SELECT EXTRACT(EPOCH FROM (vt - pg_catalog.now())) BETWEEN 40 AND 50
+  (SELECT EXTRACT(EPOCH FROM (vt - (SELECT t FROM _v_t0))) BETWEEN 40 AND 50
    FROM pgmq.q_transcription WHERE msg_id = (SELECT msg_id FROM _v_msg)),
   'V2: by the requested number of seconds'
 );

@@ -38,7 +38,7 @@ describe('DashboardFrame navigation', () => {
 
   it('groups entries in labelled sections', () => {
     render(<DashboardFrame email="anna@example.test" features={ALL_ON}><p>x</p></DashboardFrame>);
-    expect(within(screen.getByRole('navigation', { name: 'Workspace' })).getAllByRole('link').map((a) => a.textContent)).toEqual(['Chat', 'Library', 'Approvals', 'Images', 'Agents']);
+    expect(within(screen.getByRole('navigation', { name: 'Workspace' })).getAllByRole('link').map((a) => a.textContent)).toEqual(['Chat', 'Library', 'Approvals', 'Images', 'Media Studio', 'Agents']);
     expect(within(screen.getByRole('navigation', { name: 'Your organization' })).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/dashboard/connect', '/dashboard/settings', '/dashboard/analytics']);
     expect(within(screen.getByRole('navigation', { name: 'Customer messaging' })).getAllByRole('link')).toHaveLength(5);
     expect(within(screen.getByRole('navigation', { name: 'Customer messaging' })).getAllByRole('link').map((a) => a.getAttribute('href'))).toContain('/dashboard/crm');

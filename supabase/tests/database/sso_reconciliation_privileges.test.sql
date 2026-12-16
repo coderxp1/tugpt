@@ -87,7 +87,53 @@ SELECT ok(NOT has_table_privilege('anon','sso.rate_limits','SELECT,INSERT,UPDATE
 SELECT ok(NOT has_table_privilege('authenticated','sso.rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: authenticated rate_limits');
 SELECT ok(NOT has_table_privilege('service_role','sso.rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: service_role rate_limits');
 SELECT ok(NOT has_table_privilege('sso_control','sso.rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: sso_control rate_limits');
-SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sso'),12,'no unreviewed SSO overloads');
+-- Census updated 12 -> 18 by migration 20261129000038 (desktop auth code
+-- store), whose six functions are reviewed explicitly below: desktop_auth_begin,
+-- desktop_auth_take_pending, desktop_auth_issue_code, desktop_auth_take_code,
+-- desktop_auth_create_session, desktop_auth_cleanup_expired. Census updated
+-- 18 -> 19 by migration 20261129000044 (desktop auth atomic redeem), whose
+-- function desktop_auth_redeem_code is reviewed explicitly below. The census
+-- is the review registry: any further SSO function must arrive with its own
+-- review block and a census update in the same change.
+SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sso'),19,'no unreviewed SSO overloads');
+SELECT ok((SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='sso.desktop_pending'::regclass),'forced RLS: desktop_pending');
+SELECT ok(NOT has_table_privilege('anon','sso.desktop_pending','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: anon desktop_pending');
+SELECT ok(NOT has_table_privilege('authenticated','sso.desktop_pending','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: authenticated desktop_pending');
+SELECT ok(NOT has_table_privilege('service_role','sso.desktop_pending','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: service_role desktop_pending');
+SELECT ok(NOT has_table_privilege('sso_control','sso.desktop_pending','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: sso_control desktop_pending');
+SELECT ok((SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='sso.desktop_codes'::regclass),'forced RLS: desktop_codes');
+SELECT ok(NOT has_table_privilege('anon','sso.desktop_codes','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: anon desktop_codes');
+SELECT ok(NOT has_table_privilege('authenticated','sso.desktop_codes','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: authenticated desktop_codes');
+SELECT ok(NOT has_table_privilege('service_role','sso.desktop_codes','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: service_role desktop_codes');
+SELECT ok(NOT has_table_privilege('sso_control','sso.desktop_codes','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: sso_control desktop_codes');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_begin(text,text,timestamptz)','EXECUTE'),'reviewed execute: sso_control desktop_auth_begin');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_begin(text,text,timestamptz)','EXECUTE'),'no execute: anon desktop_auth_begin');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_begin(text,text,timestamptz)','EXECUTE'),'no execute: authenticated desktop_auth_begin');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_begin(text,text,timestamptz)','EXECUTE'),'no execute: service_role desktop_auth_begin');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_take_pending(text)','EXECUTE'),'reviewed execute: sso_control desktop_auth_take_pending');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_take_pending(text)','EXECUTE'),'no execute: anon desktop_auth_take_pending');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_take_pending(text)','EXECUTE'),'no execute: authenticated desktop_auth_take_pending');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_take_pending(text)','EXECUTE'),'no execute: service_role desktop_auth_take_pending');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_issue_code(text,text,text,uuid,uuid,timestamptz,timestamptz)','EXECUTE'),'reviewed execute: sso_control desktop_auth_issue_code');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_issue_code(text,text,text,uuid,uuid,timestamptz,timestamptz)','EXECUTE'),'no execute: anon desktop_auth_issue_code');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_issue_code(text,text,text,uuid,uuid,timestamptz,timestamptz)','EXECUTE'),'no execute: authenticated desktop_auth_issue_code');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_issue_code(text,text,text,uuid,uuid,timestamptz,timestamptz)','EXECUTE'),'no execute: service_role desktop_auth_issue_code');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_take_code(text)','EXECUTE'),'reviewed execute: sso_control desktop_auth_take_code');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_take_code(text)','EXECUTE'),'no execute: anon desktop_auth_take_code');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_take_code(text)','EXECUTE'),'no execute: authenticated desktop_auth_take_code');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_take_code(text)','EXECUTE'),'no execute: service_role desktop_auth_take_code');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_create_session(uuid,uuid,text,timestamptz)','EXECUTE'),'reviewed execute: sso_control desktop_auth_create_session');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_create_session(uuid,uuid,text,timestamptz)','EXECUTE'),'no execute: anon desktop_auth_create_session');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_create_session(uuid,uuid,text,timestamptz)','EXECUTE'),'no execute: authenticated desktop_auth_create_session');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_create_session(uuid,uuid,text,timestamptz)','EXECUTE'),'no execute: service_role desktop_auth_create_session');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_cleanup_expired()','EXECUTE'),'reviewed execute: sso_control desktop_auth_cleanup_expired');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_cleanup_expired()','EXECUTE'),'no execute: anon desktop_auth_cleanup_expired');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_cleanup_expired()','EXECUTE'),'no execute: authenticated desktop_auth_cleanup_expired');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_cleanup_expired()','EXECUTE'),'no execute: service_role desktop_auth_cleanup_expired');
+SELECT ok(has_function_privilege('sso_control','sso.desktop_auth_redeem_code(text,text,text,text)','EXECUTE'),'reviewed execute: sso_control desktop_auth_redeem_code');
+SELECT ok(NOT has_function_privilege('anon','sso.desktop_auth_redeem_code(text,text,text,text)','EXECUTE'),'no execute: anon desktop_auth_redeem_code');
+SELECT ok(NOT has_function_privilege('authenticated','sso.desktop_auth_redeem_code(text,text,text,text)','EXECUTE'),'no execute: authenticated desktop_auth_redeem_code');
+SELECT ok(NOT has_function_privilege('service_role','sso.desktop_auth_redeem_code(text,text,text,text)','EXECUTE'),'no execute: service_role desktop_auth_redeem_code');
 SELECT ok(NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sso' AND (NOT p.prosecdef OR NOT ('search_path=pg_catalog'=ANY(p.proconfig)))),'all SSO definers use pg_catalog');
 SELECT ok(NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('anon','authenticated','sso_control') AND (rolsuper OR rolbypassrls)),'request roles cannot bypass RLS');
 SELECT ok(NOT has_schema_privilege('authenticated','sso','CREATE'),'no authenticated schema CREATE');

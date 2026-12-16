@@ -26,6 +26,7 @@ import { completeWithTools, ModelCallError, streamCompletion, type ParsedToolCal
 import { pendingApproval } from '@/lib/chat/approval.server';
 import { runTurn, systemPrompt, type ToolExecution, type TurnEvent } from '@/lib/chat/turn';
 import { toolResultFromContent } from '@/lib/chat/tool-result';
+import { storedToolContent } from '@/lib/connect-ui/chat-errors';
 import { buildChatToolset, conflictingAttachments, toolAvailable } from '@/lib/chat/connect';
 import { builtinRegistry, loadChatToolRegistry, MCP_PROVIDER, type ChatToolRegistry } from '@/lib/chat/mcp';
 import {
@@ -273,7 +274,7 @@ export async function runAgentTurn(o: AgentTurnOptions): Promise<Response> {
             const cap = toolset.describe(ev.tool);
             await appendServerMessage(control, {
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool', capabilityKey: cap?.providerKey === MCP_PROVIDER ? undefined : cap?.capabilityKey,
-              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              content: storedToolContent({ providerName: cap?.providerName, ok: ev.ok, code: ev.code, mediaJobId: ev.mediaJobId, mediaJobKind: ev.mediaJobKind }),
               toolResult: executions.has(ev.callId) ? toolResultFromContent(executions.get(ev.callId)!.content, { ok: ev.ok, code: ev.code }) : undefined,
               status: ev.ok ? 'complete' : 'error', turnId,
             }, ctx.db).catch(() => undefined);

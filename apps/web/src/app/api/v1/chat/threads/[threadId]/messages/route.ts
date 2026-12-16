@@ -42,6 +42,7 @@ import { completeWithTools, ModelCallError, streamCompletion, type ParsedToolCal
 import { pendingApproval } from '@/lib/chat/approval.server';
 import { runTurn, systemPrompt, type ToolExecution, type TurnEvent } from '@/lib/chat/turn';
 import { toolResultFromContent } from '@/lib/chat/tool-result';
+import { storedToolContent } from '@/lib/connect-ui/chat-errors';
 import { autoOfferedReadTools, buildChatToolset, conflictingAttachments, toolAvailable } from '@/lib/chat/connect';
 import { platformToolsetForTurn, unionToolsets } from '@/lib/chat/platform-tools';
 import { builtinRegistry, loadChatToolRegistry, MCP_PROVIDER, type ChatToolRegistry } from '@/lib/chat/mcp';
@@ -211,9 +212,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
             savedTool = await appendServerMessage(control, {
               // chat_messages.capability_key references the built-in catalogue; MCP tools are not in it.
               organizationId: orgId, userId: ctx.userId, threadId, role: 'tool', capabilityKey: cap?.providerKey === MCP_PROVIDER ? undefined : cap?.capabilityKey,
-              // A platform video submission also persists its media job id in the line, so
-              // the conversation renders the job's card live and after a reload.
-              content: ev.ok ? `${cap?.providerName ?? 'Integration'} responded${ev.mediaJobId ? ` (video job ${ev.mediaJobId})` : ''}` : `${cap?.providerName ?? 'Integration'} failed: ${ev.code ?? 'ERROR'}`,
+              // A platform media submission also persists its media job id (kind-aware) in
+              // the line, so the conversation renders the job's card live and after a reload.
+              content: storedToolContent({ providerName: cap?.providerName, ok: ev.ok, code: ev.code, mediaJobId: ev.mediaJobId, mediaJobKind: ev.mediaJobKind }),
               // The structured output itself, persisted beside the summary line for rich rendering
               // (lib/chat/tool-result.ts). Absent when the execution was not captured (never for a
               // tool_result event in this route) or on a pre-migration database (store falls back).

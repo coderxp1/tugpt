@@ -60,7 +60,7 @@
 -- and clean up their queue messages.
 
 BEGIN;
-SELECT plan(50);
+SELECT plan(55);
 
 -- --- Fixtures --------------------------------------------------------------
 
@@ -641,6 +641,57 @@ SELECT throws_ok(
     '{"lane": "lightning"}'::jsonb, 'a3-key')$$,
   'P3M14', 'MEDIA_IDEMPOTENCY_CONFLICT',
   'A4: replaying a key with different params raises P3M14, not a quota error');
+
+-- A5 (Wave 4): a chat-shaped IMAGE submission and its identical replay.
+-- Usage is derived from job rows (check_media_quota counts them), so
+-- exactly-once accounting for a chat image job means: the replay
+-- returns the existing job and the row count for the key stays 1.
+-- The params are the chat tool's exact shape (width/height/seed); the
+-- seed is deterministic per idempotency key in the chat layer, so a
+-- legitimate replay presents identical params.
+SELECT pg_temp.clearjobs('bbbbbb01-7c12-0000-0000-000000000001');
+SELECT pg_temp.setquota(NULL, NULL, NULL, NULL, NULL, NULL, 150, NULL);
+
+SELECT ok(
+  (SELECT already_exists FROM public.submit_media_job(
+    '22222201-7c12-0000-0000-000000000001'::uuid,
+    'bbbbbb01-7c12-0000-0000-000000000001'::uuid,
+    'image', 'Un faro al amanecer',
+    '{"width": 1024, "height": 1024, "seed": 424242}'::jsonb,
+    'chat:thread-1:call-1')) = false,
+  'A5 setup: first chat image submission with key chat:thread-1:call-1 is admitted');
+
+SELECT ok(
+  (SELECT already_exists FROM public.submit_media_job(
+    '22222201-7c12-0000-0000-000000000001'::uuid,
+    'bbbbbb01-7c12-0000-0000-000000000001'::uuid,
+    'image', 'Un faro al amanecer',
+    '{"width": 1024, "height": 1024, "seed": 424242}'::jsonb,
+    'chat:thread-1:call-1')) = true,
+  'A5: replaying the identical chat image submission returns the existing job');
+
+SELECT is(
+  (SELECT job_id FROM public.submit_media_job(
+    '22222201-7c12-0000-0000-000000000001'::uuid,
+    'bbbbbb01-7c12-0000-0000-000000000001'::uuid,
+    'image', 'Un faro al amanecer',
+    '{"width": 1024, "height": 1024, "seed": 424242}'::jsonb,
+    'chat:thread-1:call-1')),
+  (SELECT id FROM public.media_generation_jobs
+   WHERE organization_id = 'bbbbbb01-7c12-0000-0000-000000000001'::uuid
+     AND idempotency_key = 'chat:thread-1:call-1'),
+  'A5b: the replay returns the same job_id as the original submission');
+
+SELECT is(
+  (SELECT count(*)::int FROM public.media_generation_jobs
+   WHERE organization_id = 'bbbbbb01-7c12-0000-0000-000000000001'::uuid
+     AND idempotency_key = 'chat:thread-1:call-1'),
+  1, 'A5c: exactly one job row exists for the chat idempotency key after replay');
+
+SELECT is(
+  (SELECT count(*)::int FROM public.media_generation_jobs
+   WHERE organization_id = 'bbbbbb01-7c12-0000-0000-000000000001'::uuid),
+  1, 'A5d: the org has exactly one job row in total, so derived image usage is counted exactly once');
 
 -- --- G: grants --------------------------------------------------------------------------
 

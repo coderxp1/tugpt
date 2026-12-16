@@ -457,5 +457,22 @@ describe('Media API Routes', () => {
       const data = await res.json();
       expect(data.error.code).toBe('MEDIA_JOB_NOT_FOUND');
     });
+
+    it('R22: returns 404 for another org’s completed job and never mints a signed URL (Wave 4)', async () => {
+      // The job exists and is completed, but it belongs to another
+      // organization: the org-scoped read returns no row for the
+      // caller's tenant, so the route answers the same 404 as an
+      // unknown job (no existence leak) and, critically, the
+      // service-role signed-URL mint is never reached.
+      const chain = createChainableMock();
+      mockFrom.mockReturnValue(chain);
+
+      const res = await resultGET(makeRequest('/x'), { params: makeParams(JOB_ID) });
+      expect(res.status).toBe(404);
+      const data = await res.json();
+      expect(data.error.code).toBe('MEDIA_JOB_NOT_FOUND');
+      expect(chain.eq).toHaveBeenCalledWith('organization_id', ORG_ID);
+      expect(mockCreateSignedUrl).not.toHaveBeenCalled();
+    });
   });
 });

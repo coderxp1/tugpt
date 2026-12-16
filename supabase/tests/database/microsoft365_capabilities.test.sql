@@ -61,13 +61,13 @@ SELECT is((SELECT required_scopes FROM public.integration_provider_capabilities
   ARRAY['Mail.Send'], 'mail.send requires Mail.Send');
 SELECT is((SELECT required_scopes FROM public.integration_provider_capabilities
   WHERE provider_key = 'microsoft' AND capability_key = 'files.list'),
-  ARRAY['Files.Read', 'Sites.Read.All'], 'files.list requires Files.Read + Sites.Read.All (D-M2 recommended option)');
+  ARRAY['Files.Read'], 'files.list requires Files.Read only (D-M2 decided 2026-12-15: OneDrive separated from SharePoint by 20261129000039)');
 SELECT is((SELECT required_scopes FROM public.integration_provider_capabilities
   WHERE provider_key = 'microsoft' AND capability_key = 'files.read'),
-  ARRAY['Files.Read', 'Sites.Read.All'], 'files.read requires Files.Read + Sites.Read.All (D-M2 recommended option)');
+  ARRAY['Files.Read'], 'files.read requires Files.Read only (D-M2 separation, 20261129000039)');
 SELECT is((SELECT required_scopes FROM public.integration_provider_capabilities
   WHERE provider_key = 'microsoft' AND capability_key = 'files.upload'),
-  ARRAY['Files.ReadWrite', 'Sites.Read.All'], 'files.upload requires Files.ReadWrite + Sites.Read.All (D-M2 recommended option)');
+  ARRAY['Files.ReadWrite'], 'files.upload requires Files.ReadWrite only (D-M2 separation, 20261129000039)');
 SELECT is((SELECT required_scopes FROM public.integration_provider_capabilities
   WHERE provider_key = 'microsoft' AND capability_key = 'spreadsheet.list_sheets'),
   ARRAY['Files.Read'], 'spreadsheet.list_sheets rides Files.Read');
@@ -116,7 +116,7 @@ SELECT is(
 SELECT is(
   (SELECT count(*)::int FROM public.integration_provider_capabilities
     WHERE provider_key = 'microsoft' AND 'Sites.Read.All' = ANY(required_scopes)),
-  3, 'Sites.Read.All (Graph-forced for SharePoint, D-M2) appears only in the three files.* mappings');
+  2, 'Sites.Read.All (Graph-forced for SharePoint) appears only in the sharepoint.list/read mappings after the D-M2 separation (20261129000039); the full separation proof lives in sharepoint_capability_separation.test.sql');
 
 SELECT is(
   (SELECT count(*)::int FROM public.integration_provider_capabilities

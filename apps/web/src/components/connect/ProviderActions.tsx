@@ -50,6 +50,7 @@ export function ProviderActions({ provider, state, canManage, start, disconnect,
         {confirming && (
           <DisconnectDialog
             providerName={name}
+            provider={provider}
             onConfirm={usable(disconnect) ? runDisconnect : undefined}
             onClose={close}
             onDone={() => setConfirming(false)}

@@ -3,9 +3,9 @@ import {
   IPC_CHANNELS,
   isAllowedChannel,
   type IpcChannel,
-  type NotificationRequest,
 } from "../shared/bridge";
 import { isExternalOpenAllowed } from "../shared/navigation";
+import { sanitizeNotificationRequest } from "../shared/notifications";
 
 /**
  * TuGPT Desktop — IPC registration.
@@ -27,10 +27,9 @@ export interface IpcMainLike {
 export interface IpcDeps {
   /** Start the system-browser sign-in flow (see main/auth.ts). */
   beginSignIn: () => Promise<boolean>;
+  /** Focus the main window when the user activates a notification. */
+  onNotificationClick?: () => void;
 }
-
-const MAX_NOTIFICATION_TITLE = 120;
-const MAX_NOTIFICATION_BODY = 400;
 
 function asString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -55,11 +54,22 @@ export function createIpcHandlers(deps: IpcDeps): IpcHandlers {
     },
 
     [IPC_CHANNELS.showNotification]: (_event, ...args) => {
-      const request = args[0] as Partial<NotificationRequest> | undefined;
-      const title = asString(request?.title)?.slice(0, MAX_NOTIFICATION_TITLE);
-      const body = asString(request?.body)?.slice(0, MAX_NOTIFICATION_BODY);
-      if (!title || !Notification.isSupported()) return false;
-      new Notification({ title, body: body ?? "" }).show();
+      const request = sanitizeNotificationRequest(args[0]);
+      if (!request || !Notification.isSupported()) return false;
+      const notification = new Notification({
+        title: request.title,
+        body: request.body,
+      });
+      // Activating a notification should return the user to TuGPT, not
+      // merely dismiss the banner. The callback is main-process owned;
+      // no new IPC channel or renderer argument is involved.
+      const maybeNotification = notification as typeof notification & {
+        once?: (event: "click", listener: () => void) => void;
+      };
+      if (deps.onNotificationClick && typeof maybeNotification.once === "function") {
+        maybeNotification.once("click", deps.onNotificationClick);
+      }
+      notification.show();
       return true;
     },
 

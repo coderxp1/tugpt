@@ -19,6 +19,7 @@ supabase/tests/database/ai_draft_config_defaults.test.sql
 supabase/tests/database/appointment_requests.test.sql
 supabase/tests/database/approve_and_enqueue.test.sql
 supabase/tests/database/automation_trigger_foundation.test.sql
+supabase/tests/database/billing_periods.test.sql
 supabase/tests/database/connect_broker_store.test.sql
 supabase/tests/database/connect_disconnect_vocabulary.test.sql
 supabase/tests/database/connect_mcp_privilege_hygiene.test.sql
@@ -38,7 +39,9 @@ supabase/tests/database/deadline_exceeded_outcome.test.sql
 supabase/tests/database/delivery_receipts.test.sql
 supabase/tests/database/draft_attribution_and_audit.test.sql
 supabase/tests/database/draft_quota_period_lifecycle.test.sql
+supabase/tests/database/entitlement_reservations.test.sql
 supabase/tests/database/fx_conversion.test.sql
+supabase/tests/database/google_workspace_capabilities.test.sql
 supabase/tests/database/invitation_security.test.sql
 supabase/tests/database/invitations_and_ownership.test.sql
 supabase/tests/database/knowledge_entries.test.sql
@@ -85,7 +88,9 @@ supabase/tests/database/platform_credentials.test.sql
 supabase/tests/database/platform_oauth.test.sql
 supabase/tests/database/platform_registry.test.sql
 supabase/tests/database/platform_snapshot_approval.test.sql
+supabase/tests/database/price_book_version.test.sql
 supabase/tests/database/provider_usage_and_cost.test.sql
+supabase/tests/database/provider_usage_manual_recon_unique.test.sql
 supabase/tests/database/queue_read_visibility.test.sql
 supabase/tests/database/queue_wrapper_permissions.test.sql
 supabase/tests/database/rls_adversarial.test.sql
@@ -93,6 +98,8 @@ supabase/tests/database/rls_customer_facing_tables.test.sql
 supabase/tests/database/rls_operational_tables.test.sql
 supabase/tests/database/rpc_execution_permissions.test.sql
 supabase/tests/database/secret_storage.test.sql
+supabase/tests/database/sharepoint_capability_separation.test.sql
+supabase/tests/database/sso_desktop_auth.test.sql
 supabase/tests/database/sso_reconciliation_business.test.sql
 supabase/tests/database/sso_reconciliation_core.test.sql
 supabase/tests/database/sso_reconciliation_privileges.test.sql
@@ -100,6 +107,7 @@ supabase/tests/database/sso_reconciliation_support.test.sql
 supabase/tests/database/sso_reconciliation_tenants.test.sql
 supabase/tests/database/table_privilege_hygiene.test.sql
 supabase/tests/database/transcript_ingest.test.sql
+supabase/tests/database/transcription_submission_uncertain.test.sql
 supabase/tests/database/transcription_worker_rpcs.test.sql
 supabase/tests/database/usage_accounting.test.sql
 supabase/tests/database/usage_unavailable_quantities.test.sql

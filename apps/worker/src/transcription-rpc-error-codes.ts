@@ -55,6 +55,7 @@ export type TranscriptionErrorCode =
   | 'TRANSCRIPTION_PROVIDER_AUTH_ERROR'
   | 'TRANSCRIPTION_PROVIDER_CONFIG_ERROR'
   | 'TRANSCRIPTION_PROVIDER_ERROR'
+  | 'TRANSCRIPTION_SUBMISSION_UNCERTAIN'
   | 'TRANSCRIPTION_MALFORMED_RESPONSE'
   | 'TRANSCRIPTION_TIMEOUT'
   | 'TRANSCRIPTION_INTERNAL_ERROR';
@@ -68,6 +69,7 @@ export const TRANSCRIPTION_ERROR_CODES: readonly TranscriptionErrorCode[] = [
   'TRANSCRIPTION_PROVIDER_AUTH_ERROR',
   'TRANSCRIPTION_PROVIDER_CONFIG_ERROR',
   'TRANSCRIPTION_PROVIDER_ERROR',
+  'TRANSCRIPTION_SUBMISSION_UNCERTAIN',
   'TRANSCRIPTION_MALFORMED_RESPONSE',
   'TRANSCRIPTION_TIMEOUT',
   'TRANSCRIPTION_INTERNAL_ERROR',
@@ -92,6 +94,76 @@ export function isTransientProviderCategory(category: ProviderErrorCategory): bo
     category === 'HTTP_408' ||
     category === 'HTTP_429' ||
     category === 'HTTP_5XX'
+  );
+}
+
+/**
+ * ===========================================================================
+ * SUBMISSION AMBIGUITY (F4, 2026-12-15)
+ * ===========================================================================
+ *
+ * `isTransientProviderCategory` answers "is this failure worth another
+ * attempt" for a call whose outcome is KNOWN. It must never be applied to
+ * the submit call itself when no provider reference came back: Gladia's
+ * submit has no idempotency key and no lookup-by-correlation, so when the
+ * submit fails in a way that leaves acceptance unknowable, a "retry" is
+ * not a retry — it is a second, separately billed submission for the same
+ * voice note, and the first charge has no handle to reconcile against.
+ *
+ * A category is submission-ambiguous when, raised by the submit call
+ * before a provider reference exists, it cannot prove the provider did
+ * NOT accept the job:
+ *
+ *   NETWORK_FAILURE / TIMEOUT — the request may have been processed
+ *     after the connection or the wait gave up.
+ *   HTTP_408 / HTTP_429 / HTTP_5XX — an intermediary or the provider
+ *     answered without a job id; none of them proves non-acceptance, and
+ *     a gateway-generated 429 can sit in front of an accepted request.
+ *   MALFORMED_PROVIDER_RESPONSE — a 2xx whose body could not be read or
+ *     carried no id: the shape of an accepted job whose handle was lost.
+ *
+ * Definitive rejections (HTTP_400/401/403/404/422, INVALID_REQUEST, …)
+ * are NOT ambiguous: the provider answered and refused, and those are
+ * already terminal under the mapping below, so they never resubmit
+ * either. The two sets together cover every category: no submit failure
+ * without a reference is ever auto-retried as a fresh submission.
+ */
+export function isAmbiguousSubmissionCategory(category: ProviderErrorCategory): boolean {
+  return (
+    category === 'NETWORK_FAILURE' ||
+    category === 'TIMEOUT' ||
+    category === 'HTTP_408' ||
+    category === 'HTTP_429' ||
+    category === 'HTTP_5XX' ||
+    category === 'MALFORMED_PROVIDER_RESPONSE'
+  );
+}
+
+/**
+ * Marker prefix on the dead-letter record's provider_error_detail for a
+ * submission-uncertain termination, so an operator (and the manual
+ * reconciliation path) can find these jobs mechanically:
+ * `submission_uncertain:<category>` plus `:<providerReference>` when the
+ * provider's id was captured even though recording it failed.
+ *
+ * Migration 20261129000045 added the dedicated
+ * TRANSCRIPTION_SUBMISSION_UNCERTAIN code to the archive RPC's allowlist
+ * and the failed_jobs CHECK, and the worker now archives these
+ * terminations under that code (the app-layer switch in the Wave 4/5
+ * integration candidate). The marker is retained in the detail so the
+ * manual reconciliation path keeps finding these jobs mechanically,
+ * category and provider reference included.
+ */
+export const SUBMISSION_UNCERTAIN_DETAIL_PREFIX = 'submission_uncertain:';
+
+export function submissionUncertainDetail(
+  category: string,
+  providerReference?: string | null
+): string {
+  return (
+    SUBMISSION_UNCERTAIN_DETAIL_PREFIX +
+    category +
+    (providerReference ? `:${providerReference}` : '')
   );
 }
 

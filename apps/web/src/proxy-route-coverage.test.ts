@@ -81,6 +81,8 @@ const ROUTES: RouteExpectation[] = [
   { path: '/api/auth/logout', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
   { path: '/api/auth/session', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
   { path: '/auth/complete', kind: 'api', type: 'auth', why: 'Accepted independent SSO handler enforces its own token, origin or opaque-session boundary.' },
+  { path: '/auth/desktop', kind: 'api', type: 'auth', why: 'Desktop sign-in begin (Wave 4, migration 038): requires the existing web session, mints a single-use five-minute authorization code bound to state and the PKCE S256 challenge; the desktop shell receives only code and state.' },
+  { path: '/auth/desktop-callback', kind: 'api', type: 'auth', why: 'Desktop redemption (Wave 4, migrations 038+044): POST-only, origin/referer ingress checks and a per-code attempt throttle ahead of the store; the PKCE verifier travels in the HTTPS body, never a URL; the atomic redeem RPC burns the code and creates the session in one step.' },
   { path: '/api/v1/organizations/active', kind: 'api', type: 'public', why: 'Handler checks current membership; explicit selection requires configured-origin JSON and CSRF.' },
 
   { path: '/auth/website/start', kind: 'api', type: 'auth', why: 'Retired route: fixed410, no PKCE state or authentication side effects.' },
@@ -218,6 +220,12 @@ const ROUTES: RouteExpectation[] = [
     kind: 'page',
     type: 'protected',
     why: 'Workspace image studio. Reuses ImageStudio, which calls /api/v1/create/images (session-gated, tenant-scoped). Renders no tenant data itself.',
+  },
+  {
+    path: '/workspace/media',
+    kind: 'page',
+    type: 'protected',
+    why: 'Workspace media history (Wave 4 media contract). Lists the caller\'s image and video jobs through /api/v1/media/jobs (session-gated, tenant-scoped, private artifacts authorized per job); the page itself renders no tenant data.',
   },
   {
     path: '/workspace/c/[threadId]',

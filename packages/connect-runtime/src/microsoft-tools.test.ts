@@ -47,11 +47,11 @@ function stubGraph(routes: (url: string) => { status?: number; json?: unknown; t
 const ok = (json: unknown) => () => ({ json });
 
 describe('factory', () => {
-  it('registers exactly the 10 read tools, all read-risk microsoft', () => {
+  it('registers exactly the 12 read tools, all read-risk microsoft', () => {
     const tools = createBuiltInMicrosoftTools();
-    expect(tools).toHaveLength(10);
+    expect(tools).toHaveLength(12);
     expect(tools.every((t) => t.provider === 'microsoft' && t.risk === 'read')).toBe(true);
-    expect(new Set(tools.map((t) => t.modelName)).size).toBe(10);
+    expect(new Set(tools.map((t) => t.modelName)).size).toBe(12);
     expect(new Set(tools.map((t) => t.capability))).toEqual(
       new Set([
         'calendar.list_events',
@@ -59,6 +59,8 @@ describe('factory', () => {
         'mail.read_message',
         'files.list',
         'files.read',
+        'sharepoint.list',
+        'sharepoint.read',
         'spreadsheet.list_sheets',
         'spreadsheet.read_range',
         'messaging.list_teams',

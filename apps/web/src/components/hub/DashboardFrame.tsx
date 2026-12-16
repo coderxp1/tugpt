@@ -18,6 +18,7 @@ const workspaceNav: readonly NavItem[] = [
   { href: '/workspace/library', title: 'shell.item.library', icon: 'book', feature: 'library' },
   { href: '/workspace/approvals', title: 'shell.item.approvals', icon: 'draft', feature: 'approvals' },
   { href: '/workspace/images', title: 'shell.item.images', icon: 'spark', feature: 'images' },
+  { href: '/workspace/media', title: 'shell.item.media', icon: 'film', feature: 'media' },
   { href: '/workspace/agents', title: 'shell.item.customAgents', icon: 'spark', feature: 'custom_agents' },
 ];
 const orgNav: readonly NavItem[] = [

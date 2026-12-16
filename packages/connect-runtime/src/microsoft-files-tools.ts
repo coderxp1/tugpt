@@ -6,11 +6,24 @@
  * content only on explicit request, only for text-like MIME types, and
  * size-capped — base64 is never returned to the model.
  *
- * Scope note (audit, M365 round 3): acceptedScopes is ANY-of at runtime —
- * Files.Read alone serves the personal drive; Sites.Read.All is what Graph
- * requires for site drives (there is no narrower delegated scope for
- * SharePoint reads; see the least-privilege audit in the follow-up
- * migration 20261129000011 and the D-M2 decision note).
+ * D-M2 (paul, decided 2026-12-15; registry separation in migration
+ * 20261129000039): OneDrive and SharePoint are separate capability keys,
+ * and the tools are surface-pinned to match. The factories take a
+ * `surface` option:
+ *   - 'personal' (capabilities files.list / files.read): personal drive
+ *     only, acceptedScopes ['Files.Read'] — a connection that granted
+ *     only OneDrive scopes can serve these, and a site-drive request is
+ *     refused at validation, before any Graph call.
+ *   - 'site' (capabilities sharepoint.list / sharepoint.read): site
+ *     drives only, acceptedScopes ['Sites.Read.All'] — SharePoint access
+ *     is unlocked only by the SharePoint scope, never as a side effect
+ *     of a OneDrive grant.
+ *   - no surface: the historical combined behaviour (either selector,
+ *     ANY-of both scopes), kept for direct factory consumers; the
+ *     registered built-in set (builtin-tools.ts) always pins a surface.
+ * acceptedScopes is ANY-of at runtime, so the pinned sets are what make
+ * the separation real at execution time, not only at connect time: the
+ * OneDrive set and the SharePoint set share no scope.
  */
 import type { ConnectTool, ValidationOutcome } from './types.js';
 import {
@@ -32,6 +45,18 @@ import {
 export const FILES_LIST = 'files.list';
 export const FILES_READ = 'files.read';
 export const FILES_ACCEPTED_SCOPES = ['Files.Read', 'Sites.Read.All'] as const;
+/** D-M2 surface-pinned scope sets: disjoint by construction. */
+export const ONEDRIVE_ACCEPTED_SCOPES = ['Files.Read'] as const;
+export const SHAREPOINT_LIST = 'sharepoint.list';
+export const SHAREPOINT_READ = 'sharepoint.read';
+export const SHAREPOINT_ACCEPTED_SCOPES = ['Sites.Read.All'] as const;
+
+/** Which drive surface a files tool instance serves (D-M2). */
+export type FilesToolSurface = 'personal' | 'site';
+
+export interface FilesToolOptions extends MicrosoftToolOptions {
+  readonly surface?: FilesToolSurface;
+}
 
 const MAX_LIST_LIMIT = 100;
 const MAX_CONTENT_CHARS = 262_144;
@@ -68,6 +93,48 @@ export function validateFilesList(raw: Readonly<Record<string, unknown>>): Valid
   return { ok: true, value: { selector: selector.value, folderId, limit: limit.value } };
 }
 
+/**
+ * Surface pinning (D-M2): wrap a base validator so a pinned tool refuses
+ * the other surface's selector at validation time — before any token is
+ * spent or Graph is called. The site surface defaults an omitted `drive`
+ * to 'site' (the tool exists only for site drives); the personal surface
+ * has no defaulting to do because the base validator already defaults an
+ * omitted `drive` to 'personal'.
+ */
+function pinListSurface(
+  surface: FilesToolSurface | undefined,
+  raw: Readonly<Record<string, unknown>>,
+): ValidationOutcome<FilesListArgs> {
+  if (surface === 'site') {
+    if (raw.drive === 'personal') {
+      return { ok: false, detail: "drive='personal' is served by the OneDrive tools (files_list), not the SharePoint tools" };
+    }
+    return validateFilesList(raw.drive === undefined ? { ...raw, drive: 'site' } : raw);
+  }
+  const v = validateFilesList(raw);
+  if (surface === 'personal' && v.ok && v.value.selector.drive !== 'personal') {
+    return { ok: false, detail: "drive='site' is served by the SharePoint tools (sharepoint_list), not the OneDrive tools" };
+  }
+  return v;
+}
+
+function pinReadSurface(
+  surface: FilesToolSurface | undefined,
+  raw: Readonly<Record<string, unknown>>,
+): ValidationOutcome<FilesReadArgs> {
+  if (surface === 'site') {
+    if (raw.drive === 'personal') {
+      return { ok: false, detail: "drive='personal' is served by the OneDrive tools (files_read), not the SharePoint tools" };
+    }
+    return validateFilesRead(raw.drive === undefined ? { ...raw, drive: 'site' } : raw);
+  }
+  const v = validateFilesRead(raw);
+  if (surface === 'personal' && v.ok && v.value.selector.drive !== 'personal') {
+    return { ok: false, detail: "drive='site' is served by the SharePoint tools (sharepoint_read), not the OneDrive tools" };
+  }
+  return v;
+}
+
 interface FileItem {
   readonly id: string;
   readonly name: string | null;
@@ -92,26 +159,45 @@ function toItem(m: Record<string, unknown>): FileItem | null {
   };
 }
 
-export function createFilesListTool(opts: MicrosoftToolOptions = {}): ConnectTool<FilesListArgs> {
+export function createFilesListTool(opts: FilesToolOptions = {}): ConnectTool<FilesListArgs> {
+  const surface = opts.surface;
   return {
-    capability: FILES_LIST,
-    modelName: 'files_list',
+    capability: surface === 'site' ? SHAREPOINT_LIST : FILES_LIST,
+    modelName: surface === 'site' ? 'sharepoint_list' : 'files_list',
     provider: 'microsoft',
     risk: 'read',
-    acceptedScopes: FILES_ACCEPTED_SCOPES,
+    acceptedScopes:
+      surface === 'site'
+        ? SHAREPOINT_ACCEPTED_SCOPES
+        : surface === 'personal'
+          ? ONEDRIVE_ACCEPTED_SCOPES
+          : FILES_ACCEPTED_SCOPES,
     description:
-      "List files and folders (metadata only) in the connected OneDrive, or in a SharePoint site's drive with drive='site'. Read-only.",
+      surface === 'site'
+        ? "List files and folders (metadata only) in a SharePoint site's drive. Read-only."
+        : surface === 'personal'
+          ? 'List files and folders (metadata only) in the connected OneDrive. Read-only.'
+          : "List files and folders (metadata only) in the connected OneDrive, or in a SharePoint site's drive with drive='site'. Read-only.",
     parameters: {
       type: 'object',
       properties: {
-        drive: { type: 'string', enum: ['personal', 'site'], description: "Which drive: the user's OneDrive (default) or a SharePoint site drive" },
-        siteId: { type: 'string', description: "SharePoint site id; required when drive='site'" },
+        ...(surface === undefined
+          ? {
+              drive: { type: 'string', enum: ['personal', 'site'], description: "Which drive: the user's OneDrive (default) or a SharePoint site drive" },
+              siteId: { type: 'string', description: "SharePoint site id; required when drive='site'" },
+            }
+          : surface === 'site'
+            ? {
+                siteId: { type: 'string', description: 'SharePoint site id' },
+              }
+            : {}),
         folderId: { type: 'string', description: 'Folder id from a previous files_list result; omit for the drive root' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_LIST_LIMIT },
       },
+      ...(surface === 'site' ? { required: ['siteId'] } : {}),
       additionalProperties: false,
     },
-    validate: (raw) => validateFilesList(raw),
+    validate: (raw) => pinListSurface(surface, raw),
     async execute(args, deps) {
       const client = graphClient(deps, opts);
       const base = driveBase(deps, args.selector);
@@ -159,27 +245,45 @@ export function validateFilesRead(raw: Readonly<Record<string, unknown>>): Valid
   };
 }
 
-export function createFilesReadTool(opts: MicrosoftToolOptions = {}): ConnectTool<FilesReadArgs> {
+export function createFilesReadTool(opts: FilesToolOptions = {}): ConnectTool<FilesReadArgs> {
+  const surface = opts.surface;
   return {
-    capability: FILES_READ,
-    modelName: 'files_read',
+    capability: surface === 'site' ? SHAREPOINT_READ : FILES_READ,
+    modelName: surface === 'site' ? 'sharepoint_read' : 'files_read',
     provider: 'microsoft',
     risk: 'read',
-    acceptedScopes: FILES_ACCEPTED_SCOPES,
+    acceptedScopes:
+      surface === 'site'
+        ? SHAREPOINT_ACCEPTED_SCOPES
+        : surface === 'personal'
+          ? ONEDRIVE_ACCEPTED_SCOPES
+          : FILES_ACCEPTED_SCOPES,
     description:
-      'Read metadata for one file in the connected OneDrive or a SharePoint site drive. With includeContent=true, also returns the content of text-like files (never binary, never base64). Read-only.',
+      surface === 'site'
+        ? 'Read metadata for one file in a SharePoint site drive. With includeContent=true, also returns the content of text-like files (never binary, never base64). Read-only.'
+        : surface === 'personal'
+          ? 'Read metadata for one file in the connected OneDrive. With includeContent=true, also returns the content of text-like files (never binary, never base64). Read-only.'
+          : 'Read metadata for one file in the connected OneDrive or a SharePoint site drive. With includeContent=true, also returns the content of text-like files (never binary, never base64). Read-only.',
     parameters: {
       type: 'object',
       properties: {
-        drive: { type: 'string', enum: ['personal', 'site'], description: "Which drive: the user's OneDrive (default) or a SharePoint site drive" },
-        siteId: { type: 'string', description: "SharePoint site id; required when drive='site'" },
+        ...(surface === undefined
+          ? {
+              drive: { type: 'string', enum: ['personal', 'site'], description: "Which drive: the user's OneDrive (default) or a SharePoint site drive" },
+              siteId: { type: 'string', description: "SharePoint site id; required when drive='site'" },
+            }
+          : surface === 'site'
+            ? {
+                siteId: { type: 'string', description: 'SharePoint site id' },
+              }
+            : {}),
         itemId: { type: 'string', description: 'File id from files_list' },
         includeContent: { type: 'boolean', description: 'Also fetch text content for text-like files (default false)' },
       },
-      required: ['itemId'],
+      required: surface === 'site' ? ['itemId', 'siteId'] : ['itemId'],
       additionalProperties: false,
     },
-    validate: (raw) => validateFilesRead(raw),
+    validate: (raw) => pinReadSurface(surface, raw),
     async execute(args, deps) {
       const client = graphClient(deps, opts);
       const base = driveBase(deps, args.selector);

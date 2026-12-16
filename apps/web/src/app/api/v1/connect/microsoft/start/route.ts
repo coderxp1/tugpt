@@ -11,9 +11,7 @@ import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@tugpt/database';
 import { AuthService } from '@tugpt/auth';
 import { startMicrosoftConnectOAuth } from '@tugpt/connect-server';
-import { publicAppOrigin, settingsIntegrationsUrl } from '@/lib/google-integrations/redirect-uri';
-
-const CONNECT_CALLBACK_PATH = '/api/v1/connect/oauth/callback/microsoft';
+import { resolveMicrosoftConnectRedirectUri, settingsIntegrationsUrl } from '@/lib/google-integrations/redirect-uri';
 
 export async function GET(request: Request) {
   const fail = (reason: string) => NextResponse.redirect(settingsIntegrationsUrl(request, { microsoft: 'error', reason }));
@@ -29,7 +27,7 @@ export async function GET(request: Request) {
     if (tenant.role !== 'owner' && tenant.role !== 'admin') return fail('forbidden');
 
     const adminClient = createAdminSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-    const redirectUri = `${publicAppOrigin(request)}${CONNECT_CALLBACK_PATH}`;
+    const redirectUri = resolveMicrosoftConnectRedirectUri(request);
     // The browser may name registry capabilities (?capability=<key>,
     // repeatable) — never raw scopes. The flow resolves scopes from the
     // registry and fails closed on an unknown key, which lands here as

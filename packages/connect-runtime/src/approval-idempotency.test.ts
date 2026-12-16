@@ -117,6 +117,7 @@ function harness(over: { approvals: ApprovalChecker; tokens?: AccessTokenSource 
         provider: 'mcp',
         status: 'connected',
         grantedScopes: [],
+        externalAccountId: null,
       }),
     },
     policy: { isCapabilityEnabled: async () => true },
