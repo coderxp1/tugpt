@@ -142,14 +142,21 @@ describe.skipIf(shallow)('migration-integrity-ci.sh end to end on a clone of thi
   };
   const head = git(REPO_ROOT, 'rev-parse', 'HEAD');
 
-  it('passes on the current tree against its own HEAD as the PR base', () => {
+  // End-to-end budget, sized from measurement (2026-12-15, sandbox): one
+  // `verify --history` walk over 254 commits took 72 s; this test additionally
+  // clones the repository and runs the CI script's base comparison over the
+  // same history. 300 s is the measured cost with headroom, not a weakening:
+  // every assertion below is unchanged.
+  it('passes on the current tree against its own HEAD as the PR base', { timeout: 300_000 }, () => {
     const d = clone();
     const r = runCi(d, { EVENT_NAME: 'pull_request', PR_BASE_SHA: head });
     expect(r.out, r.out).toMatch(/^OK$/m);
     expect(r.code, r.out).toBe(0);
   });
 
-  it('fails an edit-and-rehash of a real applied migration (exit 1)', () => {
+  // Same measured end-to-end budget as the passing case above: clone plus a
+  // full base-and-history verification (72 s for the history walk alone).
+  it('fails an edit-and-rehash of a real applied migration (exit 1)', { timeout: 300_000 }, () => {
     const d = clone();
     const mig = readdirSync(join(d, 'supabase', 'migrations')).filter((f) => f.endsWith('.sql')).sort()[0];
     appendFileSync(join(d, 'supabase', 'migrations', mig), '-- edited\n');
@@ -163,7 +170,10 @@ describe.skipIf(shallow)('migration-integrity-ci.sh end to end on a clone of thi
     expect(r.out).toContain('MANIFEST_ENTRY_CHANGED');
   });
 
-  it('refuses a shallow clone (exit 2)', () => {
+  // Measured at 8.0 s in the same sandbox run (depth-1 clone of this
+  // repository plus the script's refusal path); the 5 s default is below the
+  // cost of the clone alone here. Assertions unchanged.
+  it('refuses a shallow clone (exit 2)', { timeout: 60_000 }, () => {
     const d = mkdtempSync(join(tmpdir(), 'mig-ci-shallow-'));
     tmpRoots.push(d);
     git(d, 'clone', '-q', '--depth', '1', `file://${REPO_ROOT}`, '.');

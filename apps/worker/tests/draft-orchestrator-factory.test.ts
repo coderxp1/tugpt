@@ -217,6 +217,50 @@ describe('resolveLangdockModels', () => {
   });
 });
 
+describe('buildDraftOrchestrator — G1 fallback rejection', () => {
+  const baseEnv = { LANGDOCK_API_CODE: 'test-langdock-key' } as NodeJS.ProcessEnv;
+
+  it('rejects an attempted fallback provider passed as an option', () => {
+    expect(() =>
+      buildDraftOrchestrator(baseEnv, { fallback: { providerName: 'other' } })
+    ).toThrow(/fallback\/tertiary is not supported/);
+  });
+
+  it('rejects an attempted tertiary provider passed as an option', () => {
+    expect(() =>
+      buildDraftOrchestrator(baseEnv, { tertiary: { providerName: 'other' } })
+    ).toThrow(/fallback\/tertiary is not supported/);
+  });
+
+  it('rejects a fallback provider named through the environment', () => {
+    const env = {
+      LANGDOCK_API_CODE: 'test-langdock-key',
+      DRAFT_FALLBACK_PROVIDER: 'some-other-provider',
+    } as NodeJS.ProcessEnv;
+    expect(() => buildDraftOrchestrator(env)).toThrow(/DRAFT_FALLBACK_PROVIDER/);
+  });
+
+  it('rejects a tertiary provider named through the environment', () => {
+    const env = {
+      LANGDOCK_API_CODE: 'test-langdock-key',
+      DRAFT_TERTIARY_PROVIDER: 'some-other-provider',
+    } as NodeJS.ProcessEnv;
+    expect(() => buildDraftOrchestrator(env)).toThrow(/DRAFT_TERTIARY_PROVIDER/);
+  });
+
+  it('builds primary-only when passed an explicit G1 dispatch hook', () => {
+    const hook = {
+      async claim(info: { provider: string; model?: string }) {
+        return { ...info, executionAttemptId: 'a-1', idempotencyKey: 'k-1' };
+      },
+      async rejected() {},
+      async uncertain() {},
+      async succeeded() {},
+    };
+    expect(() => buildDraftOrchestrator(baseEnv, { onDispatchAttempt: hook })).not.toThrow();
+  });
+});
+
 describe('buildDraftOrchestrator with rotation', () => {
   it('builds with a multi-model LANGDOCK_MODELS', () => {
     const env = {

@@ -140,7 +140,29 @@ export function createMockOrchestrator(
     | 'fail-invalid-model'
 ) {
   return {
-    generateDraft: vi.fn().mockImplementation(async () => {
+    generateDraft: vi.fn().mockImplementation(async (req?: {
+      onDispatchAttempt?: {
+        claim: (info: { provider: string; model?: string }) => Promise<unknown>;
+        succeeded: (ctx: unknown, response: unknown) => Promise<void>;
+      };
+      executionAttemptId?: string;
+      idempotencyKey?: string;
+    }) => {
+      // G1: EMPTY_OUTPUT / OUTPUT_TOO_LONG are output-validation failures
+      // that occur AFTER a claimed, successful provider dispatch. Simulate
+      // the adapter lifecycle (claim, then succeeded) so the worker sees
+      // the same state the real pipeline produces for these categories.
+      if ((behavior === 'fail-empty' || behavior === 'fail-oversized') && req?.onDispatchAttempt) {
+        const ctx = await req.onDispatchAttempt.claim({ provider: 'langdock', model: 'gpt-5-mini' });
+        await req.onDispatchAttempt.succeeded(ctx, {
+          id: MOCK_PROVIDER_REFERENCE,
+          provider: MOCK_PROVIDER,
+          model: MOCK_MODEL,
+          text: behavior === 'fail-empty' ? '' : 'x',
+          usage: MOCK_USAGE,
+          latencyMs: 10,
+        });
+      }
       switch (behavior) {
         case 'success':
           return {

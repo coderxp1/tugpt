@@ -60,6 +60,7 @@ import {
   RotatingLangdockAdapter,
   isAllowedLangdockModel,
   parseLangdockModelList,
+  type DispatchAttemptLifecycle,
 } from '@tugpt/ai-providers';
 import { DraftOrchestrator } from '@tugpt/ai-orchestration';
 import { Logger } from '@tugpt/observability';
@@ -145,14 +146,64 @@ export function resolveLangdockModel(env: NodeJS.ProcessEnv = process.env): stri
 }
 
 /**
+ * Options for buildDraftOrchestrator.
+ *
+ * G1 (§5.3): this factory builds a PRIMARY-ONLY orchestrator. There is
+ * deliberately no way to configure a fallback or tertiary provider here:
+ * passing one is rejected, as is naming one through the
+ * DRAFT_FALLBACK_PROVIDER / DRAFT_TERTIARY_PROVIDER environment
+ * variables. Provider-level fallback for drafts stays impossible until
+ * attempt-aware orchestration is wired end to end in the worker.
+ */
+export interface BuildDraftOrchestratorOptions {
+  /**
+   * Any non-nullish value is rejected: the draft factory is primary-only.
+   * Typed `unknown` so an attempted fallback configuration fails loudly
+   * at runtime instead of being silently ignored.
+   */
+  fallback?: unknown;
+  /** Same as `fallback`: rejected when present. */
+  tertiary?: unknown;
+  /**
+   * Optional config-level G1 dispatch lifecycle hook, forwarded to
+   * DraftOrchestrator. The draft worker normally supplies the hook per
+   * request (DraftRequest.onDispatchAttempt), because the hook closes
+   * over the job's durable execution attempt; this option exists for
+   * callers that build one orchestrator per job.
+   */
+  onDispatchAttempt?: DispatchAttemptLifecycle;
+}
+
+/** Environment variables that would name a fallback/tertiary provider. */
+const FALLBACK_ENV_VARS = ['DRAFT_FALLBACK_PROVIDER', 'DRAFT_TERTIARY_PROVIDER'] as const;
+
+const FALLBACK_REJECTION =
+  'Draft provider fallback/tertiary is not supported: the draft factory configures ' +
+  'the Langdock primary only, and a fallback dispatch is not attempt-aware until the ' +
+  'draft worker wires a durable dispatch hook for every provider (G1).';
+
+/**
  * Build the DraftOrchestrator from environment variables.
  *
  * @param env - Defaults to `process.env`. Accepting it as a parameter keeps
  * this function pure and unit-testable without mutating global process env.
  * @throws Error if LANGDOCK_API_CODE is missing, or the configured models are
- * outside the allowlist.
+ * outside the allowlist, or a fallback/tertiary provider is configured
+ * through `options` or the environment.
  */
-export function buildDraftOrchestrator(env: NodeJS.ProcessEnv = process.env): DraftOrchestrator {
+export function buildDraftOrchestrator(
+  env: NodeJS.ProcessEnv = process.env,
+  options: BuildDraftOrchestratorOptions = {}
+): DraftOrchestrator {
+  if (options.fallback != null || options.tertiary != null) {
+    throw new Error(FALLBACK_REJECTION);
+  }
+  for (const name of FALLBACK_ENV_VARS) {
+    if (env[name]?.trim()) {
+      throw new Error(`${FALLBACK_REJECTION} (triggered by ${name})`);
+    }
+  }
+
   const langdockApiKey = env.LANGDOCK_API_CODE;
 
   if (!langdockApiKey) {
@@ -186,5 +237,8 @@ export function buildDraftOrchestrator(env: NodeJS.ProcessEnv = process.env): Dr
     },
   });
 
-  return new DraftOrchestrator({ primary: provider });
+  return new DraftOrchestrator({
+    primary: provider,
+    ...(options.onDispatchAttempt ? { onDispatchAttempt: options.onDispatchAttempt } : {}),
+  });
 }

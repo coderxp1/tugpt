@@ -1,5 +1,11 @@
 import { metricsCollector } from '@tugpt/observability';
-import type { AIProviderAdapter, ChatMessage, CompletionOptions, CompletionResponse } from './adapter';
+import type {
+  AIProviderAdapter,
+  ChatMessage,
+  CompletionOptions,
+  CompletionResponse,
+  DispatchAttemptContext,
+} from './adapter';
 import { ProviderError, extractProviderDetail } from './errors';
 
 /**
@@ -103,6 +109,48 @@ export class LangdockAdapter implements AIProviderAdapter {
       max_tokens: options.maxTokens ?? 1024,
     };
 
+    // G1 dispatch lifecycle (see DispatchAttemptLifecycle in adapter.ts).
+    // The allowlist check above is local and pre-dispatch, so a refusal
+    // there never claims an attempt. The claim is the last step before
+    // the HTTP dispatch; if it is refused or fails, nothing is sent.
+    const hook = options.onDispatchAttempt;
+    let dispatchContext: DispatchAttemptContext | undefined;
+    let hookClosed = false;
+    if (hook) {
+      dispatchContext = await hook.claim({
+        provider: this.providerName,
+        model,
+        ...(options.executionAttemptId
+          ? { parentExecutionAttemptId: options.executionAttemptId }
+          : {}),
+        ...(options.idempotencyKey ? { parentIdempotencyKey: options.idempotencyKey } : {}),
+      });
+      if (dispatchContext.claimed === false) {
+        throw new ProviderError(
+          this.providerName,
+          'INVALID_CONFIGURATION',
+          undefined,
+          'Dispatch claim was not granted; the provider was not called.',
+          'not_dispatched'
+        );
+      }
+    }
+    const closeWithError = async (err: ProviderError): Promise<void> => {
+      if (!hook || !dispatchContext || hookClosed) return;
+      hookClosed = true;
+      try {
+        if (err.dispatchPhase === 'rejected_before_execution') {
+          await hook.rejected(dispatchContext, err);
+        } else {
+          // ambiguous_after_dispatch (and any post-claim phase that is not
+          // a proven rejection) closes as uncertain: automation must stop.
+          await hook.uncertain(dispatchContext, err);
+        }
+      } catch {
+        // A lifecycle recording failure never masks the provider error.
+      }
+    };
+
     try {
       const response = await fetch(`${this.endpointUrl}/chat/completions`, {
         method: 'POST',
@@ -162,7 +210,7 @@ export class LangdockAdapter implements AIProviderAdapter {
         success: true,
       });
 
-      return {
+      const result: CompletionResponse = {
         id: data.id || `langdock-${Date.now()}`,
         provider: this.providerName,
         model,
@@ -174,15 +222,34 @@ export class LangdockAdapter implements AIProviderAdapter {
         },
         latencyMs,
       };
+
+      if (hook && dispatchContext) {
+        // Mark closed BEFORE the callback: a failure inside `succeeded`
+        // is the caller's durable-recording failure, not a provider
+        // failure, and the catch below rethrows it as-is.
+        hookClosed = true;
+        await hook.succeeded(dispatchContext, result);
+      }
+
+      return result;
     } catch (err) {
       const latencyMs = Date.now() - startTime;
 
-      // If it's already a ProviderError, re-throw as-is
+      // If it's already a ProviderError, close the claimed attempt with
+      // its proven phase and re-throw as-is.
       if (err instanceof ProviderError) {
+        await closeWithError(err);
         throw err;
       }
 
-      // AbortError → TIMEOUT
+      // A failure from the `succeeded` lifecycle callback itself:
+      // propagate as-is rather than reclassifying it as a provider
+      // transport failure.
+      if (hookClosed) {
+        throw err;
+      }
+
+      // AbortError → TIMEOUT (ambiguous: the dispatch may have landed)
       if (err instanceof Error && err.name === 'AbortError') {
         metricsCollector.recordProviderCall({
           provider: this.providerName,
@@ -194,10 +261,13 @@ export class LangdockAdapter implements AIProviderAdapter {
           success: false,
           errorCode: 'TIMEOUT',
         });
-        throw new ProviderError(this.providerName, 'TIMEOUT');
+        const timeoutError = new ProviderError(this.providerName, 'TIMEOUT');
+        await closeWithError(timeoutError);
+        throw timeoutError;
       }
 
-      // Network failure (TypeError: fetch failed)
+      // Network failure (TypeError: fetch failed) — ambiguous for the
+      // same reason: the request may have reached the provider.
       metricsCollector.recordProviderCall({
         provider: this.providerName,
         model,
@@ -208,7 +278,9 @@ export class LangdockAdapter implements AIProviderAdapter {
         success: false,
         errorCode: 'NETWORK_FAILURE',
       });
-      throw new ProviderError(this.providerName, 'NETWORK_FAILURE');
+      const networkError = new ProviderError(this.providerName, 'NETWORK_FAILURE');
+      await closeWithError(networkError);
+      throw networkError;
     }
   }
 }

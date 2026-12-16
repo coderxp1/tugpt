@@ -2,17 +2,33 @@
  * @file fallback-matrix.ts
  * @description Fallback decision matrix for provider errors.
  *
- * Classifies ProviderErrorCategory into FALLBACK_ALLOWED or FALLBACK_PROHIBITED
- * based on the approved fallback decision table.
+ * Two rules live here:
  *
- * Langdock is transient fallback only, not load balancing or round-robin.
+ *   - `shouldFallback(category)` — the LEGACY category-only matrix. It
+ *     predates G1 and is retained for callers that classify by category
+ *     alone. The DraftOrchestrator no longer uses it for a configured
+ *     fallback chain, because every category it allows (NETWORK_FAILURE,
+ *     TIMEOUT, HTTP_408, HTTP_429, HTTP_5XX) is ambiguous after dispatch:
+ *     the provider may already have executed and billed the request.
+ *
+ *   - `shouldFallbackForError(error)` — the G1 rule the orchestrator
+ *     uses. A second provider may be dispatched only when the first
+ *     dispatch is PROVEN not to have executed, i.e. its dispatch phase
+ *     is `not_dispatched` or `rejected_before_execution`. An
+ *     `ambiguous_after_dispatch` error prohibits fallback regardless of
+ *     category: the attempt is submission_uncertain, automation stops,
+ *     and a fresh dispatch requires fresh authorization (see
+ *     AGENT4-G1-REMEDIATION.md §5.3).
  */
 
-import type { ProviderErrorCategory } from '@tugpt/ai-providers';
+import type { ProviderError, ProviderErrorCategory } from '@tugpt/ai-providers';
 import type { FallbackDecision } from './types';
 
 /**
  * Determine whether a provider error category is eligible for fallback.
+ *
+ * LEGACY category-only rule. Prefer `shouldFallbackForError` wherever a
+ * ProviderError (with its dispatch phase) is available.
  *
  * Fallback ALLOWED:
  *   NETWORK_FAILURE, TIMEOUT, HTTP_408, HTTP_429, HTTP_5XX
@@ -33,4 +49,15 @@ export function shouldFallback(category: ProviderErrorCategory): FallbackDecisio
     default:
       return 'FALLBACK_PROHIBITED';
   }
+}
+
+/**
+ * G1 fallback rule: fallback is allowed only when the failed dispatch
+ * provably did not execute (dispatch phase `not_dispatched` or
+ * `rejected_before_execution`). Ambiguous outcomes never fall back.
+ */
+export function shouldFallbackForError(error: ProviderError): FallbackDecision {
+  return error.dispatchPhase === 'ambiguous_after_dispatch'
+    ? 'FALLBACK_PROHIBITED'
+    : 'FALLBACK_ALLOWED';
 }

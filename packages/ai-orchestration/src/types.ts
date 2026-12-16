@@ -8,10 +8,17 @@
  * never the reverse.
  */
 
-import type { ProviderError } from '@tugpt/ai-providers';
+import type { DispatchAttemptLifecycle, ProviderError } from '@tugpt/ai-providers';
 
 /** Re-export for convenience */
-export type { ProviderErrorCategory, ProviderError } from '@tugpt/ai-providers';
+export type {
+  ProviderErrorCategory,
+  ProviderError,
+  ProviderDispatchPhase,
+  DispatchAttemptLifecycle,
+  DispatchAttemptContext,
+  DispatchAttemptInfo,
+} from '@tugpt/ai-providers';
 
 /** Whether a provider error is eligible for fallback to the secondary provider. */
 export type FallbackDecision = 'FALLBACK_ALLOWED' | 'FALLBACK_PROHIBITED';
@@ -66,6 +73,23 @@ export interface DraftRequest {
   readonly config: DraftConfig;
   readonly organizationId: string;
   readonly requestId: string;
+  /**
+   * G1: durable execution-attempt ID for this generation, when the
+   * caller (draft worker) has created one. Passed through to the
+   * provider as the PARENT attempt; each provider/model dispatch claims
+   * its own child attempt via `onDispatchAttempt`.
+   */
+  readonly executionAttemptId?: string;
+  /** G1: deterministic idempotency key for this generation. */
+  readonly idempotencyKey?: string;
+  /**
+   * G1: durable dispatch lifecycle hook. Overrides the orchestrator
+   * config's hook when both are set. REQUIRED at generation time when a
+   * fallback or tertiary provider is configured (in config or request):
+   * without an attempt-aware hook for every dispatch, generateDraft
+   * rejects the configuration before any provider is called.
+   */
+  readonly onDispatchAttempt?: DispatchAttemptLifecycle;
 }
 
 /** Successful draft generation result. */

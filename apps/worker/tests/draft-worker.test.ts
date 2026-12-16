@@ -51,6 +51,27 @@ function createSuccessClient(): SupabaseClient {
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+/**
+ * G1 (migration 20261129000047): reserve_draft_usage now also returns the
+ * durable execution descriptor for the job's attempt. Fixtures that drive
+ * the post-dispatch failure paths use this shape; the attempt is `ready`
+ * until a dispatch claims it.
+ */
+export const G1_ATTEMPT_ID = 'aa0e8400-e29b-41d4-a716-446655440000';
+export const G1_RESERVE_DATA = {
+  status: 'NEWLY_RESERVED',
+  reason: null,
+  execution_attempt_id: G1_ATTEMPT_ID,
+  execution_attempt_no: 1,
+  execution_state: 'ready',
+  execution_idempotency_key: `draft-model:${MOCK_JOB_ID}:1`,
+  execution_replayed: false,
+};
+export const G1_MARK_UNCERTAIN_RESULT = {
+  data: [{ marked: true, already_marked: false }],
+  error: null,
+};
+
 describe('DraftWorker', () => {
   // T29: Full lifecycle — claim → flag check → load → reserve → generate → store → delete queue
   it('completes full lifecycle successfully', async () => {
@@ -95,9 +116,19 @@ describe('DraftWorker', () => {
   });
 
   // A failure to record usage must not undo a draft that already succeeded —
-  // the provider has charged for the call either way, and retrying would
-  // produce a second draft for one customer message.
-  it('still completes the job when usage recording fails', async () => {
+  // the provider has charged for the call either way, and retrying
+  // generation would produce a second draft (and a second charge) for
+  // one customer message. That guarantee is unchanged.
+  //
+  // What G1 finding A2 changed is the completion signal. This test used
+  // to assert the job still "completed" (queue message deleted) when
+  // usage recording failed — which meant the job finished with the
+  // quota consumed and no usage event: a provider charge with no
+  // actuals row. Now a failed usage stage is a failed persistence
+  // stage: it is retried in-process, and if it never lands, the queue
+  // message is left for redelivery recovery (which looks the event up
+  // by the attempt's idempotency key) instead of being deleted.
+  it('does not finish the job when usage recording fails: draft stands, message left for recovery', async () => {
     const client = createSuccessClient();
     (client as unknown as { rpc: ReturnType<typeof vi.fn> }).rpc.mockImplementation(
       async (name: string) => {
@@ -122,7 +153,13 @@ describe('DraftWorker', () => {
     ).resolves.toBeUndefined();
 
     const rpcCalls = (client as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
-    expect(rpcCalls.find((c: unknown[]) => c[0] === 'delete_draft_generation_job')).toBeDefined();
+    // The original guarantee: generation ran exactly once and the
+    // stored draft was not undone.
+    expect(orchestrator.generateDraft).toHaveBeenCalledOnce();
+    expect(rpcCalls.filter((c: unknown[]) => c[0] === 'store_draft')).toHaveLength(1);
+    // The A2 behavior: the job is NOT finished while its usage event
+    // is missing — the queue message is left, not deleted.
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'delete_draft_generation_job')).toBeUndefined();
   });
 
   // T30: Feature flag disabled — skip_draft_job called, no provider call
@@ -190,11 +227,17 @@ describe('DraftWorker', () => {
     expect(skipCall).toBeDefined();
   });
 
-  // T32: First delivery attempt (read_ct=1) — transient failure, set visibility 5s
-  it('sets visibility to 5s on first attempt transient failure', async () => {
+  // T32 (G1, expectation changed): a transient provider failure is an
+  // ambiguous outcome after a dispatch claim. The old policy retried it
+  // through queue visibility (5s/15s/archive); G1 prohibits any automatic
+  // repeat of a potentially billable dispatch, so the attempt is marked
+  // submission_uncertain instead. The original guarantee preserved here
+  // is that the job reaches exactly one terminal handling, never a loop.
+  it('marks submission uncertain on first attempt transient failure (G1)', async () => {
     const rpcConfig: MockRpcConfig = {
       is_feature_enabled: { data: true, error: null },
-      reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+      reserve_draft_usage: { data: G1_RESERVE_DATA, error: null },
+      mark_draft_model_submission_uncertain: G1_MARK_UNCERTAIN_RESULT,
       set_draft_generation_visibility: { data: true, error: null },
     };
     const queryConfig: MockQueryConfig = {
@@ -222,16 +265,22 @@ describe('DraftWorker', () => {
     await (worker as unknown as { processJob: (job: unknown) => Promise<void> }).processJob(msg);
 
     const rpcCalls = (client as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
-    const visCall = rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility');
-    expect(visCall).toBeDefined();
-    expect(visCall[1].p_visibility_timeout_seconds).toBe(5);
+    const markCall = rpcCalls.find((c: unknown[]) => c[0] === 'mark_draft_model_submission_uncertain');
+    expect(markCall).toBeDefined();
+    expect(markCall[1].p_attempt_id).toBe(G1_ATTEMPT_ID);
+    expect(markCall[1].p_error_category).toBe('HTTP_5XX');
+    // No queue retry and no archive-and-release for an ambiguous outcome.
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility')).toBeUndefined();
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job')).toBeUndefined();
   });
 
-  // T33: Second delivery attempt (read_ct=2) — transient failure, set visibility 15s
-  it('sets visibility to 15s on second attempt transient failure', async () => {
+  // T33 (G1, expectation changed): same rule on the second delivery; the
+  // read count no longer changes the outcome for a dispatched call.
+  it('marks submission uncertain on second attempt transient failure (G1)', async () => {
     const rpcConfig: MockRpcConfig = {
       is_feature_enabled: { data: true, error: null },
-      reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+      reserve_draft_usage: { data: G1_RESERVE_DATA, error: null },
+      mark_draft_model_submission_uncertain: G1_MARK_UNCERTAIN_RESULT,
       set_draft_generation_visibility: { data: true, error: null },
     };
     const queryConfig: MockQueryConfig = {
@@ -259,16 +308,21 @@ describe('DraftWorker', () => {
     await (worker as unknown as { processJob: (job: unknown) => Promise<void> }).processJob(msg);
 
     const rpcCalls = (client as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
-    const visCall = rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility');
-    expect(visCall).toBeDefined();
-    expect(visCall[1].p_visibility_timeout_seconds).toBe(15);
+    const markCall = rpcCalls.find((c: unknown[]) => c[0] === 'mark_draft_model_submission_uncertain');
+    expect(markCall).toBeDefined();
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility')).toBeUndefined();
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job')).toBeUndefined();
   });
 
-  // T34: Third delivery attempt (read_ct=3) — transient failure, archive immediately
-  it('archives immediately on third attempt transient failure', async () => {
+  // T34 (G1, expectation changed): the third delivery is not an archive
+  // either. DRAFT_EXHAUSTED_RETRIES remains the code for pre-claim
+  // exhaustion only; a dispatched ambiguous failure is uncertain at any
+  // read count.
+  it('marks submission uncertain on third attempt transient failure (G1)', async () => {
     const rpcConfig: MockRpcConfig = {
       is_feature_enabled: { data: true, error: null },
-      reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+      reserve_draft_usage: { data: G1_RESERVE_DATA, error: null },
+      mark_draft_model_submission_uncertain: G1_MARK_UNCERTAIN_RESULT,
       archive_draft_failed_job: { data: { archived: true, already_archived: false }, error: null },
     };
     const queryConfig: MockQueryConfig = {
@@ -296,11 +350,11 @@ describe('DraftWorker', () => {
     await (worker as unknown as { processJob: (job: unknown) => Promise<void> }).processJob(msg);
 
     const rpcCalls = (client as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
-    const archiveCall = rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job');
-    expect(archiveCall).toBeDefined();
-    expect(archiveCall[1].p_error_code).toBe('DRAFT_EXHAUSTED_RETRIES');
-
-    // Verify visibility was NOT set (no retry)
+    const markCall = rpcCalls.find((c: unknown[]) => c[0] === 'mark_draft_model_submission_uncertain');
+    expect(markCall).toBeDefined();
+    // Specifically NOT archived as exhausted retries: the reservation
+    // stays held for evidence-backed resolution.
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job')).toBeUndefined();
     const visCall = rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility');
     expect(visCall).toBeUndefined();
   });
@@ -410,11 +464,14 @@ describe('DraftWorker', () => {
     expect(archiveCall[1].p_error_code).toBe('DRAFT_PROVIDER_AUTH_ERROR');
   });
 
-  // T39: Archive after exhausted retries — DRAFT_EXHAUSTED_RETRIES error code
-  it('archives with DRAFT_EXHAUSTED_RETRIES after third transient failure', async () => {
+  // T39 (G1, expectation changed): DRAFT_EXHAUSTED_RETRIES is no longer
+  // produced by a third transient provider failure. That code now belongs
+  // to pre-claim exhaustion; the dispatched failure becomes uncertain.
+  it('does not archive with DRAFT_EXHAUSTED_RETRIES after third transient failure (G1)', async () => {
     const rpcConfig: MockRpcConfig = {
       is_feature_enabled: { data: true, error: null },
-      reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+      reserve_draft_usage: { data: G1_RESERVE_DATA, error: null },
+      mark_draft_model_submission_uncertain: G1_MARK_UNCERTAIN_RESULT,
       archive_draft_failed_job: { data: { archived: true, already_archived: false }, error: null },
     };
     const queryConfig: MockQueryConfig = {
@@ -442,9 +499,10 @@ describe('DraftWorker', () => {
     await (worker as unknown as { processJob: (job: unknown) => Promise<void> }).processJob(msg);
 
     const rpcCalls = (client as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
-    const archiveCall = rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job');
-    expect(archiveCall).toBeDefined();
-    expect(archiveCall[1].p_error_code).toBe('DRAFT_EXHAUSTED_RETRIES');
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job')).toBeUndefined();
+    expect(
+      rpcCalls.find((c: unknown[]) => c[0] === 'mark_draft_model_submission_uncertain')
+    ).toBeDefined();
   });
 
   // T40: No outbound WhatsApp operation — verify no WhatsApp API calls made
@@ -539,9 +597,44 @@ describe('DraftWorker', () => {
     ];
 
     for (const { behavior } of permanentBehaviors) {
+      // G1-shaped reserve/claim rows: the fail-empty and fail-oversized
+      // scenarios dispatch through the hook against a durable attempt,
+      // and since finding A3 the worker settles that attempt's
+      // accounting (record success, record usage, link) before it may
+      // archive — so the settlement RPCs are part of this fixture.
       const rpcConfig: MockRpcConfig = {
         is_feature_enabled: { data: true, error: null },
-        reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+        reserve_draft_usage: {
+          data: {
+            status: 'NEWLY_RESERVED',
+            reason: null,
+            execution_attempt_id: 'attempt-1',
+            execution_attempt_no: 1,
+            execution_state: 'ready',
+            execution_idempotency_key: `draft-model:${MOCK_JOB_ID}:1`,
+            execution_replayed: false,
+          },
+          error: null,
+        },
+        claim_draft_model_submission: {
+          data: {
+            status: 'CLAIMED',
+            execution_attempt_id: 'attempt-1',
+            execution_attempt_no: 1,
+            execution_state: 'submitting',
+            execution_idempotency_key: `draft-model:${MOCK_JOB_ID}:1`,
+          },
+          error: null,
+        },
+        record_draft_model_submission_success: {
+          data: { status: 'RECORDED', execution_attempt_id: 'attempt-1', execution_state: 'succeeded' },
+          error: null,
+        },
+        record_provider_usage: { data: 'usage-event-1', error: null },
+        complete_draft_model_execution: {
+          data: { status: 'COMPLETED', execution_attempt_id: 'attempt-1', execution_state: 'succeeded' },
+          error: null,
+        },
         archive_draft_failed_job: { data: { archived: true, already_archived: false }, error: null },
       };
       const queryConfig: MockQueryConfig = {
@@ -575,10 +668,15 @@ describe('DraftWorker', () => {
       expect(UNSUPPORTED_CODES.includes(code)).toBe(false);
     }
 
-    // Test transient failure at attempt 3 (archives with DRAFT_EXHAUSTED_RETRIES)
+    // G1: a transient failure at attempt 3 is an ambiguous dispatched
+    // outcome. It must NOT archive at all (and therefore cannot archive
+    // with an unsupported code); it is marked submission_uncertain.
+    // DRAFT_EXHAUSTED_RETRIES stays in the approved set for pre-claim
+    // exhaustion, asserted below as a code-set fact.
     const transientRpcConfig: MockRpcConfig = {
       is_feature_enabled: { data: true, error: null },
-      reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+      reserve_draft_usage: { data: G1_RESERVE_DATA, error: null },
+      mark_draft_model_submission_uncertain: G1_MARK_UNCERTAIN_RESULT,
       archive_draft_failed_job: { data: { archived: true, already_archived: false }, error: null },
     };
     const transientQueryConfig: MockQueryConfig = {
@@ -607,8 +705,10 @@ describe('DraftWorker', () => {
 
     const transientRpcCalls = (transientClient as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
     const transientArchiveCall = transientRpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job');
-    expect(transientArchiveCall).toBeDefined();
-    expect(transientArchiveCall[1].p_error_code).toBe('DRAFT_EXHAUSTED_RETRIES');
+    expect(transientArchiveCall).toBeUndefined();
+    expect(
+      transientRpcCalls.find((c: unknown[]) => c[0] === 'mark_draft_model_submission_uncertain')
+    ).toBeDefined();
     expect(APPROVED_CODES.has('DRAFT_EXHAUSTED_RETRIES')).toBe(true);
 
     // Test malformed payload (archives with DRAFT_INVALID_REQUEST)
@@ -843,11 +943,17 @@ describe('DraftWorker', () => {
     expect(archiveAttempts).toEqual(['DRAFT_INVALID_REQUEST', 'DRAFT_INTERNAL_ERROR']);
   });
 
-  it('still retries genuinely transient failures', async () => {
-    // Guard against over-correcting: 5xx must keep its retry behaviour.
+  it('does not retry a genuinely transient provider failure after dispatch (G1)', async () => {
+    // G1 deliberately reverses this test's original expectation. The old
+    // guard ("5xx must keep its retry behaviour") is exactly the defect
+    // G1 removes: after a claim, a 5xx may mean the provider accepted and
+    // billed the call, so retrying it can double-spend. The preserved
+    // guarantee is narrower: the failure is handled exactly once, as
+    // submission_uncertain, with the reservation held.
     const rpcConfig: MockRpcConfig = {
       is_feature_enabled: { data: true, error: null },
-      reserve_draft_usage: { data: { status: 'NEWLY_RESERVED', reason: null }, error: null },
+      reserve_draft_usage: { data: G1_RESERVE_DATA, error: null },
+      mark_draft_model_submission_uncertain: G1_MARK_UNCERTAIN_RESULT,
       set_draft_generation_visibility: { data: true, error: null },
     };
     const queryConfig: MockQueryConfig = {
@@ -868,8 +974,12 @@ describe('DraftWorker', () => {
     await (worker as unknown as { processJob: (job: unknown) => Promise<void> }).processJob(MOCK_QUEUE_MESSAGE);
 
     const rpcCalls = (client as unknown as { rpc: { mock: { calls: unknown[] } } }).rpc.mock.calls;
-    expect(rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility')).toBeDefined();
+    expect(rpcCalls.find((c: unknown[]) => c[0] === 'set_draft_generation_visibility')).toBeUndefined();
     expect(rpcCalls.find((c: unknown[]) => c[0] === 'archive_draft_failed_job')).toBeUndefined();
+    expect(
+      rpcCalls.find((c: unknown[]) => c[0] === 'mark_draft_model_submission_uncertain')
+    ).toBeDefined();
+    expect(orchestrator.generateDraft).toHaveBeenCalledOnce();
   });
 
   // --- Stage 8A: Safe-disabled startup correction tests ---

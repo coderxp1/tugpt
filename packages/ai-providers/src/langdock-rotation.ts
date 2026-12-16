@@ -43,7 +43,13 @@
  * the cost is negligible.
  */
 
-import type { AIProviderAdapter, ChatMessage, CompletionOptions, CompletionResponse } from './adapter';
+import type {
+  AIProviderAdapter,
+  ChatMessage,
+  CompletionOptions,
+  CompletionResponse,
+  DispatchAttemptContext,
+} from './adapter';
 import { ProviderError } from './errors';
 import {
   LANGDOCK_ALLOWED_MODELS,
@@ -207,6 +213,15 @@ export class RotatingLangdockAdapter implements AIProviderAdapter {
     messages: readonly ChatMessage[],
     options: CompletionOptions = {}
   ): Promise<CompletionResponse> {
+    // G1 attempt-aware mode: a dispatch lifecycle hook is present. Every
+    // model dispatch claims its own child attempt through the hook and
+    // closes it with its proven outcome before any rotation happens.
+    // See generateWithDispatchHook below.
+    if (options.onDispatchAttempt) {
+      const models = options.model ? [options.model as LangdockModel] : this.models;
+      return this.generateWithDispatchHook(messages, options, models, !options.model);
+    }
+
     // An explicit per-call model is an instruction, not a preference: honour
     // it exactly and do not rotate away from it.
     if (options.model) {
@@ -260,6 +275,139 @@ export class RotatingLangdockAdapter implements AIProviderAdapter {
   }
 
   /**
+   * Attempt-aware dispatch (G1 §5.3). Rules, in order:
+   *
+   *   1. Before each model HTTP call, `hook.claim` creates/replays and
+   *      claims that model's child attempt. The inner adapter is called
+   *      WITHOUT the hook (this method owns the lifecycle, so the claim
+   *      happens exactly once per dispatch) and WITH the child attempt's
+   *      own executionAttemptId/idempotencyKey from the claim context.
+   *   2. A rotatable rejection (model-specific 400, or the per-model
+   *      quota 429 that rotation exists for) is reclassified
+   *      `rejected_before_execution` — in this rotation context the
+   *      provider's response proves that model did not execute — the
+   *      attempt is closed via `hook.rejected`, and only then is the
+   *      next model claimed. If closing as rejected fails, rotation
+   *      stops: the next attempt must not be created over an unclosed
+   *      predecessor.
+   *   3. Any other proven rejection (401/403/404/422) closes via
+   *      `hook.rejected` and fails through without rotating.
+   *   4. An ambiguous outcome (timeout, network, 408, non-model 429,
+   *      5xx, malformed, unknown) closes via `hook.uncertain` and stops.
+   *      It never rotates.
+   *   5. Success closes via `hook.succeeded` with the provider response
+   *      (its `id` is the provider reference).
+   *
+   * `allowModelRejectionReclassification` is true only for the rotation
+   * list itself; an explicit per-call model is a single pinned dispatch,
+   * whose 429 stays ambiguous (a pinned job does not rotate or retry).
+   */
+  private async generateWithDispatchHook(
+    messages: readonly ChatMessage[],
+    options: CompletionOptions,
+    models: readonly LangdockModel[],
+    allowModelRejectionReclassification: boolean
+  ): Promise<CompletionResponse> {
+    const hook = options.onDispatchAttempt!;
+    const { onDispatchAttempt: _ownedByThisMethod, ...innerOptions } = options;
+    let lastError: unknown;
+
+    for (let index = 0; index < models.length; index++) {
+      const model = models[index];
+
+      if (index > 0 && options.signal?.aborted) break;
+
+      const context: DispatchAttemptContext = await hook.claim({
+        provider: this.providerName,
+        model,
+        ...(options.executionAttemptId
+          ? { parentExecutionAttemptId: options.executionAttemptId }
+          : {}),
+        ...(options.idempotencyKey ? { parentIdempotencyKey: options.idempotencyKey } : {}),
+      });
+
+      if (context.claimed === false) {
+        throw new ProviderError(
+          this.providerName,
+          'INVALID_CONFIGURATION',
+          undefined,
+          'Dispatch claim was not granted; the provider was not called.',
+          'not_dispatched'
+        );
+      }
+
+      let response: CompletionResponse;
+      try {
+        response = await this.adapter.generateCompletion(messages, {
+          ...innerOptions,
+          model,
+          ...(context.executionAttemptId
+            ? { executionAttemptId: context.executionAttemptId }
+            : {}),
+          ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
+        });
+      } catch (err) {
+        const providerError =
+          err instanceof ProviderError
+            ? err
+            : new ProviderError(this.providerName, 'UNKNOWN_FAILURE');
+        lastError = providerError;
+
+        const effective =
+          allowModelRejectionReclassification && isRotatableProviderError(providerError)
+            ? providerError.withDispatchPhase('rejected_before_execution')
+            : providerError;
+
+        if (effective.dispatchPhase === 'rejected_before_execution') {
+          try {
+            await hook.rejected(context, effective);
+          } catch {
+            // The attempt could not be closed as rejected, so the next
+            // model attempt must not be created. Surface the provider
+            // error that proved non-execution.
+            throw effective;
+          }
+
+          if (!isRotatableProviderError(effective)) throw effective;
+          if (index === models.length - 1) {
+            // A pinned single-model dispatch is not a rotation, so its
+            // error is returned unwrapped, exactly as the legacy path
+            // returns an explicit-model error.
+            throw allowModelRejectionReclassification ? this.exhausted(effective) : effective;
+          }
+
+          this.onRotate?.({
+            from: model,
+            to: models[index + 1],
+            category: effective.category,
+            ...(effective.providerDetail !== undefined
+              ? { detail: effective.providerDetail }
+              : {}),
+            attempt: index + 1,
+            total: models.length,
+          });
+          continue;
+        }
+
+        // Ambiguous (or otherwise unproven) outcome: close as uncertain
+        // and stop. No rotation, no second dispatch.
+        try {
+          await hook.uncertain(context, effective);
+        } catch {
+          // Never mask the provider error.
+        }
+        throw effective;
+      }
+
+      await hook.succeeded(context, response);
+      return response;
+    }
+
+    if (lastError instanceof ProviderError) throw this.exhausted(lastError, 'aborted');
+    throw lastError ?? new ProviderError('langdock', 'UNKNOWN_FAILURE');
+  }
+
+  /**
    * Re-raise the last provider error with the rotation recorded.
    *
    * The category and HTTP status are preserved deliberately: the worker
@@ -277,7 +425,11 @@ export class RotatingLangdockAdapter implements AIProviderAdapter {
       last.provider,
       last.category,
       last.httpStatus,
-      `${prefix}; last: ${last.providerDetail ?? last.category}`
+      `${prefix}; last: ${last.providerDetail ?? last.category}`,
+      // Preserve the proven phase of the final attempt: an exhausted
+      // rotation of model rejections stays rejected_before_execution,
+      // while a legacy all-429 exhaustion stays ambiguous_after_dispatch.
+      last.dispatchPhase
     );
   }
 }

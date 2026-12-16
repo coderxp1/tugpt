@@ -82,7 +82,7 @@ describe('PostgresNonceStore (fake pool)', () => {
     // over ONE shared table. The fake models the atomicity of a single
     // INSERT ... ON CONFLICT statement; real cross-connection contention
     // is proven by the PG-gated contract test at staging.
-    let nowMs = 1_700_000_000_000;
+    const nowMs = 1_700_000_000_000;
     const pool = new FakeNoncePool(() => nowMs);
     const instanceA = new PostgresNonceStore(pool, { ttlSeconds: 120, now: () => nowMs });
     const instanceB = new PostgresNonceStore(pool, { ttlSeconds: 120, now: () => nowMs });

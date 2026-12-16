@@ -37,7 +37,12 @@ describe('migration integrity (forward-only) - this repository', () => {
     expect(r.code, r.out).toBe(0);
   });
 
-  it('no migration was deleted, modified or re-hashed in any commit since the manifest anchor', (ctx) => {
+  // The history layer walks every commit since the anchor in a separate git
+  // process per commit/parent pair. Measured on 2026-12-15 in the sandbox:
+  // `node scripts/migration-integrity.cjs verify --history` took 72 s wall
+  // (254 commits). The budget below is sized from that measurement, not from
+  // the 5 s default; no assertion changes.
+  it('no migration was deleted, modified or re-hashed in any commit since the manifest anchor', { timeout: 180_000 }, (ctx) => {
     if (isShallow()) {
       // build-and-test checks out depth 1. Not a pass: the migration-integrity CI job (fetch-depth: 0) owns this.
       console.warn('[migration-integrity] shallow clone: history layer runs in the migration-integrity CI job');

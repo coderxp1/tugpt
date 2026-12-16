@@ -38,6 +38,7 @@ supabase/tests/database/dead_letter.test.sql
 supabase/tests/database/deadline_exceeded_outcome.test.sql
 supabase/tests/database/delivery_receipts.test.sql
 supabase/tests/database/draft_attribution_and_audit.test.sql
+supabase/tests/database/draft_model_execution_attempts.test.sql
 supabase/tests/database/draft_quota_period_lifecycle.test.sql
 supabase/tests/database/entitlement_reservations.test.sql
 supabase/tests/database/fx_conversion.test.sql
