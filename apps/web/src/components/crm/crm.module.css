@@ -1,7 +1,7 @@
 .wrap{display:grid;gap:20px;max-width:1100px;margin:0 auto}
-.wrap h1{font:36px/1.1 Gravity,Arial,sans-serif}
-.wrap h2{font:22px/1.2 Gravity,Arial,sans-serif;margin-bottom:12px}
-.wrap h3{font:16px/1.3 Gravity,Arial,sans-serif;margin-bottom:8px}
+.wrap h1{font:36px/1.1 Manrope,Arial,sans-serif}
+.wrap h2{font:22px/1.2 Manrope,Arial,sans-serif;margin-bottom:12px}
+.wrap h3{font:16px/1.3 Manrope,Arial,sans-serif;margin-bottom:8px}
 .lead{color:#4c4c47;max-width:70ch}
 .tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid #deded6}
 .tabs a{padding:8px 14px;font-size:14px;font-weight:500;color:#4c4c47;text-decoration:none;border-bottom:2px solid transparent}

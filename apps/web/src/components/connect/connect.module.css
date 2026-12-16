@@ -1,16 +1,16 @@
 .page{max-width:1180px;margin:0 auto;padding:12px 12px 48px}
 .head{margin-bottom:24px;max-width:720px}
 .eyebrow{font-size:12px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;margin:0 0 8px}
-.head h1{font:normal clamp(30px,3vw,44px)/1.04 Gravity,Arial,sans-serif;letter-spacing:-1.2px;margin:0}
+.head h1{font:normal clamp(30px,3vw,44px)/1.04 Manrope,Arial,sans-serif;letter-spacing:-1.2px;margin:0}
 .head p:not(.eyebrow){color:#686963;margin:10px 0 0}
 .head kbd{background:#f3f1e8;border:1px solid #deded6;border-radius:4px;padding:0 5px;font:inherit}
 .grid{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
 .card{background:#fff;border:1px solid #e1e1d8;border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:12px}
-.card h2{font:normal 22px/1.1 Gravity,Arial,sans-serif;margin:0}
+.card h2{font:normal 22px/1.1 Manrope,Arial,sans-serif;margin:0}
 .cardHead{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:start}
 .cardHead p{margin:4px 0 0;font-size:13px;color:#686963}
 .cardHead .badge{grid-column:1/-1;justify-self:start;margin-top:6px}
-.logo{width:42px;height:42px;border-radius:10px;background:#171715;color:#ffe436;display:grid;place-items:center;font:normal 20px Gravity,Arial,sans-serif}
+.logo{width:42px;height:42px;border-radius:10px;background:#171715;color:#ffe436;display:grid;place-items:center;font:normal 20px Manrope,Arial,sans-serif}
 .badge{font-size:11px;font-weight:700;border-radius:100px;padding:4px 10px;border:1px solid}
 .ok{color:#1f5137;background:#eaf6ef;border-color:#b9dcc7}.idle{color:#5c4a00;background:#fff8c9;border-color:#e3d782}.off{color:#4e4f49;background:#f3f1e8;border-color:#deded6}
 .sub{font-size:11px;letter-spacing:.1em;text-transform:uppercase;margin:6px 0 0;color:#686963}
@@ -51,12 +51,12 @@ button.secondary{border:1px solid #d7d7cf}
 .gap small{color:#686963;font-size:12px;overflow-wrap:anywhere}
 .backdrop{position:fixed;inset:0;background:rgba(23,23,21,.45);display:grid;place-items:center;padding:16px;z-index:60}
 .dialog{background:#fff;border-radius:14px;max-width:520px;width:100%;padding:24px;display:grid;gap:12px;box-shadow:0 20px 60px rgba(0,0,0,.25);max-height:calc(100dvh - 32px);overflow:auto}
-.dialog h2{font:normal 24px/1.1 Gravity,Arial,sans-serif;margin:0}
+.dialog h2{font:normal 24px/1.1 Manrope,Arial,sans-serif;margin:0}
 .dialog p,.dialog li{font-size:14px;color:#4e4f49}
 .dialog ul{margin:6px 0 0;padding-left:18px;display:grid;gap:4px}
 .dialogActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 .section{margin-top:40px;display:grid;gap:14px;max-width:880px}
-.section>h2{font:normal clamp(24px,2.4vw,32px)/1.1 Gravity,Arial,sans-serif;margin:0}
+.section>h2{font:normal clamp(24px,2.4vw,32px)/1.1 Manrope,Arial,sans-serif;margin:0}
 .lead{margin:0;color:#4e4f49;font-size:15px}
 .form fieldset{border:1px solid #e1e1d8;border-radius:12px;background:#fff;padding:18px;margin:0;display:grid;grid-template-columns:1fr 1.6fr auto;gap:10px 14px;align-items:end}
 .form label{display:grid;gap:6px;font-size:13px;font-weight:700}
@@ -68,7 +68,7 @@ button.secondary{border:1px solid #d7d7cf}
 .form .error,.form .muted{margin-top:10px}
 .endpoints{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .endpointHead{display:flex;justify-content:space-between;gap:10px;align-items:center}
-.endpointHead h4{margin:0;font:normal 20px/1.1 Gravity,Arial,sans-serif}
+.endpointHead h4{margin:0;font:normal 20px/1.1 Manrope,Arial,sans-serif}
 .url{margin:0;font-size:13px;color:#686963;overflow-wrap:anywhere}
 .review{border:1px solid #e1e1d8;border-radius:10px;padding:14px;margin:0;display:grid;gap:12px;min-width:0}
 .review legend{font-weight:700;padding:0 6px}
@@ -129,7 +129,7 @@ button.secondary{border:1px solid #d7d7cf}
 .seg button:focus-visible{outline:3px solid #171715;outline-offset:2px}
 .emptyUsage{margin:0;padding:16px;border:1px dashed #d7d7cf;border-radius:10px;background:#fbfbf7;color:#3f403b}
 .usageBlock{display:flex;flex-direction:column;gap:10px;border-top:1px solid #f1f1ec;padding-top:14px}
-.usageBlock h2{font:normal 18px/1.2 Gravity,Arial,sans-serif;margin:0}
+.usageBlock h2{font:normal 18px/1.2 Manrope,Arial,sans-serif;margin:0}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:0}
 .stats>div{border:1px solid #e1e1d8;border-radius:10px;padding:12px}
 .stats dt{font-size:12px;color:#5f605a}
@@ -176,12 +176,12 @@ button.secondary{border:1px solid #d7d7cf}
 .marketSearch .searchBox input{display:block;box-sizing:border-box;width:100%;min-height:44px;border:1px solid #d7d7cf;border-radius:9px;background:#fff;font:inherit;font-size:16px;padding:10px 13px;color:#171715}
 .marketSearch .searchBox input:focus-visible{outline:3px solid #ffe436;outline-offset:2px;border-color:#171715}
 .marketSection{margin-top:28px}
-.marketSection>h2{font:normal clamp(22px,2.2vw,30px)/1.1 Gravity,Arial,sans-serif;margin:0 0 6px}
+.marketSection>h2{font:normal clamp(22px,2.2vw,30px)/1.1 Manrope,Arial,sans-serif;margin:0 0 6px}
 .marketSection .lead{margin:0 0 4px}
 .marketCat{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#686963;margin:18px 0 10px}
 .mpCard{background:#fff;border:1px solid #e1e1d8;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:10px}
 .mpHead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-.mpName{font:normal 20px/1.15 Gravity,Arial,sans-serif;margin:0}
+.mpName{font:normal 20px/1.15 Manrope,Arial,sans-serif;margin:0}
 .mpBlurb{margin:0;font-size:14px;color:#4e4f49;line-height:1.45}
 .mpDetails{border-top:1px solid #f1f1ec;padding-top:4px;display:flex;flex-direction:column;gap:10px}
 .mpDetails .linkButton{align-self:flex-start}
