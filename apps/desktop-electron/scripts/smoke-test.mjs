@@ -141,7 +141,10 @@ try {
   );
 
   const version = await cdpEvaluate(wsUrl, `window.tugptDesktop.getAppVersion()`);
-  check("IPC getAppVersion answers through the allowlist", version?.value === "0.1.0", String(version?.value));
+  const pkgVersion = JSON.parse(
+    await import("node:fs").then((fs) => fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")),
+  ).version;
+  check("IPC getAppVersion answers through the allowlist", version?.value === pkgVersion, String(version?.value));
 
   const platform = await cdpEvaluate(wsUrl, `window.tugptDesktop.getPlatform()`);
   check("IPC getPlatform answers through the allowlist", platform?.value === "linux", String(platform?.value));

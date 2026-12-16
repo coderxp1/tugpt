@@ -53,8 +53,13 @@ export type TokenRefresher = (provider: string, refreshToken: string) => Promise
 
 /**
  * The provider-side half of revocation: invalidate the grant at the vendor
- * (Google's /revoke endpoint; Microsoft's revokeSignInSessions, reached
- * with a freshly refreshed access token). Injected like the refresher —
+ * where the vendor offers a per-grant surface (Google's /revoke endpoint).
+ * Microsoft offers none an app may use for its own grant — its only
+ * session surface, Graph revokeSignInSessions, invalidates ALL of the
+ * user's refresh tokens and session cookies across every application,
+ * so the production revoker reports Microsoft 'unsupported' and the
+ * local destruction below stands alone (wave 3 correction, 2026-12-15).
+ * Injected like the refresher —
  * the production implementation is the broker's only other egress and
  * rides the same CONNECT proxy (apps/worker/src/broker-refresher.ts);
  * this package never reaches a vendor directly.

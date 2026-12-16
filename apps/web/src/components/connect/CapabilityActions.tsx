@@ -16,8 +16,9 @@ export interface CapabilityActionsProps {
 
 /**
  * Per-capability Connect / Reconnect for one catalogue row. Rendered only
- * where the provider's start route understands ?capability= (Microsoft):
- * it makes a scope upgrade reachable by button instead of by URL alone.
+ * where the provider's start route understands ?capability= (Microsoft
+ * and, since wave 4, Google): it makes a scope upgrade reachable by
+ * button instead of by URL alone.
  * The link names a capability key, never a scope; the server resolves the
  * consent set from the registry. A real top-level navigation, like the
  * provider-level Connect, because the consent page must load top-level.

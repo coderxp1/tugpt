@@ -6,8 +6,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   GOOGLE_CALLBACK_PATH,
+  MICROSOFT_CONNECT_CALLBACK_PATH,
   publicAppOrigin,
   resolveGoogleRedirectUri,
+  resolveMicrosoftConnectRedirectUri,
   settingsIntegrationsUrl,
 } from './redirect-uri';
 
@@ -16,6 +18,7 @@ const INTERNAL = new Request('https://0.0.0.0:3000/api/v1/integrations/google/ca
 
 afterEach(() => {
   delete process.env.GOOGLE_OAUTH_REDIRECT_URI;
+  delete process.env.MICROSOFT_OAUTH_REDIRECT_URI;
 });
 
 describe('settingsIntegrationsUrl', () => {
@@ -60,5 +63,38 @@ describe('resolveGoogleRedirectUri', () => {
   it('returns the pinned URI verbatim', () => {
     process.env.GOOGLE_OAUTH_REDIRECT_URI = `https://dashboard.tugpt.pro${GOOGLE_CALLBACK_PATH}`;
     expect(resolveGoogleRedirectUri(INTERNAL)).toBe(`https://dashboard.tugpt.pro${GOOGLE_CALLBACK_PATH}`);
+  });
+});
+
+describe('resolveMicrosoftConnectRedirectUri', () => {
+  it('returns the MICROSOFT_OAUTH_REDIRECT_URI pin verbatim, independent of the Google pin', () => {
+    process.env.GOOGLE_OAUTH_REDIRECT_URI = `https://google-pin.example${GOOGLE_CALLBACK_PATH}`;
+    process.env.MICROSOFT_OAUTH_REDIRECT_URI = `https://staging.tugpt.pro${MICROSOFT_CONNECT_CALLBACK_PATH}`;
+    expect(resolveMicrosoftConnectRedirectUri(INTERNAL)).toBe(
+      `https://staging.tugpt.pro${MICROSOFT_CONNECT_CALLBACK_PATH}`
+    );
+  });
+
+  it('derives from the public app origin when unpinned (previous behaviour preserved)', () => {
+    process.env.GOOGLE_OAUTH_REDIRECT_URI = `https://dashboard.tugpt.pro${GOOGLE_CALLBACK_PATH}`;
+    expect(resolveMicrosoftConnectRedirectUri(INTERNAL)).toBe(
+      `https://dashboard.tugpt.pro${MICROSOFT_CONNECT_CALLBACK_PATH}`
+    );
+    expect(resolveMicrosoftConnectRedirectUri(INTERNAL)).not.toContain('0.0.0.0');
+  });
+
+  it('falls back to the request origin when nothing is pinned (local development)', () => {
+    const local = new Request('http://localhost:3000/api/v1/connect/microsoft/start');
+    expect(resolveMicrosoftConnectRedirectUri(local)).toBe(
+      `http://localhost:3000${MICROSOFT_CONNECT_CALLBACK_PATH}`
+    );
+  });
+
+  it('publicAppOrigin falls back to the Microsoft pin origin when only Microsoft is pinned', () => {
+    process.env.MICROSOFT_OAUTH_REDIRECT_URI = `https://staging.tugpt.pro${MICROSOFT_CONNECT_CALLBACK_PATH}`;
+    expect(publicAppOrigin(INTERNAL)).toBe('https://staging.tugpt.pro');
+    expect(settingsIntegrationsUrl(INTERNAL, { microsoft: 'connected' })).toBe(
+      'https://staging.tugpt.pro/settings/integrations?microsoft=connected'
+    );
   });
 });

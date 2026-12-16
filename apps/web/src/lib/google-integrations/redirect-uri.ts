@@ -32,6 +32,9 @@
 export const GOOGLE_CALLBACK_PATH = '/api/v1/integrations/google/callback';
 export const SETTINGS_INTEGRATIONS_PATH = '/settings/integrations';
 
+/** The Connect v2 Microsoft callback path (Entra app registration value). */
+export const MICROSOFT_CONNECT_CALLBACK_PATH = '/api/v1/connect/oauth/callback/microsoft';
+
 function configuredRedirectUri(): string | null {
   const configured = process.env.GOOGLE_OAUTH_REDIRECT_URI;
   return configured !== undefined && configured.length > 0 ? configured : null;
@@ -41,18 +44,41 @@ export function resolveGoogleRedirectUri(request: Request): string {
   return configuredRedirectUri() ?? `${new URL(request.url).origin}${GOOGLE_CALLBACK_PATH}`;
 }
 
+function configuredMicrosoftRedirectUri(): string | null {
+  const configured = process.env.MICROSOFT_OAUTH_REDIRECT_URI;
+  return configured !== undefined && configured.length > 0 ? configured : null;
+}
+
+/**
+ * The redirect URI for the Connect v2 Microsoft flow. It must match the
+ * URI registered on the Entra app registration EXACTLY, or Microsoft
+ * refuses the flow. The operator can pin it with
+ * MICROSOFT_OAUTH_REDIRECT_URI (wave 3, closing the gap recorded in
+ * AGENT2-INTEGRATIONS-REPORT §3.3: until now the Microsoft routes derived
+ * the URI from `publicAppOrigin`, which honours only the Google pin, so
+ * the two providers could not be pinned independently). Unpinned, it is
+ * derived from the public app origin exactly as before.
+ */
+export function resolveMicrosoftConnectRedirectUri(request: Request): string {
+  return configuredMicrosoftRedirectUri() ?? `${publicAppOrigin(request)}${MICROSOFT_CONNECT_CALLBACK_PATH}`;
+}
+
 /**
  * The public origin users should land on: the pinned redirect URI's origin
  * when it parses, otherwise the request's own origin (local development).
+ * The Google pin wins; the Microsoft pin is the fallback so a deployment
+ * that pins only Microsoft still lands post-flow pages on a public origin
+ * instead of the container bind address.
  */
 export function publicAppOrigin(request: Request): string {
-  const configured = configuredRedirectUri();
-  if (configured !== null) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // A malformed pin is caught by createGoogleConsent (fails closed);
-      // here we fall back rather than throw inside an error path.
+  for (const configured of [configuredRedirectUri(), configuredMicrosoftRedirectUri()]) {
+    if (configured !== null) {
+      try {
+        return new URL(configured).origin;
+      } catch {
+        // A malformed pin is caught by the OAuth start (fails closed);
+        // here we fall back rather than throw inside an error path.
+      }
     }
   }
   return new URL(request.url).origin;

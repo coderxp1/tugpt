@@ -1,0 +1,94 @@
+# TuGPT Desktop — STAGING flavor packaging (electron-builder).
+#
+# Identical to electron-builder.yml except for the baked flavor block
+# below. The staging preview defaults to https://staging.tugpt.pro and
+# requires NO environment variable or configuration from the user.
+# Build it with:  pnpm dist:win:staging   (portable, unsigned)
+# which also stamps the exact source commit into the build identity
+# (extraMetadata.tugpt.buildId) shown in the About dialog.
+#
+# Builds stay UNSIGNED: no code-signing certificate has been purchased
+# or configured, and automatic updates stay disabled. Do not add a
+# publish provider or certificate reference without the owner's
+# explicit approval.
+appId: pro.tugpt.desktop
+productName: TuGPT
+copyright: Copyright © 2026 Paul-Hartmann GmbH
+
+# Baked into the packaged package.json and read by the main process at
+# startup (src/main/config.ts). This is the ONLY difference in behavior
+# from the dev flavor: where the shell points by default.
+extraMetadata:
+  tugpt:
+    flavor: staging
+    appUrl: https://staging.tugpt.pro
+
+directories:
+  output: release
+  buildResources: assets
+
+files:
+  - dist/**
+  - package.json
+
+asar: true
+
+protocols:
+  - name: TuGPT Desktop Sign-In
+    schemes:
+      - tugpt
+
+artifactName: TuGPT-${version}-${os}-${arch}.${ext}
+
+win:
+  target:
+    - nsis
+    - portable
+  executableName: TuGPT
+  icon: assets/icon.png
+  # signing intentionally unset — unsigned builds until D5 approval
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: TuGPT
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  menuCategory: TuGPT
+  artifactName: TuGPT-Setup-Staging-${version}-${os}-${arch}.${ext}
+
+portable:
+  artifactName: TuGPT-Portable-Staging-${version}-${os}-${arch}.${ext}
+
+mac:
+  # Preparation only: built and verified on a macOS host (see base config).
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  icon: assets/icon.png
+  category: public.app-category.productivity
+  darkModeSupport: true
+  gatekeeperAssess: false
+  hardenedRuntime: false
+  extendInfo:
+    CFBundleName: TuGPT
+    CFBundleDisplayName: TuGPT Desktop
+    NSHumanReadableCopyright: Copyright © 2026 Paul-Hartmann GmbH
+
+linux:
+  target:
+    - AppImage
+    - zip
+  executableName: TuGPT
+  icon: assets/icon.png
+  category: Utility
+
+# No publish block: auto-update is disabled and may only be enabled
+# with signed update verification (D5 gate).

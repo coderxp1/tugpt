@@ -40,8 +40,9 @@ describe('buildPlatformToolset', () => {
     expect(r.ok).toBe(true);
     expect(port.submit).toHaveBeenCalledWith({ prompt: 'a shop owner opening her store', aspectRatio: '9:16', idempotencyKey: 'chat:thread-1:call-9' });
     const body = JSON.parse(r.content) as { jobId: string; status: string };
-    expect(body).toMatchObject({ jobId: 'job-1', status: 'queued' });
+    expect(body).toMatchObject({ jobId: 'job-1', status: 'queued', kind: 'video' });
     expect(r.mediaJobId).toBe('job-1');
+    expect(r.mediaJobKind).toBe('video');
   });
 
   it('rejects invalid arguments before submitting', async () => {

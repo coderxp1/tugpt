@@ -21,7 +21,7 @@ import {
   runPlatformVideoJob,
   type PlatformMediaExecutorDeps,
 } from '../src/platform-media-executor';
-import type { MediaJobRow } from '../src/platform-media-jobs';
+import type { MediaJobRow, MediaSubmissionAttempt } from '../src/platform-media-jobs';
 import type { PlatformMediaRepository } from '../src/platform-media-repo';
 import type {
   MediaScreeningGatePort,
@@ -46,6 +46,7 @@ const VALID_METADATA = {
 };
 
 function makeDeps(screening?: MediaScreeningGatePort) {
+  let persistedAttempt: MediaSubmissionAttempt | null = null;
   const order: string[] = [];
   const archived: { code: string }[] = [];
   const stored: { path: string }[] = [];
@@ -89,9 +90,9 @@ function makeDeps(screening?: MediaScreeningGatePort) {
       },
     },
     jobs: {
-      getJob: async () => jobRow,
+      getJob: async () => ({ ...jobRow, submissionAttempt: persistedAttempt }),
       hasClaimablePlatformJob: async () => true,
-      beginSubmission: async () => { order.push('begin'); },
+      beginSubmission: async (_j: string, attempt: MediaSubmissionAttempt) => { order.push('begin'); persistedAttempt = { ...attempt, attemptNo: 1 }; },
       markSubmissionUncertain: async () => { order.push('uncertain'); },
       recordReconciliation: async () => { order.push('reconcile'); },
       resolveSubmissionUncertain: async () => { order.push('resolve'); },

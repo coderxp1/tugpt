@@ -32,9 +32,58 @@ import s from './chat.module.css';
 
 const URL_REFRESH_SAFETY_MARGIN_S = 30;
 
+/**
+ * The statuses the cancel RPC accepts (cancel_media_job, extended by
+ * 20261129000017): a queued job's queue message is deleted so it is
+ * never claimed; a processing job is observed cancelled by the worker,
+ * which interrupts its own prompt and never completes or delivers it;
+ * a submission_uncertain job is the customer-side abandon resolution.
+ * Terminal statuses are not cancellable and offer no control.
+ */
+const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set([
+  'queued',
+  'processing',
+  'submission_uncertain',
+]);
+
 export function VideoJobCard({ jobId }: { jobId: string }) {
   const t = useT();
   const { job, loading, error, networkFailed, retry } = useMediaJob(jobId);
+
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
+  // Cancellation goes through the same org-scoped cancel route the
+  // Media pages use: the server resolves the tenant from the session
+  // and the RPC re-checks membership, so a card can only ever cancel a
+  // job its organization owns. The card does not settle itself on the
+  // POST response — it refetches, and the job record (now the terminal
+  // 'cancelled') is the truth the card renders; polling stops on that
+  // terminal arrival and the result effect never fires for it. A
+  // failed cancel changes nothing: the error is shown and the job
+  // keeps polling in its real state.
+  const cancelJob = async () => {
+    if (!job || cancelling) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const res = await fetch(`/api/v1/media/jobs/${job.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => undefined);
+        setCancelError(mediaApiErrorText(t, data));
+        return;
+      }
+      retry();
+    } catch {
+      setCancelError(t('chat.video.cancelFailed'));
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [resultError, setResultError] = useState<string | null>(null);
@@ -136,6 +185,7 @@ export function VideoJobCard({ jobId }: { jobId: string }) {
                 height: job.resultMetadata.height,
               })}</p>
             )}
+            <a className={s.mediaDownload} href={resultUrl} download>{t('chat.video.download')}</a>
           </>
         ) : resultError ? (
           <>
@@ -170,6 +220,22 @@ export function VideoJobCard({ jobId }: { jobId: string }) {
         <p>{t('chat.video.held')}</p>
       ) : (
         <p>{t('chat.video.skipped')}</p>
+      )}
+      {job && CANCELLABLE_STATUSES.has(job.status) && (
+        <>
+          {(job.status === 'processing' || job.status === 'submission_uncertain') && (
+            <p>{t('chat.video.cancelProviderNote')}</p>
+          )}
+          {cancelError && <p className={s.toolBlockFix}>{cancelError}</p>}
+          <button
+            type="button"
+            className={s.videoRetry}
+            onClick={() => void cancelJob()}
+            disabled={cancelling}
+          >
+            {cancelling ? t('chat.video.cancelling') : t('chat.video.cancel')}
+          </button>
+        </>
       )}
     </section>
   );

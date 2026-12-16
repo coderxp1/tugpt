@@ -19,6 +19,27 @@
  * deleted, or otherwise state-changed by this worker. The same skip
  * applies to the startup recovery scan.
  *
+ * F4 submission lifecycle (ChatGPT review ruling; the gate itself is
+ * media-submission-lifecycle.ts): this lane previously submitted to
+ * ComfyUI FIRST and recorded the prompt_id afterwards — a crash in
+ * between left a render the redelivery could not distinguish from
+ * fresh work, and it resubmitted (a second, duplicate render). The
+ * sequence is now the mandated one: the job row was authorized and
+ * quota-reserved atomically at enqueue (submit_media_job); before
+ * any ComfyUI call the worker ARMS the submission —
+ * begin_media_submission persists the intent, the idempotency
+ * identity (`media-job:<jobId>:1` — one job row, one reservation,
+ * one submission) and the reconciliation-pending stamp in ONE
+ * durable write, verified by re-reading the row — and the submit
+ * itself runs through the single-use arm token. A crash after the
+ * arm but before the record leaves an armed-unrecorded attempt,
+ * which every resume path (redelivery, the startup recovery scan)
+ * routes to submission_uncertain: ComfyUI offers no
+ * history-by-identity lookup, so reconciliation there is the
+ * explicit human resolution, and NO path submits again. An ambiguous
+ * submit outcome (submitPrompt throws after the prompt may have
+ * been queued) takes the same route — never an automatic retry.
+ *
  * Customer cancellation (cancel_media_job, 20260927000001 §11): cancelling
  * a queued job deletes its queue message in the database, so this worker
  * only ever meets cancellation on a job it has already claimed. The row
@@ -35,7 +56,13 @@
  */
 
 import { MediaQueueAdapter, MediaQueueMessage } from './media-queue-adapter.js';
-import { isPlatformMediaJob, VIDEO_CAPABILITY_KEY } from './platform-media-jobs.js';
+import {
+  isPlatformMediaJob, submissionAttemptFromPersisted, VIDEO_CAPABILITY_KEY,
+  type MediaJobRow as PlatformMediaJobRow,
+} from './platform-media-jobs.js';
+import {
+  armSubmission, submitOnce, type ArmedSubmission, type SubmissionArmPort,
+} from './media-submission-lifecycle.js';
 import { MediaScreeningService } from './media-screening.js';
 import {
   MediaScreeningGate,
@@ -84,6 +111,8 @@ interface MediaJobRow {
   prompt_id: string | null;
   attempts: number;
   result_path: string | null;
+  /** The preserved submission attempt (migration 20261129000017), raw JSONB — read through submissionAttemptFromPersisted. */
+  submission_attempt?: unknown;
   /** Present on recovery scans; the live path carries the msg id separately. */
   pgmq_msg_id?: string | number | null;
 }
@@ -227,7 +256,7 @@ export class MediaWorker {
   private async loadJobRow(mediaJobId: string): Promise<MediaJobRow | null> {
     const { data, error } = await this.client
       .from('media_generation_jobs')
-      .select('id, organization_id, kind, status, prompt, params, prompt_id, attempts, result_path')
+      .select('id, organization_id, kind, status, prompt, params, prompt_id, attempts, result_path, pgmq_msg_id, submission_attempt')
       .eq('id', mediaJobId)
       .maybeSingle();
 
@@ -370,6 +399,21 @@ export class MediaWorker {
       // render (and bill) twice. Reconcile instead (M2).
       let promptId = jobRow.prompt_id;
       if (!promptId) {
+        // F4 wedged window, detected from durable state: an attempt
+        // was armed (intent + reconciliation-pending stamp) but its
+        // prompt_id never landed. ComfyUI may already hold the
+        // render and offers no discovery by submission identity, so
+        // this job NEVER submits again from here: it enters
+        // submission_uncertain for explicit resolution (the mark RPC
+        // settles the queue message in its transaction).
+        if (submissionAttemptFromPersisted(jobRow.submission_attempt)) {
+          await this.enterSubmissionUncertain(
+            mediaJobId,
+            'a previous submission attempt was recorded but its prompt_id never landed; ComfyUI may already hold the render',
+          );
+          return;
+        }
+
         const req: MediaGenerationRequest = {
           organizationId,
           jobId: mediaJobId,
@@ -383,19 +427,85 @@ export class MediaWorker {
           seed: params.seed as number | undefined,
         };
 
-        const submitRes = await adapter.submitPrompt(req, signal);
+        // F4 ARM (steps 3+4 of the mandated sequence): persist the
+        // intent and idempotency identity with the
+        // reconciliation-pending transition in the same durable
+        // write, verified by re-read — BEFORE the provider call.
+        let armed: ArmedSubmission;
+        try {
+          armed = await armSubmission(this.submissionArmPort(), mediaJobId, {
+            endpointId: 'comfyui',
+            toolName: 'submitPrompt',
+            capability: kind === 'image' ? 'comfyui.image' : 'comfyui.video',
+            args: {
+              organizationId, jobId: mediaJobId, domain: kind, lane: req.lane,
+              prompt, width: req.width, height: req.height,
+              frames: req.frames, fps: req.fps, seed: req.seed,
+            },
+            idempotencyIdentity: `media-job:${mediaJobId}:1`,
+          });
+        } catch (armErr: unknown) {
+          // The provider was NEVER called. If an attempt landed
+          // concurrently, the job is in the wedged window — route it
+          // to uncertain. Otherwise the arm itself failed (database
+          // unavailable): leave the queue message unsettled so the
+          // redelivery retries the arm; submitting is impossible
+          // from this state either way.
+          const fresh = await this.loadJobRow(mediaJobId).catch(() => null);
+          if (fresh && submissionAttemptFromPersisted(fresh.submission_attempt)) {
+            await this.enterSubmissionUncertain(
+              mediaJobId,
+              'a previous submission attempt was recorded but its prompt_id never landed; ComfyUI may already hold the render',
+            );
+            return;
+          }
+          console.error(JSON.stringify({
+            service: 'media-worker',
+            errorCode: 'SUBMISSION_ARM_ERROR',
+            jobId: mediaJobId,
+            message: (armErr as Error).message,
+          }));
+          return;
+        }
+
+        // The one permitted provider call for this arm. A throw is
+        // AMBIGUOUS — the prompt may already be queued in ComfyUI —
+        // so it routes to uncertain, never to a retry or a
+        // terminal failure that would strand the possible charge.
+        let submitRes: { promptId: string };
+        try {
+          submitRes = await submitOnce(armed, () => adapter.submitPrompt(req, signal));
+        } catch (submitErr: unknown) {
+          if (signal.aborted) {
+            // Worker shutdown mid-submit: leave the message; the
+            // redelivery finds the armed attempt and routes the job
+            // to reconciliation — it cannot resubmit.
+            return;
+          }
+          await this.enterSubmissionUncertain(
+            mediaJobId,
+            `the ComfyUI submission did not complete cleanly (${(submitErr as Error).message || 'unknown error'}); the prompt may already be queued`,
+          );
+          return;
+        }
         promptId = submitRes.promptId;
 
         // Record prompt_id in DB BEFORE any polling — the handle that makes
         // a timeout resumable instead of re-rendered. The record is
-        // enforced, not assumed: if it never lands, a crash loses the
-        // handle and the redelivered job would resubmit work ComfyUI
-        // already accepted (a second, duplicate render). Bounded retries
-        // shrink a transient failure; a persistent one fails the job
-        // loudly through the caller's archive path — the orphaned
-        // ComfyUI prompt is never delivered, and the job is never left
-        // silently resubmittable.
-        await this.recordSubmissionWithRetry(mediaJobId, promptId, signal);
+        // enforced, not assumed: if it never lands across every retry,
+        // ComfyUI holds a render we cannot name. Under F4 that is
+        // the uncertain state (reconcile / human resolution), NOT a
+        // terminal archive that would strand the charge and NOT a
+        // silent resubmission.
+        try {
+          await this.recordSubmissionWithRetry(mediaJobId, promptId, signal);
+        } catch {
+          await this.enterSubmissionUncertain(
+            mediaJobId,
+            'ComfyUI accepted the submission but its prompt_id could not be recorded',
+          );
+          return;
+        }
 
         // A cancel can land while the prompt was being submitted (the row
         // was still 'processing' when read). Do not start polling a job
@@ -479,6 +589,75 @@ export class MediaWorker {
         : 'MEDIA_INTERNAL_ERROR';
       await this.archiveFailed(mediaJobId, msgId, code, message);
     }
+  }
+
+  /**
+   * The F4 arm port over this worker's raw RPC client (the lifecycle
+   * gate's durable-write seam): begin_media_submission persists the
+   * attempt, and the verification re-read goes through the same
+   * authoritative row load processJob uses, mapped through the shared
+   * submission-attempt mapper.
+   */
+  private submissionArmPort(): SubmissionArmPort {
+    return {
+      beginSubmission: async (jobId, attempt) => {
+        const { error } = await this.client.rpc('begin_media_submission', {
+          p_job_id: jobId,
+          p_attempt: {
+            endpointId: attempt.endpointId, toolName: attempt.toolName,
+            capability: attempt.capability, args: attempt.args,
+            ...(attempt.submissionState ? { submissionState: attempt.submissionState } : {}),
+            ...(attempt.reconciliationPending !== undefined
+              ? { reconciliationPending: attempt.reconciliationPending }
+              : {}),
+            ...(attempt.idempotencyIdentity ? { idempotencyIdentity: attempt.idempotencyIdentity } : {}),
+          },
+        });
+        if (error) throw new Error(`begin_media_submission failed: ${error.message}`);
+      },
+      getJob: async (jobId) => {
+        const row = await this.loadJobRow(jobId);
+        if (!row) return null;
+        return {
+          id: row.id,
+          organizationId: row.organization_id,
+          createdBy: '',
+          status: row.status,
+          prompt: row.prompt,
+          params: row.params ?? {},
+          promptId: row.prompt_id,
+          pgmqMsgId: typeof row.pgmq_msg_id === 'number' ? row.pgmq_msg_id : null,
+          progressPercent: null,
+          progressStage: null,
+          submissionAttempt: submissionAttemptFromPersisted(row.submission_attempt),
+          reconciliation: null,
+        } satisfies PlatformMediaJobRow;
+      },
+    };
+  }
+
+  /**
+   * Move a job into submission_uncertain (migration
+   * 20261129000017): the RPC archives the queue message in the same
+   * transaction, so the caller must simply return afterwards — no
+   * delete, no archive, no further provider call for this job, ever,
+   * until an explicit audited resolution. A failure here propagates:
+   * silently continuing would leave a possibly-billed job in a
+   * resubmittable state.
+   */
+  private async enterSubmissionUncertain(mediaJobId: string, detail: string): Promise<void> {
+    const { error } = await this.client.rpc('mark_media_submission_uncertain', {
+      p_job_id: mediaJobId,
+      p_detail: detail,
+    });
+    if (error) {
+      throw new Error(`mark_media_submission_uncertain failed: ${error.message}`);
+    }
+    console.log(JSON.stringify({
+      service: 'media-worker',
+      status: 'submission-uncertain',
+      jobId: mediaJobId,
+    }));
   }
 
   /**
@@ -615,6 +794,9 @@ export class MediaWorker {
 
     if (!rows || rows.length === 0) {
       console.log(JSON.stringify({ service: 'media-worker', status: 'recovery-clean' }));
+      // The armed-unrecorded scan is independent of the prompt_id
+      // scan: a clean prompt_id scan must not skip it.
+      await this.recoverArmedUnrecordedJobs(signal);
       return;
     }
 
@@ -719,7 +901,53 @@ export class MediaWorker {
       }
     }
 
+    await this.recoverArmedUnrecordedJobs(signal);
+
     console.log(JSON.stringify({ service: 'media-worker', status: 'recovery-done' }));
+  }
+
+  /**
+   * F4: armed-but-unrecorded jobs. A job in 'processing' with a
+   * preserved submission attempt and NO prompt_id sits in the crash
+   * window between the arm and the record: ComfyUI may hold a render
+   * we cannot name, and no discovery by identity exists. Route each
+   * one to submission_uncertain at startup, so no later path —
+   * including a redelivery racing this scan — can mistake it for
+   * fresh work. Platform-lane jobs are skipped: their reconciliation
+   * is the platform executor's.
+   */
+  private async recoverArmedUnrecordedJobs(signal: AbortSignal): Promise<void> {
+    try {
+      const { data: armedRows, error: armedError } = await this.client
+        .from('media_generation_jobs')
+        .select('id, organization_id, kind, status, prompt, params, prompt_id, attempts, result_path, pgmq_msg_id, submission_attempt')
+        .eq('status', 'processing')
+        .is('prompt_id', null)
+        .not('submission_attempt', 'is', null);
+      if (armedError) throw new Error(armedError.message);
+      for (const row of (armedRows ?? []) as MediaJobRow[]) {
+        if (signal.aborted) break;
+        if (isPlatformMediaJob(row)) continue;
+        if (!submissionAttemptFromPersisted(row.submission_attempt)) continue;
+        await this.enterSubmissionUncertain(
+          row.id,
+          'worker restart found an armed submission attempt with no recorded prompt_id; ComfyUI may already hold the render',
+        ).catch((err: unknown) => {
+          console.error(JSON.stringify({
+            service: 'media-worker',
+            errorCode: 'RECOVERY_UNCERTAIN_ERROR',
+            jobId: row.id,
+            message: (err as Error).message,
+          }));
+        });
+      }
+    } catch (err: unknown) {
+      console.error(JSON.stringify({
+        service: 'media-worker',
+        errorCode: 'RECOVERY_ARMED_SCAN_ERROR',
+        message: (err as Error).message,
+      }));
+    }
   }
 
   /**

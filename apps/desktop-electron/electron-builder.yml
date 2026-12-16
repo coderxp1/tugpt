@@ -8,6 +8,8 @@
 appId: pro.tugpt.desktop
 productName: TuGPT
 copyright: Copyright © 2026 Paul-Hartmann GmbH
+# The About identity is supplied at runtime from src/shared/branding.ts;
+# these values must stay in sync with it (branding tests pin the strings).
 
 directories:
   output: release
@@ -45,6 +47,13 @@ nsis:
   perMachine: false
   allowToChangeInstallationDirectory: true
   shortcutName: TuGPT
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  menuCategory: TuGPT
+  # Installer/uninstaller icons intentionally not overridden: they are
+  # derived from win.icon above, whose PNG electron-builder converts.
+  # The NSIS-specific icon options expect .ico files; pointing them at
+  # the PNG would break the Windows build instead of branding it.
   # Distinct artifact names per target: with the shared artifactName
   # pattern the NSIS installer and the portable exe collide on one
   # filename and overwrite each other in the release directory
@@ -55,11 +64,32 @@ portable:
   artifactName: TuGPT-Portable-${version}-${os}-${arch}.${ext}
 
 mac:
+  # Preparation only in this Linux sandbox: these targets are built and
+  # verified on a macOS host. Both Intel and Apple silicon artifacts use
+  # the shared artifactName pattern, so their filenames stay distinct.
   target:
-    - dmg
-    - zip
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
   icon: assets/icon.png
   category: public.app-category.productivity
+  darkModeSupport: true
+  # Unsigned local preparation: do not assess or claim Gatekeeper
+  # approval. Signing, hardened-runtime entitlements and notarization
+  # remain a separate D5 decision once a macOS build host exists.
+  gatekeeperAssess: false
+  hardenedRuntime: false
+  extendInfo:
+    CFBundleName: TuGPT
+    CFBundleDisplayName: TuGPT Desktop
+    NSHumanReadableCopyright: Copyright © 2026 Paul-Hartmann GmbH
+    # No camera, microphone, contacts, calendar or location purpose
+    # strings are declared because the shell requests none of them.
   # identity intentionally unset — no signing/notarization until the
   # macOS build environment and credentials exist (D5)
 

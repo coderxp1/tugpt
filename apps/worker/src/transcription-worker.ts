@@ -5,13 +5,43 @@ import { supportsAudioUpload } from '@tugpt/ai-providers';
 import { TranscriptionPgmqAdapter } from './transcription-queue-adapter.js';
 import { MediaFetchError, type WhatsAppMediaClient } from './whatsapp-media.js';
 import {
+  isAmbiguousSubmissionCategory,
   isTransientMediaCode,
   isTransientProviderCategory,
   mapMediaErrorToTranscriptionCode,
   mapProviderErrorToTranscriptionCode,
+  submissionUncertainDetail,
   type TranscriptionErrorCode,
   type TranscriptionSkipReason,
 } from './transcription-rpc-error-codes.js';
+
+/**
+ * The submit call's outcome is unknowable (F4): the provider may have
+ * accepted — and billed — a submission this job has no recorded handle
+ * for. Raised only by `submitFresh`, and handled in exactly one place:
+ * the job is terminated for manual reconciliation and is NEVER retried,
+ * because a retry here is a second billed submission, not a retry.
+ * `providerReference` is set when the provider's id was captured but
+ * recording it failed — the one case where the charge is recoverable by
+ * hand, and the reference is the evidence that makes it so.
+ */
+export class SubmissionUncertainError extends Error {
+  constructor(
+    readonly category: string,
+    readonly providerReference: string | null,
+    cause?: unknown
+  ) {
+    super(
+      `Transcription submission outcome is uncertain (${category}); ` +
+        'the provider may have billed a submission with no recorded handle. ' +
+        'Manual reconciliation required; do not resubmit.'
+    );
+    this.name = 'SubmissionUncertainError';
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
+  }
+}
 
 /**
  * @file transcription-worker.ts
@@ -44,6 +74,14 @@ import {
  *   * The claim RPC refuses to hand back a job that already finished, so a
  *     stale queue message cannot become a second download and a second
  *     submission.
+ *
+ *   * A submit that fails without producing a reference, in a way that
+ *     cannot prove the provider refused it, is never retried (F4): the
+ *     submit has no idempotency key, so the retry would be a second
+ *     billed submission and the first charge would be unreconcilable.
+ *     The job dead-letters as submission-uncertain for manual
+ *     reconciliation instead. The same applies when the provider
+ *     accepted and returned an id but recording that id failed.
  *
  *   * Media is size-capped before it is transferred, because the cheapest
  *     place to decline a two-hour recording is before anything moves.
@@ -306,17 +344,53 @@ export class TranscriptionWorker {
       { organizationId: jobRow.organization_id, ...(requestId ? { requestId } : {}), signal }
     );
 
-    return provider.transcribe(source, {
-      organizationId: jobRow.organization_id,
-      ...(requestId ? { requestId } : {}),
-      signal,
-      onSubmitted: async (providerJobId) => {
-        // Before any polling. If this throws, the adapter propagates it and
-        // never waits — deliberately, because a billed job whose handle was
-        // not recorded can only be recovered by paying again.
-        await this.recordSubmission(jobRow.id, provider.providerName, providerJobId);
-      },
-    });
+    // F4: everything inside `transcribe` before `onSubmitted` completes is
+    // the billable submit, and Gladia's submit carries no idempotency key
+    // and offers no lookup by correlation. So a failure in that window
+    // whose category cannot prove non-acceptance (see
+    // isAmbiguousSubmissionCategory) must not be retried as a fresh
+    // submission — the retry would be a second charge, and the first
+    // would have no handle. The same applies when the provider DID
+    // accept and returned an id but recording that id failed: the charge
+    // exists, the handle does not. Both become SubmissionUncertainError
+    // and terminate for manual reconciliation. Failures AFTER the
+    // reference is recorded keep the ordinary path: the retry resumes
+    // the recorded job and submits nothing.
+    let acceptedProviderJobId: string | null = null;
+    let submissionRecorded = false;
+    try {
+      return await provider.transcribe(source, {
+        organizationId: jobRow.organization_id,
+        ...(requestId ? { requestId } : {}),
+        signal,
+        onSubmitted: async (providerJobId) => {
+          // Capture the id BEFORE recording it: if the record fails, the
+          // id is the evidence the manual reconciliation path needs.
+          acceptedProviderJobId = providerJobId;
+          // Before any polling. If this throws, the adapter propagates it and
+          // never waits — deliberately, because a billed job whose handle was
+          // not recorded can only be recovered by paying again.
+          await this.recordSubmission(jobRow.id, provider.providerName, providerJobId);
+          submissionRecorded = true;
+        },
+      });
+    } catch (err) {
+      if (acceptedProviderJobId !== null && !submissionRecorded) {
+        throw new SubmissionUncertainError(
+          'SUBMISSION_RECORD_FAILED',
+          acceptedProviderJobId,
+          err
+        );
+      }
+      if (
+        acceptedProviderJobId === null &&
+        err instanceof ProviderError &&
+        isAmbiguousSubmissionCategory(err.category)
+      ) {
+        throw new SubmissionUncertainError(err.category, null, err);
+      }
+      throw err;
+    }
   }
 
   // --- Database helpers ------------------------------------------------------
@@ -506,6 +580,34 @@ export class TranscriptionWorker {
     readCt: number,
     err: unknown
   ): Promise<void> {
+    // F4: a submission-uncertain failure terminates on the FIRST attempt,
+    // at any read count. Retrying it is not a retry — it is a second
+    // billed submission — so it bypasses the transient/terminal split
+    // entirely and dead-letters with the marker the manual reconciliation
+    // path searches for. The archive code is the dedicated
+    // TRANSCRIPTION_SUBMISSION_UNCERTAIN, added to the archive RPC's
+    // allowlist and the failed_jobs CHECK by migration 20261129000045.
+    if (err instanceof SubmissionUncertainError) {
+      logger.error(
+        'Transcription submission outcome uncertain; terminating for manual reconciliation, never resubmitting',
+        err,
+        {
+          transcriptionJobId,
+          requestId,
+          attempt: readCt,
+          category: err.category,
+          providerReference: err.providerReference ?? undefined,
+        }
+      );
+      await this.archiveFailed(
+        msgId,
+        transcriptionJobId,
+        'TRANSCRIPTION_SUBMISSION_UNCERTAIN',
+        submissionUncertainDetail(err.category, err.providerReference)
+      );
+      return;
+    }
+
     let transient: boolean;
     let terminalCode: TranscriptionErrorCode;
     let detail: string | undefined;

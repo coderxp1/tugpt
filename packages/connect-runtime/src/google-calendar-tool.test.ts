@@ -23,7 +23,15 @@ const ARGS: FindAvailabilityArgs = {
 };
 
 function deps(over: Partial<ToolHandlerDeps> = {}): ToolHandlerDeps {
-  return { accessToken: 'tok', now: () => NOW, ...over };
+  // Field-by-field rather than a spread: Partial<> makes every property
+  // `| undefined`, which ToolHandlerDeps does not accept for the required
+  // externalAccountId (string | null, no undefined).
+  return {
+    accessToken: over.accessToken ?? 'tok',
+    now: over.now ?? (() => NOW),
+    externalAccountId: over.externalAccountId ?? null,
+    ...(over.signal ? { signal: over.signal } : {}),
+  };
 }
 
 describe('calendar.find_availability — cancellation propagation', () => {

@@ -5,8 +5,12 @@
  * handling, no plaintext credential storage, no token handling in the
  * desktop layer):
  *
- *   1. The shell generates a random `state` nonce and asks the OS to open
- *      `<appOrigin>/auth/desktop?state=<state>` in the SYSTEM browser.
+ *   1. The shell generates a random `state` nonce and a PKCE (RFC 7636,
+ *      S256) verifier/challenge pair, and asks the OS to open
+ *      `<appOrigin>/auth/desktop?state=<state>&code_challenge=<challenge>
+ *      &code_challenge_method=S256` in the SYSTEM browser. Only the
+ *      challenge crosses at this point; the verifier never leaves the
+ *      desktop instance until the exchange in step 4.
  *   2. The web app runs its normal sign-in there (Google / GitHub through
  *      the existing TuGPT authentication system — the desktop shell is
  *      not involved and never sees a provider page or credential).
@@ -14,30 +18,54 @@
  *      and redirects the browser to
  *      `tugpt://auth/callback?state=<state>&code=<one-time code>`.
  *   4. The shell validates the callback (scheme, host, path, state,
- *      freshness, single use) and navigates its window to
- *      `<appOrigin>/auth/desktop-callback?code=<code>`. The WEB APP
- *      exchanges the one-time code and sets its own session cookies.
+ *      single use — deliberately NOT age: the code's 5-minute TTL runs
+ *      from server-side issuance, after browser sign-in completes, so
+ *      a shell clock started at begin cannot measure it; expiry is
+ *      enforced by the server handler, whose take burns the code
+ *      either way). The callback carries ONLY the code and the state.
+ *   5. The main process then redeems the code through a protected
+ *      HTTPS POST to the redemption endpoint, with the code, the
+ *      state and the PKCE verifier in the request BODY — never in
+ *      any URL, navigation, browser history, referrer header or log
+ *      (security correction, 2026-12-15: a verifier in a navigation
+ *      URL would leak into exactly those places). The web app
+ *      verifies the proof of possession, burns the code, and returns
+ *      its session cookie(s) on that response; the shell transfers
+ *      them into its own session and only then navigates the window
+ *      to the Workspace, with no values in the URL. An intercepted
+ *      code is worthless without the verifier, which appears in no
+ *      redirect and no server-side record (the store holds only the
+ *      challenge and the code's SHA-256 digest).
  *
  * The desktop layer therefore never receives, stores or transmits an
- * access token, refresh token or password. The one-time code is opaque
- * to the shell: it is forwarded exactly once, by navigation, to the app
- * origin it was issued for, and it is never logged or persisted.
+ * access token, refresh token or password. The one-time code is
+ * redeemed exactly once, by the main process's own HTTPS POST to the
+ * app origin it was issued for, and it is never logged or persisted.
  *
- * Server-side contract the shell depends on (web app, Agent 3/4 scope):
- *   - GET /auth/desktop?state=… — starts the normal web sign-in and
- *     records the pending desktop state against the eventual session.
+ * Server-side contract the shell depends on (web app, Agent 4 scope;
+ * DESKTOP-AUTH-SHELL-ADDENDUM-V2.md):
+ *   - GET /auth/desktop?state=…&code_challenge=…&code_challenge_method=S256
+ *     — starts the normal web sign-in and records the pending desktop
+ *     state + challenge against the eventual session.
  *   - The tugpt:// redirect is issued only after a completed sign-in;
- *     `code` is single-use, short-lived (≤ 5 minutes) and bound to the
- *     state; an abandoned/failed sign-in may redirect with `error=…`
- *     instead of `code`.
- *   - GET /auth/desktop-callback?code=… — exchanges the code, sets the
- *     session cookies and redirects into the Workspace.
+ *     `code` is single-use, short-lived (≤ 5 minutes from issuance,
+ *     enforced server-side) and bound to the state; an abandoned or
+ *     failed sign-in may redirect with `error=…` instead of `code`.
+ *   - POST /auth/desktop-callback — the redemption endpoint (POST
+ *     only, query parameters ignored). JSON body {code, state,
+ *     code_verifier}; success is 200 {"ok":true,"redirect":…} with
+ *     the session cookie on the response and no Location header.
  */
 
 export const DESKTOP_PROTOCOL = "tugpt";
 export const AUTH_CALLBACK_HOST = "auth";
 export const AUTH_CALLBACK_PATH = "/callback";
-export const AUTH_STATE_TTL_MS = 5 * 60 * 1000;
+/**
+ * The server-side authorization-code TTL (5 minutes from issuance),
+ * enforced by the web app's exchange handler — NOT a shell check.
+ * The shell must not pre-filter callbacks by age (see AuthFlow).
+ */
+export const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 
 const CODE_MIN_LENGTH = 16;
 const CODE_MAX_LENGTH = 512;
@@ -50,20 +78,63 @@ function toBase64Url(bytes: Uint8Array): string {
 }
 
 /** URL the system browser is asked to open to begin sign-in. */
-export function buildSignInUrl(appUrl: string, state: string): string {
+export function buildSignInUrl(
+  appUrl: string,
+  state: string,
+  codeChallenge: string,
+): string {
   const url = new URL("/auth/desktop", appUrl);
   url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("code_challenge_method", "S256");
   return url.toString();
 }
 
+/** Path of the redemption endpoint on the app origin. */
+export const REDEMPTION_PATH = "/auth/desktop-callback";
+
 /**
- * URL the shell's window is navigated to after a validated callback.
- * The web app exchanges the one-time code here and sets its cookies.
+ * The redemption request body. This is the ONLY place the PKCE
+ * verifier is ever transmitted: as JSON in the body of a protected
+ * HTTPS POST issued by the main process. It must never be placed in
+ * a URL, a navigation, a redirect or a log line.
  */
-export function buildCallbackCompletionUrl(appUrl: string, code: string): string {
-  const url = new URL("/auth/desktop-callback", appUrl);
-  url.searchParams.set("code", code);
-  return url.toString();
+export interface RedemptionBody {
+  code: string;
+  state: string;
+  code_verifier: string;
+}
+
+export function buildRedemptionBody(
+  code: string,
+  state: string,
+  codeVerifier: string,
+): RedemptionBody {
+  return { code, state, code_verifier: codeVerifier };
+}
+
+/** URL the shell's window is navigated to after a successful redemption. Carries no values. */
+export function buildWorkspaceUrl(appUrl: string): string {
+  return new URL("/workspace", appUrl).toString();
+}
+
+/**
+ * Resolve a server-provided post-redemption redirect path against
+ * the app origin. Only a same-origin absolute path is honored;
+ * anything else (protocol-relative, absolute URL, empty) falls back
+ * to the Workspace. The path is expected to carry no query values —
+ * a query string, if one ever appears, is dropped by construction
+ * here because only the pathname is taken.
+ */
+export function buildAppUrl(appUrl: string, path: string): string {
+  if (!/^\/(?!\/)/.test(path)) return buildWorkspaceUrl(appUrl);
+  let pathname: string;
+  try {
+    pathname = new URL(path, "https://placeholder.invalid").pathname;
+  } catch {
+    return buildWorkspaceUrl(appUrl);
+  }
+  return new URL(pathname, appUrl).toString();
 }
 
 export type ParsedAuthCallback =
@@ -117,8 +188,19 @@ export function statesEqual(a: string, b: string): boolean {
 }
 
 export type AuthConsumeResult =
-  | { ok: true; code: string }
+  | { ok: true; code: string; state: string; codeVerifier: string }
   | { ok: false; reason: string };
+
+export interface AuthBeginResult {
+  state: string;
+  /** base64url(SHA-256(verifier)) — the only PKCE value sent at begin. */
+  codeChallenge: string;
+  /** The PKCE verifier itself; main-process memory only, never logged. */
+  codeVerifier: string;
+}
+
+/** SHA-256 of a string, returned base64url-encoded (injected: node:crypto in main, a fake in tests). */
+export type Sha256Base64Url = (input: string) => string;
 
 /**
  * The pending-sign-in state machine. At most one sign-in may be pending;
@@ -127,17 +209,20 @@ export type AuthConsumeResult =
  * never be replayed and a rejected state cannot be probed twice.
  */
 export class AuthFlow {
-  private pending: { state: string; issuedAt: number } | null = null;
+  private pending: { state: string; codeVerifier: string } | null = null;
 
   constructor(
     private readonly randomBytes: (n: number) => Uint8Array,
-    private readonly ttlMs: number = AUTH_STATE_TTL_MS,
+    private readonly sha256Base64Url: Sha256Base64Url,
   ) {}
 
-  begin(now: number): string {
+  begin(): AuthBeginResult {
     const state = toBase64Url(this.randomBytes(32));
-    this.pending = { state, issuedAt: now };
-    return state;
+    // RFC 7636: 32 random bytes -> a 43-char base64url verifier.
+    const codeVerifier = toBase64Url(this.randomBytes(32));
+    const codeChallenge = this.sha256Base64Url(codeVerifier);
+    this.pending = { state, codeVerifier };
+    return { state, codeChallenge, codeVerifier };
   }
 
   hasPending(): boolean {
@@ -148,7 +233,7 @@ export class AuthFlow {
     this.pending = null;
   }
 
-  consume(rawUrl: string, now: number): AuthConsumeResult {
+  consume(rawUrl: string): AuthConsumeResult {
     const pending = this.pending;
     this.pending = null; // single-use, whatever happens next
     if (!pending) return { ok: false, reason: "no sign-in in progress" };
@@ -158,13 +243,21 @@ export class AuthFlow {
     if (parsed.kind === "error") {
       return { ok: false, reason: `sign-in reported an error: ${parsed.error}` };
     }
-    if (now - pending.issuedAt > this.ttlMs) {
-      return { ok: false, reason: "sign-in state expired" };
-    }
+    // No age check here, by design (Agent 4 shell addendum): the
+    // code's TTL runs from server-side issuance — after the browser
+    // sign-in, which may itself take minutes — and the exchange
+    // handler enforces it, burning the code on take either way. A
+    // shell-side age pre-filter would only produce false rejections
+    // of codes the server would have accepted.
     if (!statesEqual(parsed.state, pending.state)) {
       return { ok: false, reason: "state mismatch" };
     }
-    return { ok: true, code: parsed.code };
+    return {
+      ok: true,
+      code: parsed.code,
+      state: pending.state,
+      codeVerifier: pending.codeVerifier,
+    };
   }
 }
 

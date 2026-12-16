@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   runPlatformVideoJob, submitPlatformAvatarRequest, submitPlatformVideoRequest, MediaBridgeError,
-  type MediaBridgeDeps, type MediaJobRow,
+  type MediaBridgeDeps, type MediaJobRow, type MediaSubmissionAttempt,
 } from './media-bridge';
 import type { PlatformRepository } from './platform-repo';
 
@@ -24,6 +24,9 @@ const jobRow: MediaJobRow = {
 };
 
 function makeDeps(script: Record<string, unknown>[], opts: { auditThrows?: boolean } = {}) {
+  // F4: the fake port persists the armed attempt like begin_media_submission
+  // does, so the bridge's arm verification re-read sees the stamp it wrote.
+  let persistedAttempt: MediaSubmissionAttempt | null = null;
   const order: string[] = [];
   const archived: { code: string }[] = [];
   const stored: { path: string }[] = [];
@@ -47,8 +50,8 @@ function makeDeps(script: Record<string, unknown>[], opts: { auditThrows?: boole
     },
     jobs: {
       enqueue: async () => ({ jobId: JOB, alreadyExists: false, pgmqMsgId: 42 }),
-      getJob: async () => jobRow,
-      beginSubmission: async () => { order.push('begin'); },
+      getJob: async () => ({ ...jobRow, submissionAttempt: persistedAttempt }),
+      beginSubmission: async (_j: string, attempt: MediaSubmissionAttempt) => { order.push('begin'); persistedAttempt = { ...attempt, attemptNo: 1 }; },
       markSubmissionUncertain: async () => { order.push('uncertain'); },
       recordReconciliation: async () => { order.push('reconcile'); },
       resolveSubmissionUncertain: async () => { order.push('resolve'); },
@@ -105,6 +108,7 @@ describe('platform media bridge (B7)', () => {
   });
 
   it('two-phase flow: a terminal status without a URL fetches it from the result tool', async () => {
+    let persistedAttempt2: MediaSubmissionAttempt | null = null;
     const order: string[] = [];
     const repo = {
       getBinding: async () => ({
@@ -128,8 +132,8 @@ describe('platform media bridge (B7)', () => {
       },
       jobs: {
         enqueue: async () => ({ jobId: JOB, alreadyExists: false, pgmqMsgId: 42 }),
-        getJob: async () => jobRow,
-        beginSubmission: async () => { order.push('begin'); },
+        getJob: async () => ({ ...jobRow, submissionAttempt: persistedAttempt2 }),
+        beginSubmission: async (_j: string, attempt: MediaSubmissionAttempt) => { order.push('begin'); persistedAttempt2 = { ...attempt, attemptNo: 1 }; },
       markSubmissionUncertain: async () => { order.push('uncertain'); },
       recordReconciliation: async () => { order.push('reconcile'); },
       resolveSubmissionUncertain: async () => { order.push('resolve'); },
@@ -274,6 +278,7 @@ describe('platform media bridge — uncertain submissions (parity with the worke
     status: string; promptId: string | null; recordFailures: number;
     history: Record<string, unknown>[]; submits: number; listCalls: number; resolveCalls: number;
     attemptBegun?: boolean;
+    attempt?: MediaSubmissionAttempt | null;
   }) {
     const baseRow = { ...jobRow, prompt: 'a bakery at dawn' };
     const attempt = {
@@ -282,7 +287,7 @@ describe('platform media bridge — uncertain submissions (parity with the worke
     };
     const row = (): MediaJobRow => ({
       ...baseRow, status: w.status, promptId: w.promptId,
-      submissionAttempt: w.attemptBegun ? attempt : null, reconciliation: null,
+      submissionAttempt: w.attempt ?? (w.attemptBegun ? attempt : null), reconciliation: null,
     });
     const repo = {
       getBinding: async () => ({
@@ -305,7 +310,12 @@ describe('platform media bridge — uncertain submissions (parity with the worke
       jobs: {
         enqueue: async () => ({ jobId: JOB, alreadyExists: false, pgmqMsgId: 42 }),
         getJob: async () => row(),
-        beginSubmission: async () => { w.attemptBegun = true; },
+        beginSubmission: async (_j: string, att: MediaSubmissionAttempt) => {
+          // Persist the armed attempt (with its F4 stamp) like the
+          // real RPC, so the bridge's arm verification re-read sees it.
+          w.attemptBegun = true;
+          w.attempt = { ...att, attemptNo: 1, attemptedAt: '2026-12-10T12:00:00.000Z', authorizedResubmit: false };
+        },
         recordSubmission: async () => {
           if (w.recordFailures > 0) { w.recordFailures -= 1; throw new Error('db down'); }
         },
@@ -327,6 +337,9 @@ describe('platform media bridge — uncertain submissions (parity with the worke
       fetchBinary: async () => ({ bytes: new Uint8Array([1]), contentType: 'video/mp4' }),
       store: async () => undefined,
       sleep: async () => undefined,
+      // Deterministic nonce (mirrors the worker uncertainty suite), so
+      // the correlation token the arm records is assertable in history.
+      correlationNonce: () => '0123456789abcdef',
     };
     return { deps, row };
   }
@@ -345,7 +358,7 @@ describe('platform media bridge — uncertain submissions (parity with the worke
   it('reconciliation found: the discovered video completes the job, still one submission', async () => {
     const w = {
       status: 'processing', promptId: null as string | null, recordFailures: 99,
-      history: [{ video_id: 'vid-found', created_at: '2026-12-10T12:01:00.000Z', title: `a bakery at dawn [tugpt:${JOB}:1]` }],
+      history: [{ video_id: 'vid-found', created_at: '2026-12-10T12:01:00.000Z', title: `a bakery at dawn [tugpt:${JOB}:1:0123456789abcdef]` }],
       submits: 0, listCalls: 0, resolveCalls: 0,
     };
     const { deps, row } = worldDeps(w);

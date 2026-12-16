@@ -130,16 +130,16 @@ export default async function ConnectPage({ searchParams }: { searchParams: Sear
               // Connect/Reconnect actions (landed in Batch 02) are wired into
               // the Marketplace details panel via its capabilityActions slot,
               // built exactly as the pre-marketplace page built them.
-              capabilityActions: known === 'microsoft'
+              capabilityActions: known
                 ? Object.fromEntries(p.caps.map((c) => [c.capabilityKey, (
                     <CapabilityActions
                       key={c.capabilityKey}
-                      provider="microsoft"
+                      provider={known}
                       capabilityKey={c.capabilityKey}
                       state={c.state}
                       canManage={canManage}
                       hasConnection={c.connectionId !== null || p.state === 'connected'}
-                      start={routes.microsoftStart}
+                      start={known === 'google' ? routes.googleStart : routes.microsoftStart}
                     />
                   )]))
                 : undefined,

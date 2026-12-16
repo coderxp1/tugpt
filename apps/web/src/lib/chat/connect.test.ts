@@ -29,15 +29,21 @@ describe('tool registry', () => {
   it('built-in registry: Google + Microsoft 365 tools, all read-only; MCP tools come from the per-org registry', () => {
     const tools = registeredTools();
     expect(new Set(tools.map((t) => t.provider))).toEqual(new Set(['google', 'microsoft']));
-    // Calendar availability (both providers) + the 10 M365 read tools.
-    expect(tools).toHaveLength(12);
+    // Calendar availability (both providers) + the 12 M365 read tools
+    // (incl. the surface-pinned SharePoint pair, D-M2) + the 7 Google
+    // Workspace read tools (wave 4: Gmail, Drive, Docs, Sheets).
+    expect(tools).toHaveLength(21);
     expect(tools.every((t) => t.risk === 'read')).toBe(true);
-    for (const cap of ['calendar.list_events', 'mail.list_messages', 'mail.read_message', 'files.list', 'files.read', 'spreadsheet.list_sheets', 'spreadsheet.read_range', 'messaging.list_teams', 'messaging.list_channels', 'messaging.read_history']) {
+    for (const cap of ['calendar.list_events', 'mail.list_messages', 'mail.read_message', 'files.list', 'files.read', 'sharepoint.list', 'sharepoint.read', 'spreadsheet.list_sheets', 'spreadsheet.read_range', 'messaging.list_teams', 'messaging.list_channels', 'messaging.read_history']) {
       expect(hasRegisteredTool(cap, 'microsoft')).toBe(true);
+    }
+    for (const cap of ['mail.list_messages', 'mail.read_message', 'files.list', 'files.read', 'document.read', 'spreadsheet.list_sheets', 'spreadsheet.read_range']) {
+      expect(hasRegisteredTool(cap, 'google')).toBe(true);
     }
     // Write capabilities stay unregistered until the approval-gated slice.
     for (const cap of ['calendar.create_event', 'mail.send', 'files.upload', 'spreadsheet.update_range', 'messaging.post_message']) {
       expect(hasRegisteredTool(cap, 'microsoft')).toBe(false);
+      expect(hasRegisteredTool(cap, 'google')).toBe(false);
     }
     const cap = tools[0].capability;
     expect(hasRegisteredTool(cap, 'google')).toBe(true);

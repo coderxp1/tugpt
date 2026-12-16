@@ -100,6 +100,38 @@ describe('DisconnectDialog', () => {
     expect(screen.getByRole('note').getAttribute('data-gap')).toBe('B-8');
     expect(screen.getByRole('note').textContent).not.toMatch(/B-8|Needs:/);
   });
+
+  it('explains credential destruction and the separate Microsoft withdrawal only for Microsoft', () => {
+    const { unmount } = render(
+      <DisconnectDialog providerName="Microsoft" provider="microsoft" onConfirm={vi.fn().mockResolvedValue(null)} onClose={vi.fn()} />,
+    );
+    const dialog = screen.getByRole('alertdialog');
+    // Disconnect destroys TuGPT's stored credentials only; it does not
+    // sign the user out of Microsoft, and the grant itself is withdrawn
+    // by the customer in their Microsoft account.
+    expect(dialog.textContent).toContain('destroys the credentials TuGPT stores');
+    expect(dialog.textContent).toContain('does not sign you out of Microsoft');
+    expect(dialog.textContent).toContain('account.microsoft.com');
+    unmount();
+
+    render(
+      <DisconnectDialog providerName="Google" provider="google" onConfirm={vi.fn().mockResolvedValue(null)} onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole('alertdialog').textContent).not.toContain('account.microsoft.com');
+    expect(screen.getByRole('alertdialog').textContent).not.toContain('Microsoft');
+  });
+
+  it('shows the Microsoft explanation in Spanish under the es locale', () => {
+    render(
+      <I18nProvider locale="es">
+        <DisconnectDialog providerName="Microsoft" provider="microsoft" onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toContain('destruye las credenciales que guarda');
+    expect(dialog.textContent).toContain('no cierra su sesión de Microsoft');
+    expect(dialog.textContent).toContain('account.microsoft.com');
+  });
 });
 
 describe('OAuthBanner', () => {

@@ -302,6 +302,14 @@ export async function createGoogleConsent(
     readonly organizationId: string;
     readonly userId: string;
     readonly redirectUri: string;
+    /**
+     * Scope set for the consent URL. Optional and additive: when omitted
+     * the v1 behaviour is preserved exactly (the free/busy scope alone).
+     * The Connect (v2) flow passes the registry-resolved union for the
+     * requested capabilities (capability-driven Google OAuth, wave 4);
+     * the v1 callers never pass it and are unaffected.
+     */
+    readonly scopes?: readonly string[];
   }
 ): Promise<{ readonly url: string; readonly expiresAt: string }> {
   assertRedirectUri(args.redirectUri);
@@ -317,7 +325,7 @@ export async function createGoogleConsent(
   url.searchParams.set('client_id', oauthClient.clientId);
   url.searchParams.set('redirect_uri', args.redirectUri);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', GOOGLE_FREEBUSY_SCOPE);
+  url.searchParams.set('scope', args.scopes && args.scopes.length > 0 ? [...args.scopes].join(' ') : GOOGLE_FREEBUSY_SCOPE);
   // offline + consent: without both, Google may omit the refresh token,
   // and the callback refuses a credential it cannot refresh.
   url.searchParams.set('access_type', 'offline');

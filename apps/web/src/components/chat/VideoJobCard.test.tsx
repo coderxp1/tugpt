@@ -4,7 +4,8 @@
 // status (no invented progress), a finished job plays through its signed
 // URL, and a dead-lettered job shows the failure with its typed code.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { I18nProvider } from '@/i18n/provider';
 import type { MediaJob } from '@/lib/media-api/types';
 import { Conversation } from './Conversation';
@@ -144,6 +145,11 @@ describe('VideoJobCard', () => {
     const video = container.querySelector('video')!;
     expect(video.getAttribute('src')).toBe('https://storage.test/media/signed.mp4?token=abc');
     expect(video.hasAttribute('controls')).toBe(true);
+    // The finished artifact can also be downloaded from the card, as on the
+    // media detail page — previously the card offered playback only.
+    const download = screen.getByRole('link', { name: 'Descargar video' });
+    expect(download.getAttribute('href')).toBe('https://storage.test/media/signed.mp4?token=abc');
+    expect(download.hasAttribute('download')).toBe(true);
     const asked = mockFetch.mock.calls.map(([u]) => String(u));
     expect(asked).toContain(`/api/v1/media/jobs/${JOB_ID}`);
     expect(asked).toContain(`/api/v1/media/jobs/${JOB_ID}/result`);
@@ -195,6 +201,82 @@ describe('VideoJobCard', () => {
     expect(asked).not.toContain(`/api/v1/media/jobs/${JOB_ID}/result`);
   });
 
+  it('cancels a queued job from the card and settles on the refetched cancelled record', async () => {
+    const user = userEvent.setup();
+    let current = job({ status: 'queued' });
+    const calls: [string, RequestInit | undefined][] = [];
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      calls.push([String(url), init]);
+      if (String(url).endsWith('/cancel')) {
+        current = job({ status: 'cancelled', cancelReason: 'Cancelled by user', finishedAt: '2026-11-25T10:02:00Z' });
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ job: current }) });
+      }
+      if (String(url).endsWith('/result')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ url: 'https://signed.example.test/v.mp4', expiresIn: 3600 }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ job: current }) });
+    });
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    const button = screen.getByRole('button', { name: 'Cancelar generación' });
+    await user.click(button);
+    // The cancel went to the org-scoped cancel route as a POST.
+    const cancelCall = calls.find(([url]) => url.endsWith('/cancel'));
+    expect(cancelCall).toBeTruthy();
+    expect(cancelCall![1]?.method).toBe('POST');
+    // Recovery: the card settles on the job RECORD (terminal cancelled),
+    // not on the POST response — and a cancelled job never asks for a
+    // result URL, so it can never be delivered from this card.
+    await waitFor(() => expect(block.getAttribute('data-video-state')).toBe('cancelled'));
+    expect(block.textContent).toContain('La generación del video se canceló.');
+    expect(screen.queryByRole('button', { name: 'Cancelar generación' })).toBeNull();
+    expect(calls.some(([url]) => url.endsWith('/result'))).toBe(false);
+    expect(block.querySelector('video')).toBeNull();
+  });
+
+  it('offers cancel with the provider note while processing and while submission is uncertain', async () => {
+    routeJob(job({ status: 'processing' }));
+    const { unmount } = card();
+    await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(screen.getByRole('button', { name: 'Cancelar generación' })).toBeTruthy();
+    expect(screen.getByText(/Cancelar detiene este trabajo en TuGPT/)).toBeTruthy();
+    unmount();
+    cleanup();
+    routeJob(job({ status: 'submission_uncertain', submissionUncertainAt: '2026-11-25T10:01:00Z' }));
+    card();
+    await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    expect(screen.getByRole('button', { name: 'Cancelar generación' })).toBeTruthy();
+  });
+
+  it('offers no cancel control once the job is terminal', async () => {
+    routeJob(
+      job({ status: 'completed', resultPath: `org-1/${JOB_ID}.mp4`, finishedAt: '2026-11-25T10:04:00Z' }),
+      { url: 'https://signed.example.test/v.mp4', expiresIn: 3600 },
+    );
+    card();
+    await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: 'Cancelar generación' })).toBeNull();
+  });
+
+  it('keeps the job state and re-enables the control when the cancel request fails', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).endsWith('/cancel')) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ job: job({ status: 'processing' }) }) });
+    });
+    card();
+    const block = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+    const button = screen.getByRole('button', { name: 'Cancelar generación' });
+    await user.click(button);
+    // The failure is shown, the job is NOT locally marked cancelled,
+    // and the control is usable again — the record is the only truth.
+    await screen.findByText('No se pudo cancelar la generación.');
+    expect(block.getAttribute('data-video-state')).toBe('processing');
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(block.textContent).not.toContain('La generación del video se canceló.');
+  });
+
   it('offers a retry when the job state cannot be loaded', async () => {
     mockFetch.mockRejectedValue(new Error('offline'));
     card();
@@ -232,5 +314,73 @@ describe('Conversation video tool messages', () => {
     const videoBlock = await screen.findByRole('region', { name: 'Resultado de herramienta: Generación de video' });
     expect(videoBlock.getAttribute('data-video-state')).toBe('queued');
     expect(screen.getByRole('region', { name: 'Resultado de herramienta: Google Calendar' })).toBeTruthy();
+  });
+
+  it('recovers after a reload mid-generation: stored line only, progress resumes, result plays (Wave 4)', async () => {
+    vi.useFakeTimers();
+    try {
+      const processing = job({ status: 'processing', progressPercent: 42, progressStage: 'generating' });
+      const completed = job({
+        status: 'completed', resultPath: `org-1/${JOB_ID}.mp4`, finishedAt: '2026-11-25T10:04:00Z',
+      });
+      let jobFetches = 0;
+      mockFetch.mockImplementation((url: string) => {
+        if (String(url).endsWith('/result')) {
+          return Promise.resolve({
+            ok: true, status: 200,
+            json: async () => ({ url: 'https://storage.test/media/signed.mp4?token=x', expiresIn: 300 }),
+          });
+        }
+        jobFetches += 1;
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({ job: jobFetches <= 2 ? processing : completed }),
+        });
+      });
+      const tree = () => (
+        <I18nProvider locale="es">
+          <Conversation
+            messages={[
+              msg({ id: 'u1', role: 'user', content: 'Haz un video de la tienda' }),
+              msg({ id: 'tl1', content: `TuGPT responded (video job ${JOB_ID})`, capabilityKey: 'video.generate' }),
+            ]}
+            approvals={[]}
+            live={null}
+            busy={false}
+            canApprove={false}
+            logRef={{ current: null }}
+            onRun={vi.fn(async () => ({ ok: true }))}
+          />
+        </I18nProvider>
+      );
+
+      const first = render(tree());
+      await act(async () => {});
+      let block = screen.getByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+      expect(block.getAttribute('data-video-state')).toBe('processing');
+      expect(block.textContent).toContain('42%');
+      const fetchesBeforeReload = jobFetches;
+      expect(fetchesBeforeReload).toBeGreaterThanOrEqual(1);
+
+      first.unmount();
+      render(tree());
+      await act(async () => {});
+      expect(jobFetches).toBeGreaterThan(fetchesBeforeReload);
+      block = screen.getByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+      expect(block.getAttribute('data-video-state')).toBe('processing');
+      expect(block.textContent).toContain('42%');
+
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      await act(async () => {});
+      block = screen.getByRole('region', { name: 'Resultado de herramienta: Generación de video' });
+      expect(block.getAttribute('data-video-state')).toBe('completed');
+      const video = block.querySelector('video');
+      expect(video?.getAttribute('src')).toBe('https://storage.test/media/signed.mp4?token=x');
+      const fetchesAtCompletion = jobFetches;
+      await act(async () => { vi.advanceTimersByTime(15000); });
+      expect(jobFetches).toBe(fetchesAtCompletion);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

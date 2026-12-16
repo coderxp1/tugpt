@@ -33,6 +33,7 @@ import {
   submitPlatformVideoRequest, VIDEO_CAPABILITY_KEY,
 } from '@/lib/platform/media-bridge';
 import { createSsoControlClient } from '@/lib/supabase/server';
+import { imageToolsetForTurn } from './image-tools';
 import type { ChatToolset } from './connect';
 import type { ParsedToolCall } from './openai-compatible';
 
@@ -160,8 +161,9 @@ export function buildPlatformToolset(scope: TurnScope, entitled: EntitledCapabil
         return {
           ok: true,
           mediaJobId: jobId,
+          mediaJobKind: 'video',
           content: JSON.stringify({
-            jobId, status: 'queued', alreadyExists,
+            jobId, kind: 'video', status: 'queued', alreadyExists,
             note: 'The video is being generated. Its progress card is shown in this conversation and the finished video will play there and in the media library; tell the user it has been queued.',
           }),
         };
@@ -228,6 +230,12 @@ export async function platformToolsetForTurn(scope: TurnScope): Promise<ChatTool
       },
     }));
   }
+  // The image tool is not a platform capability (no binding/endpoint):
+  // it rides the Studio's media lane and carries its own fail-closed
+  // offering check (deployment configured + media_generation flag).
+  // Its failure degrades to "no image tool", never to a broken turn.
+  const image = await imageToolsetForTurn(scope).catch(() => null);
+  if (image) toolsets.push(image);
   if (toolsets.length === 0) return null;
   return toolsets.reduce((combined, next) => unionToolsets(combined, next));
 }

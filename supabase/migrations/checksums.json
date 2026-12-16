@@ -177,5 +177,14 @@
   "20261129000034_media_visibility_result.sql": "2ffa05f8c7be16595f98da11d9b8e1693519b9955a59526bae9b22fb627f1b6d",
   "20261129000035_workspace_tool_result_persistence.sql": "57b912ab542f2d633f0f08732b4078ca91625999d57a3f9ae42350882f30efc9",
   "20261129000036_media_scoped_screening_grants.sql": "6cc806a83b226f9eba06715e9bd942526582f523db528d210f8357db05ab6b6c",
-  "20261129000037_media_screening_review_rpc.sql": "2a401726b568729ba31bac0b4b0db1ebb7810d24a09ff5b8c2c298158808032e"
+  "20261129000037_media_screening_review_rpc.sql": "2a401726b568729ba31bac0b4b0db1ebb7810d24a09ff5b8c2c298158808032e",
+  "20261129000038_desktop_auth_code_store.sql": "8c4224a5d40a090fbb16cd79317650facaff46bff8faaacbc0d42293f980b126",
+  "20261129000039_sharepoint_capability_separation.sql": "6ab33355633e12a9c0632ec9ff20272eb38f39a91655f24835c9ad0411e10041",
+  "20261129000040_google_workspace_capabilities.sql": "cc03a38dbd66eb830f304afc3a9f25332684acb58194ef14365a17f4bf4c4abd",
+  "20261129000041_entitlement_reservations.sql": "bc1b8e280542876eb6f577ae0504d4ab158866f2f3da6a66a3627b2de9eed454",
+  "20261129000042_price_book_version_capture.sql": "30fead719472278186794a6c01c15c2faa475ae93672a37ad19513a960df3f5f",
+  "20261129000043_billing_period_timestamptz.sql": "3326033d5f82bbd2835ad027184498e917ecff9d59e441fabb6c8d06459e62ec",
+  "20261129000044_desktop_auth_redeem_code.sql": "7e56f462adfde024e0df2fa13b13a5dcfa1deb1679a08fd64d12348de52fb454",
+  "20261129000045_transcription_submission_uncertain_code.sql": "4dde5a72c60a3b59dd504fe7ccf3dbf03dc64bcfc0ff2b2fe950b64908c42d49",
+  "20261129000046_manual_recon_request_id_unique.sql": "8c54072f389dcaa8e90de7d5d6c7c02d66569b0ab3641f3ce3720a3796708272"
 }

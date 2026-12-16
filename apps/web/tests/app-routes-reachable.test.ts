@@ -37,6 +37,7 @@ import { NAV_ITEMS, isActive } from '../src/components/shell/nav-items';
 
 /** Pages that are arrived at some way other than the primary navigation. */
 const REACHED_BY: ReadonlyArray<{ path: string; by: string }> = [
+  { path: '/workspace/media', by: 'DashboardFrame workspace sidebar "Media Studio" link (components/hub/DashboardFrame.tsx workspace navigation), on every workspace page.' },
   { path: '/dashboard/connect', by: 'DashboardFrame sidebar "Connect" link, the Chat @ picker empty state, and Settings "Manage connections".' },
   { path: '/dashboard/crm', by: 'DashboardFrame sidebar "CRM" link (components/hub/DashboardFrame.tsx org navigation), on every dashboard page.' },
   { path: '/dashboard/crm/contacts', by: 'The CRM section tabs (components/crm/CrmTabs.tsx) rendered by the CRM layout on every CRM page, and the contacts count on the CRM overview.' },

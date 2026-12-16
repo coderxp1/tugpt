@@ -26,12 +26,18 @@ export interface ToolExecution {
   readonly code?: string;
   readonly content: string;
   /**
-   * Set when the call submitted a media job (platform video generation):
+   * Set when the call submitted a media job (platform media generation):
    * the tool_result event carries it so the messages route can persist the
    * job id in the stored tool line, where the conversation finds it again
    * after a reload. Absent for every other tool.
    */
   readonly mediaJobId?: string;
+  /**
+   * The kind of media job `mediaJobId` names, so the stored line's suffix is
+   * kind-aware (" (image job …)" vs " (video job …)"). Absent means 'video'
+   * at the writers (the only kind early executors could produce).
+   */
+  readonly mediaJobKind?: 'image' | 'video';
 }
 
 export interface TurnPorts {
@@ -42,7 +48,7 @@ export interface TurnPorts {
 
 export type TurnEvent =
   | { readonly type: 'tool_start'; readonly tool: string; readonly callId: string }
-  | { readonly type: 'tool_result'; readonly tool: string; readonly callId: string; readonly ok: boolean; readonly code?: string; readonly mediaJobId?: string }
+  | { readonly type: 'tool_result'; readonly tool: string; readonly callId: string; readonly ok: boolean; readonly code?: string; readonly mediaJobId?: string; readonly mediaJobKind?: 'image' | 'video' }
   | { readonly type: 'delta'; readonly text: string };
 
 export interface TurnInput {
@@ -232,7 +238,7 @@ async function* runOne(call: ParsedToolCall, ports: Pick<TurnPorts, 'executeTool
   let result: ToolExecution;
   try { result = await ports.executeTool(call); }
   catch { result = { ok: false, code: 'INTERNAL', content: JSON.stringify({ error: 'INTERNAL' }) }; }
-  yield { type: 'tool_result', tool: call.name, callId: call.id, ok: result.ok, ...(result.code ? { code: result.code } : {}), ...(result.mediaJobId ? { mediaJobId: result.mediaJobId } : {}) };
+  yield { type: 'tool_result', tool: call.name, callId: call.id, ok: result.ok, ...(result.code ? { code: result.code } : {}), ...(result.mediaJobId ? { mediaJobId: result.mediaJobId, ...(result.mediaJobKind ? { mediaJobKind: result.mediaJobKind } : {}) } : {}) };
   messages.push({ role: 'tool', tool_call_id: call.id, content: result.content });
   return { ok: result.ok, code: result.code };
 }

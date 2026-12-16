@@ -13,6 +13,7 @@ function FallbackApp(): React.JSX.Element {
   return (
     <div className="card">
       <span className="mark">TuGPT</span>
+      <p className="brandline">TuGPT Desktop</p>
       <h1>Connecting to TuGPT…</h1>
       <p>
         The desktop app could not reach <code>{target}</code> just now. It

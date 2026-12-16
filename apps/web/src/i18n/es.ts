@@ -516,7 +516,7 @@ export const es = {
   'analytics.range.7d': '7 días',
   'analytics.range.30d': '30 días',
   'analytics.range.90d': '90 días',
-  'analytics.empty': 'No hay uso registrado en este período. El chat, la generación de imágenes y el uso de herramientas MCP aún no se registran, así que esto no significa que su equipo no haya usado nada.',
+  'analytics.empty': 'No hay uso registrado en este período. Los trabajos de medios y las llamadas a herramientas se cuentan en sus propias secciones, así que esto no significa que su equipo no haya usado nada.',
   'analytics.totalsTitle': 'Resumen del período',
   'analytics.events': 'Llamadas registradas',
   'analytics.pricedEvents': 'Con precio conocido',

@@ -7,6 +7,7 @@ import { ApprovalCard } from './ApprovalCard';
 import { Markdown } from './Markdown';
 import { ToolResult } from './ToolResult';
 import { ToolState, type ToolRunState } from './ToolState';
+import { ImageJobCard } from './ImageJobCard';
 import { VideoJobCard } from './VideoJobCard';
 import { Icon } from '@/components/workspace/icons';
 import { splitAttachments } from '@/lib/workspace/attachments';
@@ -56,14 +57,16 @@ function capabilityFor(m: Message, capabilities: readonly Capability[]): Capabil
 }
 
 /**
- * One saved tool message. A platform video submission carries its media job
- * id in the stored line; those render the video card, which follows the job
- * (queued, generating, ready, failed) instead of the generic result block.
- * Live turns file the same stored row, so both render the identical card.
+ * One saved tool message. A platform media submission carries its media job
+ * id in the stored line, kind-aware; those render the job's card (video or
+ * image), which follows the job (queued, generating, ready, held, failed)
+ * instead of the generic result block. Live turns file the same stored row,
+ * so both render the identical card.
  */
 function ToolMessage({ m, capabilities }: { m: Message; capabilities: readonly Capability[] }) {
-  const videoJobId = parseStoredToolResult(m.content, m.status).videoJobId;
-  if (videoJobId) return <VideoJobCard jobId={videoJobId} />;
+  const stored = parseStoredToolResult(m.content, m.status);
+  if (stored.imageJobId) return <ImageJobCard jobId={stored.imageJobId} />;
+  if (stored.videoJobId) return <VideoJobCard jobId={stored.videoJobId} />;
   return <ToolResult content={m.content} status={m.status} capabilityKey={m.capabilityKey} capability={capabilityFor(m, capabilities)} toolResult={m.toolResult ?? null} />;
 }
 

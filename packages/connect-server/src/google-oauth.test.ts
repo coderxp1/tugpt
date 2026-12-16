@@ -56,10 +56,20 @@ function sealPlatform(db: FakeSupabase, secretName: string, plaintext: string): 
   ]);
 }
 
+const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+const DRIVE_METADATA_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly';
+
 function provisionedDb(): FakeSupabase {
   const db = new FakeSupabase();
   sealPlatform(db, 'oauth_client', JSON.stringify({ client_id: 'cid', client_secret: 'cs' }));
   sealPlatform(db, 'oauth_state_secret', 'state-signing-key');
+  // Registry rows (migration 20261112000001 + 20261129000040): the flow
+  // resolves scopes from the registry, never from code.
+  db.seed('integration_provider_capabilities', [
+    { provider_key: PROVIDER, capability_key: 'calendar.find_availability', required_scopes: [GOOGLE_FREEBUSY_SCOPE] },
+    { provider_key: PROVIDER, capability_key: 'mail.read_message', required_scopes: [GMAIL_READONLY_SCOPE] },
+    { provider_key: PROVIDER, capability_key: 'files.list', required_scopes: [DRIVE_METADATA_SCOPE] },
+  ]);
   return db;
 }
 
@@ -148,6 +158,11 @@ describe('google connect oauth — start', () => {
 
   it('fails closed when the OAuth client is not provisioned: no URL, no pending authorization', async () => {
     const db = new FakeSupabase(); // no platform secrets at all
+    // Registry seeded, so resolution succeeds and the failure is the
+    // unprovisioned client vault (the wave-4 ordering: registry first).
+    db.seed('integration_provider_capabilities', [
+      { provider_key: PROVIDER, capability_key: 'calendar.find_availability', required_scopes: [GOOGLE_FREEBUSY_SCOPE] },
+    ]);
     const fetchStub = new FetchStub();
 
     await expect(
@@ -161,6 +176,45 @@ describe('google connect oauth — start', () => {
     ).rejects.toMatchObject({ code: 'CONFIG_MISSING' });
     expect(db.rows('oauth_pending_authorizations')).toHaveLength(0);
     expect(fetchStub.calls).toHaveLength(0);
+  });
+
+  it('fails closed on an unknown capability BEFORE any row is written', async () => {
+    const db = provisionedDb();
+    const fetchStub = new FetchStub();
+
+    await expect(
+      startGoogleConnectOAuth({
+        db: db.asClient(),
+        oauth: deps(db, fetchStub),
+        organizationId: ORG,
+        userId: USER,
+        redirectUri: REDIRECT,
+        capabilities: ['mail.read_message', 'calendar.delete_everything'],
+      }),
+    ).rejects.toThrow('not available for Google');
+    expect(db.rows('connected_accounts')).toHaveLength(0);
+    expect(db.rows('oauth_pending_authorizations')).toHaveLength(0);
+  });
+
+  it('capability-driven start: consent URL and rows carry the registry union for the requested capabilities', async () => {
+    const db = provisionedDb();
+    const fetchStub = new FetchStub();
+
+    const start = await startGoogleConnectOAuth({
+      db: db.asClient(),
+      oauth: deps(db, fetchStub),
+      organizationId: ORG,
+      userId: USER,
+      redirectUri: REDIRECT,
+      capabilities: ['mail.read_message', 'files.list'],
+    });
+
+    const scopeParam = new URL(start.url).searchParams.get('scope');
+    expect(scopeParam).toBe(`${GMAIL_READONLY_SCOPE} ${DRIVE_METADATA_SCOPE}`);
+    const connections = db.rows('connected_accounts');
+    expect(connections[0]).toMatchObject({ scopes: [GMAIL_READONLY_SCOPE, DRIVE_METADATA_SCOPE] });
+    const pending = db.rows('oauth_pending_authorizations');
+    expect(pending[0]).toMatchObject({ requested_scopes: [GMAIL_READONLY_SCOPE, DRIVE_METADATA_SCOPE] });
   });
 });
 
@@ -365,7 +419,76 @@ describe('google connect oauth — complete', () => {
         redirectUri: REDIRECT,
         userId: USER,
       }),
-    ).rejects.toThrow('do not include calendar.freebusy');
+    ).rejects.toThrow('do not include all requested scopes');
+    expect(broker.storeCalls).toHaveLength(0);
+  });
+
+  it('capability-driven completion: the grant is reconciled against the requested set, not the free/busy scope', async () => {
+    const db = provisionedDb();
+    const fetchStub = new FetchStub();
+    const broker = new FakeBroker();
+    const start = await startGoogleConnectOAuth({
+      db: db.asClient(),
+      oauth: deps(db, fetchStub),
+      organizationId: ORG,
+      userId: USER,
+      redirectUri: REDIRECT,
+      capabilities: ['mail.read_message'],
+    });
+    const state = new URL(start.url).searchParams.get('state') as string;
+
+    // A grant of the requested scope (and NOT freebusy) completes.
+    fetchStub.tokenBody = {
+      access_token: 'access-1',
+      refresh_token: 'refresh-1',
+      expires_in: 3600,
+      scope: `openid ${GMAIL_READONLY_SCOPE}`,
+    };
+    const result = await completeGoogleConnectOAuth({
+      db: db.asClient(),
+      broker: broker.asClient(),
+      oauth: deps(db, fetchStub),
+      code: 'auth-code-1',
+      state,
+      redirectUri: REDIRECT,
+      userId: USER,
+    });
+    expect(result).toEqual({ organizationId: ORG, connectionId: start.connectionId });
+    expect(broker.storeCalls).toHaveLength(1);
+  });
+
+  it('capability-driven completion: a grant missing a requested scope stores nothing', async () => {
+    const db = provisionedDb();
+    const fetchStub = new FetchStub();
+    fetchStub.tokenBody = {
+      access_token: 'access-1',
+      refresh_token: 'refresh-1',
+      expires_in: 3600,
+      scope: `openid ${GOOGLE_FREEBUSY_SCOPE}`, // freebusy granted, gmail.readonly requested
+    };
+    const broker = new FakeBroker();
+    const start = await startGoogleConnectOAuth({
+      db: db.asClient(),
+      oauth: deps(db, fetchStub),
+      organizationId: ORG,
+      userId: USER,
+      redirectUri: REDIRECT,
+      capabilities: ['mail.read_message'],
+    });
+    const state = new URL(start.url).searchParams.get('state') as string;
+    expect(start.connectionId).toBeTruthy();
+
+    await expect(
+      completeGoogleConnectOAuth({
+        db: db.asClient(),
+        broker: broker.asClient(),
+        oauth: deps(db, fetchStub),
+        code: 'auth-code-1',
+        state,
+        redirectUri: REDIRECT,
+        userId: USER,
+      }),
+    ).rejects.toThrow('do not include all requested scopes');
     expect(broker.storeCalls).toHaveLength(0);
   });
 

@@ -503,7 +503,7 @@ export const en: Dictionary = {
   'analytics.range.7d': '7 days',
   'analytics.range.30d': '30 days',
   'analytics.range.90d': '90 days',
-  'analytics.empty': 'No recorded usage in this period. Chat, image generation and MCP tool use are not tracked yet, so this does not mean your team used nothing.',
+  'analytics.empty': 'No recorded usage in this period. Media jobs and tool calls are counted in their own sections, so this does not mean your team used nothing.',
   'analytics.totalsTitle': 'Period summary',
   'analytics.events': 'Recorded calls',
   'analytics.pricedEvents': 'Priced',

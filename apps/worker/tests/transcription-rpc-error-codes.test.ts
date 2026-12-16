@@ -4,10 +4,12 @@ import path from 'node:path';
 import type { ProviderErrorCategory } from '@tugpt/ai-providers';
 import {
   TRANSCRIPTION_ERROR_CODES,
+  isAmbiguousSubmissionCategory,
   isTransientMediaCode,
   isTransientProviderCategory,
   mapMediaErrorToTranscriptionCode,
   mapProviderErrorToTranscriptionCode,
+  submissionUncertainDetail,
 } from '../src/transcription-rpc-error-codes';
 import type { MediaErrorCode } from '../src/whatsapp-media';
 
@@ -75,8 +77,12 @@ describe('the worker and the database agree on the vocabulary', () => {
     expect(TRANSCRIPTION_ERROR_CODES.length).toBeGreaterThanOrEqual(8);
   });
 
-  it('the failed_jobs CHECK accepts exactly the codes the worker can produce', () => {
-    expect([...checkConstraintCodes()].sort()).toEqual([...TRANSCRIPTION_ERROR_CODES].sort());
+  it('the failed_jobs CHECK accepts exactly the codes the worker could produce before migration 045', () => {
+    // The original migration predates 20261129000045, which grew the
+    // vocabulary by exactly one code (pinned in the 045 block below);
+    // the original lists are the current vocabulary minus that code.
+    const before045 = TRANSCRIPTION_ERROR_CODES.filter((c) => c !== 'TRANSCRIPTION_SUBMISSION_UNCERTAIN');
+    expect([...checkConstraintCodes()].sort()).toEqual([...before045].sort());
   });
 
   /**
@@ -85,11 +91,71 @@ describe('the worker and the database agree on the vocabulary', () => {
    * codes it rejected were codes the database would happily have stored.
    */
   it('the archive RPC allowlist accepts exactly the same codes', () => {
-    expect([...archiveAllowlistCodes()].sort()).toEqual([...TRANSCRIPTION_ERROR_CODES].sort());
+    const before045 = TRANSCRIPTION_ERROR_CODES.filter((c) => c !== 'TRANSCRIPTION_SUBMISSION_UNCERTAIN');
+    expect([...archiveAllowlistCodes()].sort()).toEqual([...before045].sort());
   });
 
   it('lists no code twice', () => {
     expect(new Set(TRANSCRIPTION_ERROR_CODES).size).toBe(TRANSCRIPTION_ERROR_CODES.length);
+  });
+});
+
+/**
+ * Migration 20261129000045 grows the vocabulary by exactly one code,
+ * TRANSCRIPTION_SUBMISSION_UNCERTAIN (F4: a submission whose outcome is
+ * ambiguous is parked for manual reconciliation, never resubmitted). It
+ * restates the failed_jobs CHECK and replaces the archive RPC whole, per
+ * this repo's convention, so from that migration on the DATABASE lists are
+ * the ones in 045. The app-layer switch has since landed (the worker
+ * archives submission-uncertain terminations under the dedicated code,
+ * marker retained), so the worker vocabulary now equals the 045 lists
+ * exactly. These assertions pin that equality in BOTH lists: a code added
+ * to the CHECK but not the RPC allowlist is the 2026-08-19 defect in its
+ * original shape, and a code added to neither would make this block
+ * compare stale lists and pass.
+ */
+const MIGRATION_045 = path.resolve(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'supabase',
+  'migrations',
+  '20261129000045_transcription_submission_uncertain_code.sql'
+);
+
+const sql045 = readFileSync(MIGRATION_045, 'utf8');
+
+function checkConstraintCodesIn(text: string): string[] {
+  const start = text.indexOf('ADD CONSTRAINT failed_jobs_error_code_check');
+  expect(start, 'failed_jobs CHECK constraint not found in the migration').toBeGreaterThan(-1);
+  const end = text.indexOf('CREATE OR REPLACE FUNCTION', start);
+  const body = text.slice(start, end);
+  return [...new Set(body.match(/'TRANSCRIPTION_[A-Z_]+'/g) ?? [])].map((s) => s.slice(1, -1));
+}
+
+function archiveAllowlistCodesIn(text: string): string[] {
+  const start = text.indexOf('IF p_error_code IS NULL OR p_error_code NOT IN (');
+  expect(start, 'archive allowlist not found in the migration').toBeGreaterThan(-1);
+  const end = text.indexOf('END IF;', start);
+  const body = text.slice(start, end);
+  return [...new Set(body.match(/'TRANSCRIPTION_[A-Z_]+'/g) ?? [])].map((s) => s.slice(1, -1));
+}
+
+describe('migration 20261129000045 grows the vocabulary by exactly one code', () => {
+  const expected = [...TRANSCRIPTION_ERROR_CODES].sort();
+
+  it('found a plausible number of codes in migration 045 (control)', () => {
+    expect(checkConstraintCodesIn(sql045).length).toBeGreaterThanOrEqual(8);
+    expect(archiveAllowlistCodesIn(sql045).length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('the 045 failed_jobs CHECK is exactly the worker vocabulary after the switch', () => {
+    expect([...checkConstraintCodesIn(sql045)].sort()).toEqual(expected);
+  });
+
+  it('the 045 archive RPC allowlist is the same set, not a subset', () => {
+    expect([...archiveAllowlistCodesIn(sql045)].sort()).toEqual(expected);
   });
 });
 
@@ -205,5 +271,33 @@ describe('the mappings themselves', () => {
     ['MEDIA_AUTH_ERROR', 'TRANSCRIPTION_MEDIA_AUTH_ERROR'],
   ] as const)('maps %s to %s', (code, expected) => {
     expect(mapMediaErrorToTranscriptionCode(code)).toBe(expected);
+  });
+});
+
+// ===========================================================================
+// Submission ambiguity (F4)
+// ===========================================================================
+
+describe('submission ambiguity (F4)', () => {
+  it.each(['NETWORK_FAILURE', 'TIMEOUT', 'HTTP_408', 'HTTP_429', 'HTTP_5XX', 'MALFORMED_PROVIDER_RESPONSE'])(
+    'treats %s as submission-ambiguous: acceptance cannot be disproved without a reference',
+    (category) => {
+      expect(isAmbiguousSubmissionCategory(category as ProviderErrorCategory)).toBe(true);
+    }
+  );
+
+  it.each(['HTTP_400', 'HTTP_401', 'HTTP_403', 'HTTP_404', 'HTTP_422', 'INVALID_REQUEST', 'INVALID_CONFIGURATION', 'EMPTY_OUTPUT', 'OUTPUT_TOO_LONG', 'UNKNOWN_FAILURE'])(
+    'treats %s as a definitive rejection, not ambiguity',
+    (category) => {
+      expect(isAmbiguousSubmissionCategory(category as ProviderErrorCategory)).toBe(false);
+    }
+  );
+
+  it('builds the dead-letter marker, with the provider reference when one was captured', () => {
+    expect(submissionUncertainDetail('NETWORK_FAILURE')).toBe('submission_uncertain:NETWORK_FAILURE');
+    expect(submissionUncertainDetail('SUBMISSION_RECORD_FAILED', 'job-123')).toBe(
+      'submission_uncertain:SUBMISSION_RECORD_FAILED:job-123'
+    );
+    expect(submissionUncertainDetail('HTTP_5XX', null)).toBe('submission_uncertain:HTTP_5XX');
   });
 });
