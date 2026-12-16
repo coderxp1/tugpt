@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import {
   manualReconciliationRequestKey,
   reconcileUnmatchedCharge,
+  type ManualDraftAttemptView,
   type ManualReconciliationInput,
   type ManualReconciliationPorts,
   type ManualReservationView,
@@ -11,6 +12,9 @@ const ORG = "11111111-1111-4111-8111-111111111111";
 const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
 const ACTOR = "33333333-3333-4333-8333-333333333333";
 const RESERVATION = "44444444-4444-4444-8444-444444444444";
+const ATTEMPT = "55555555-5555-4555-8555-555555555555";
+const DRAFT_JOB = "66666666-6666-4666-8666-666666666666";
+const ATTEMPT_KEY = `draft-model:${DRAFT_JOB}:1`;
 const NOW = new Date("2026-12-15T12:00:00Z");
 
 function baseInput(overrides: Partial<ManualReconciliationInput> = {}): ManualReconciliationInput {
@@ -40,11 +44,37 @@ function reservationView(overrides: Partial<ManualReservationView> = {}): Manual
   };
 }
 
+function attemptView(overrides: Partial<ManualDraftAttemptView> = {}): ManualDraftAttemptView {
+  return {
+    id: ATTEMPT,
+    organizationId: ORG,
+    draftGenerationJobId: DRAFT_JOB,
+    state: "reconciled_consumed",
+    idempotencyKey: ATTEMPT_KEY,
+    providerUsageEventId: null,
+    ...overrides,
+  };
+}
+
+function draftInput(overrides: Partial<ManualReconciliationInput> = {}): ManualReconciliationInput {
+  return baseInput({
+    provider: "langdock",
+    model: "gpt-5-mini",
+    modality: "text",
+    quantities: { input_tokens: 1200, output_tokens: 340 },
+    providerReference: "provider-draft-1",
+    draftAttemptId: ATTEMPT,
+    ...overrides,
+  });
+}
+
 function fakePorts(overrides: Partial<ManualReconciliationPorts> = {}) {
   const ports: ManualReconciliationPorts = {
     membershipRole: vi.fn(async () => "owner"),
     findUsageEventByRequestId: vi.fn(async () => null),
     getReservation: vi.fn(async () => null),
+    getDraftAttempt: vi.fn(async () => null),
+    linkDraftAttemptUsageEvent: vi.fn(async () => true),
     reconcileReservation: vi.fn(async () => true),
     recordUsage: vi.fn(async () => ({ id: "event-1" })),
     writeAudit: vi.fn(async () => undefined),
@@ -278,6 +308,112 @@ describe("reconcileUnmatchedCharge — reservation disposition", () => {
       NOW,
     );
     expect(result).toMatchObject({ status: "refused", reason: "reservation_not_found" });
+    expect(ports.recordUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconcileUnmatchedCharge — draft attempt disposition (migration 048)", () => {
+  it("records the charge under the attempt key — never a manual-recon key — and links it in the same call", async () => {
+    const ports = fakePorts({ getDraftAttempt: vi.fn(async () => attemptView()) });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "recorded", via: "draft_attempt", eventId: "event-1" });
+    const written = (ports.recordUsage as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(written.requestId).toBe(ATTEMPT_KEY);
+    expect(written.requestId).not.toContain("manual-recon:");
+    expect(written.draftGenerationJobId).toBe(DRAFT_JOB);
+    expect(written.metadata).toMatchObject({
+      source: "manual_reconciliation",
+      draft_attempt_id: ATTEMPT,
+      draft_generation_job_id: DRAFT_JOB,
+    });
+    expect(ports.linkDraftAttemptUsageEvent).toHaveBeenCalledWith(ATTEMPT, "event-1");
+    // The audit trail carries the attempt key as the request identity.
+    const entry = (ports.writeAudit as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(entry.outcome).toBe("recorded");
+    expect(entry.details).toMatchObject({ request_id: ATTEMPT_KEY, draft_attempt_id: ATTEMPT });
+  });
+
+  it("reports an already linked attempt as already recorded and writes nothing", async () => {
+    const ports = fakePorts({
+      getDraftAttempt: vi.fn(async () => attemptView({ providerUsageEventId: "event-linked" })),
+    });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "already_recorded", eventId: "event-linked" });
+    expect(ports.recordUsage).not.toHaveBeenCalled();
+    expect(ports.linkDraftAttemptUsageEvent).not.toHaveBeenCalled();
+  });
+
+  it("finds an event recorded under the attempt key and completes the link instead of recording a second one", async () => {
+    const ports = fakePorts({
+      getDraftAttempt: vi.fn(async () => attemptView()),
+      findUsageEventByRequestId: vi.fn(async (_org: string, key: string) =>
+        key === ATTEMPT_KEY ? { id: "event-orphan" } : null,
+      ),
+    });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "already_recorded", eventId: "event-orphan" });
+    expect(ports.recordUsage).not.toHaveBeenCalled();
+    expect(ports.linkDraftAttemptUsageEvent).toHaveBeenCalledWith(ATTEMPT, "event-orphan");
+  });
+
+  it("refuses when the attempt-key event cannot be linked", async () => {
+    const ports = fakePorts({
+      getDraftAttempt: vi.fn(async () => attemptView()),
+      findUsageEventByRequestId: vi.fn(async () => ({ id: "event-orphan" })),
+      linkDraftAttemptUsageEvent: vi.fn(async () => false),
+    });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "refused", reason: "draft_attempt_link_failed" });
+    expect(ports.recordUsage).not.toHaveBeenCalled();
+  });
+
+  it("records but reports the partial outcome when the link fails after recording", async () => {
+    const ports = fakePorts({
+      getDraftAttempt: vi.fn(async () => attemptView()),
+      linkDraftAttemptUsageEvent: vi.fn(async () => false),
+    });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "recorded", via: "draft_attempt", eventId: "event-1" });
+    const entry = (ports.writeAudit as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(entry.outcome).toBe("recorded_link_failed");
+  });
+
+  it.each(["submission_uncertain", "succeeded", "reconciled_released", "superseded"])(
+    "refuses an attempt in state %s with nothing recorded: only reconciled_consumed establishes the charge",
+    async (state) => {
+      const ports = fakePorts({ getDraftAttempt: vi.fn(async () => attemptView({ state })) });
+      const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+      expect(result).toMatchObject({ status: "refused", reason: "draft_attempt_not_reconciled" });
+      expect(ports.recordUsage).not.toHaveBeenCalled();
+      expect(ports.linkDraftAttemptUsageEvent).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an attempt from another tenant and records nothing against it", async () => {
+    const ports = fakePorts({
+      getDraftAttempt: vi.fn(async () => attemptView({ organizationId: OTHER_ORG })),
+    });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "refused", reason: "draft_attempt_org_mismatch" });
+    expect(ports.recordUsage).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown attempt id", async () => {
+    const ports = fakePorts({ getDraftAttempt: vi.fn(async () => null) });
+    const result = await reconcileUnmatchedCharge(ports, draftInput(), NOW);
+    expect(result).toMatchObject({ status: "refused", reason: "draft_attempt_not_found" });
+    expect(ports.recordUsage).not.toHaveBeenCalled();
+  });
+
+  it("refuses a call naming both a reservation and a draft attempt", async () => {
+    const ports = fakePorts({ getDraftAttempt: vi.fn(async () => attemptView()) });
+    const result = await reconcileUnmatchedCharge(
+      ports,
+      draftInput({ reservationId: RESERVATION }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "refused", reason: "invalid_input" });
+    expect(ports.getDraftAttempt).not.toHaveBeenCalled();
     expect(ports.recordUsage).not.toHaveBeenCalled();
   });
 });

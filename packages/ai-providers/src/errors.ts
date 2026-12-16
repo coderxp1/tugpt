@@ -24,6 +24,98 @@
  * (no circular dependency).
  */
 
+/**
+ * G1 dispatch phase: where a failure occurred relative to the provider
+ * dispatch. Classification is by ORIGIN, not category alone (see
+ * AGENT4-G1-REMEDIATION.md §5.2):
+ *
+ *   - `not_dispatched` — local validation / request construction failed
+ *     before any HTTP dispatch. Nothing was sent; nothing could be billed.
+ *   - `rejected_before_execution` — the provider returned a definitive
+ *     rejection proving this dispatch did not execute (HTTP 400/401/403/
+ *     404/422). The Langdock model-specific 400 and the model-quota 429
+ *     used by model rotation are also proven non-executions, but ONLY in
+ *     the rotation context that identifies them as model-specific — the
+ *     rotating adapter reclassifies those explicitly (see
+ *     langdock-rotation.ts). A bare 429 is NOT in this phase.
+ *   - `ambiguous_after_dispatch` — the dispatch may have been accepted
+ *     and billed: fetch throw, abort/timeout, network failure, HTTP 408,
+ *     non-model 429, 5xx, malformed successful response, unknown failure.
+ *     Automation must stop; the outcome is submission_uncertain.
+ */
+export type ProviderDispatchPhase =
+  | 'not_dispatched'
+  | 'rejected_before_execution'
+  | 'ambiguous_after_dispatch';
+
+/** HTTP statuses whose response proves the dispatch did not execute. */
+export const DEFINITIVE_REJECTION_HTTP_STATUSES: readonly number[] = [400, 401, 403, 404, 422];
+
+const DEFINITIVE_REJECTION_CATEGORIES: ReadonlySet<ProviderErrorCategory> = new Set([
+  'HTTP_400',
+  'HTTP_401',
+  'HTTP_403',
+  'HTTP_404',
+  'HTTP_422',
+]);
+
+const NOT_DISPATCHED_CATEGORIES: ReadonlySet<ProviderErrorCategory> = new Set([
+  'INVALID_CONFIGURATION',
+  'INVALID_REQUEST',
+]);
+
+/**
+ * Derive the dispatch phase for an error that was not explicitly
+ * classified at its origin. Explicit classification (the ProviderError
+ * constructor's fifth argument, or `withDispatchPhase`) always wins —
+ * this derivation is the default for errors constructed without one.
+ */
+export function classifyDispatchPhase(
+  category: ProviderErrorCategory,
+  httpStatus?: number
+): ProviderDispatchPhase {
+  if (NOT_DISPATCHED_CATEGORIES.has(category)) return 'not_dispatched';
+  if (
+    (httpStatus !== undefined && DEFINITIVE_REJECTION_HTTP_STATUSES.includes(httpStatus)) ||
+    DEFINITIVE_REJECTION_CATEGORIES.has(category)
+  ) {
+    return 'rejected_before_execution';
+  }
+  return 'ambiguous_after_dispatch';
+}
+
+/**
+ * Identity and usage of a provider dispatch that COMPLETED at the
+ * provider — a response was returned, with a provider reference and
+ * token usage — but whose output was then rejected by local output
+ * validation (EMPTY_OUTPUT / OUTPUT_TOO_LONG).
+ *
+ * Such a dispatch may have been billed by the provider even though no
+ * usable output exists. An error that discards this payload makes the
+ * dispatch invisible to accounting: no usage event can be recorded and
+ * no execution attempt can be linked or closed accurately (G1 finding
+ * A3). Carriers of a ProviderError with `completedDispatch` set must
+ * settle the accounting for that dispatch — record the usage event
+ * under the attempt's durable key and close the attempt — before any
+ * terminal handling that would release the quota hold.
+ *
+ * Deliberately carries no response text: accounting needs the identity
+ * and the quantities, never the content.
+ */
+export interface CompletedDispatch {
+  /** The provider's own call/completion identifier (the response id). */
+  readonly providerReference: string;
+  /** The model that produced the response. */
+  readonly model: string;
+  /** Provider-reported token usage for the completed dispatch. */
+  readonly usage: {
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly totalTokens: number;
+  };
+  readonly latencyMs: number;
+}
+
 /** Normalized error categories for provider failures. */
 export type ProviderErrorCategory =
   | 'NETWORK_FAILURE'
@@ -147,12 +239,27 @@ export class ProviderError extends Error {
    * persist and log. Undefined when the provider gave nothing usable.
    */
   readonly providerDetail?: string;
+  /**
+   * G1 dispatch phase (see the type above). Derived from category/status
+   * when not supplied explicitly; adapters and the rotating adapter pass
+   * it explicitly where the origin proves a phase the derivation cannot
+   * know (notably the model-specific rejections used by rotation).
+   */
+  readonly dispatchPhase: ProviderDispatchPhase;
+  /**
+   * Set only when the provider dispatch completed (a response with a
+   * provider reference and usage was returned) and the failure is a
+   * local rejection of that response's output. See CompletedDispatch.
+   */
+  readonly completedDispatch?: CompletedDispatch;
 
   constructor(
     provider: string,
     category: ProviderErrorCategory,
     httpStatus?: number,
-    providerDetail?: string
+    providerDetail?: string,
+    dispatchPhase?: ProviderDispatchPhase,
+    completedDispatch?: CompletedDispatch
   ) {
     super(category);
     this.name = 'ProviderError';
@@ -160,6 +267,42 @@ export class ProviderError extends Error {
     this.category = category;
     this.httpStatus = httpStatus;
     this.providerDetail = sanitizeProviderDetail(providerDetail);
+    this.dispatchPhase = dispatchPhase ?? classifyDispatchPhase(category, httpStatus);
+    this.completedDispatch = completedDispatch;
+  }
+
+  /**
+   * A copy of this error with an explicitly classified dispatch phase,
+   * preserving provider, category, HTTP status and sanitized detail.
+   * Used where the calling context proves the phase (e.g. rotation has
+   * identified a 429 as the per-model quota rejection for one dispatch).
+   */
+  withDispatchPhase(dispatchPhase: ProviderDispatchPhase): ProviderError {
+    return new ProviderError(
+      this.provider,
+      this.category,
+      this.httpStatus,
+      this.providerDetail,
+      dispatchPhase,
+      this.completedDispatch
+    );
+  }
+
+  /**
+   * A copy of this error carrying the completed dispatch it rejected.
+   * Used by output validation, which holds the provider's response —
+   * reference, model, usage — at the moment it decides the output is
+   * unusable (G1 finding A3).
+   */
+  withCompletedDispatch(completedDispatch: CompletedDispatch): ProviderError {
+    return new ProviderError(
+      this.provider,
+      this.category,
+      this.httpStatus,
+      this.providerDetail,
+      this.dispatchPhase,
+      completedDispatch
+    );
   }
 
   /**

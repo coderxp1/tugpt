@@ -231,13 +231,118 @@ describe('DraftOrchestrator — single-provider mode (production configuration)'
       expect(result.error.category).toBe('OUTPUT_TOO_LONG');
     }
   });
+
+  // G1 finding A3: an output-validation rejection is a COMPLETED dispatch.
+  // The provider returned a response with an id and usage; dropping them
+  // (the old behavior) left the dispatch invisible to accounting — no
+  // usage event, no attempt link, and a quota hold released as though no
+  // execution had occurred.
+  it('EMPTY_OUTPUT carries the completed dispatch: provider reference, model, and usage', async () => {
+    const primary = createMockAdapter('langdock', 'empty');
+    const orchestrator = new DraftOrchestrator({ primary });
+
+    const result = await orchestrator.generateDraft(defaultRequest);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.completedDispatch).toEqual({
+        providerReference: 'test-id',
+        model: 'test-model',
+        usage: { promptTokens: 10, completionTokens: 0, totalTokens: 10 },
+        latencyMs: 100,
+      });
+    }
+  });
+
+  it('OUTPUT_TOO_LONG carries the completed dispatch: provider reference, model, and usage', async () => {
+    const primary = createMockAdapter('langdock', 'oversized');
+    const orchestrator = new DraftOrchestrator({ primary });
+
+    const result = await orchestrator.generateDraft(defaultRequest);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.completedDispatch).toEqual({
+        providerReference: 'test-id',
+        model: 'test-model',
+        usage: { promptTokens: 10, completionTokens: 2000, totalTokens: 2010 },
+        latencyMs: 100,
+      });
+    }
+  });
+
+  it('a provider failure carries no completedDispatch: nothing was dispatched to completion', async () => {
+    const primary = createMockAdapter('langdock', 'fail-500');
+    const orchestrator = new DraftOrchestrator({ primary });
+
+    const result = await orchestrator.generateDraft(defaultRequest);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.completedDispatch).toBeUndefined();
+    }
+  });
 });
 
-describe('DraftOrchestrator — fallback-capable (reintroduction coverage, not used in production)', () => {
-  it('does not call fallback when primary succeeds', async () => {
+/**
+ * A stub G1 dispatch hook. The mock adapters ignore it, but its PRESENCE
+ * is what makes a fallback chain attempt-aware under the G1 gate.
+ */
+const stubDispatchHook = {
+  async claim(info: { provider: string; model?: string }) {
+    return { ...info, executionAttemptId: 'attempt-stub', idempotencyKey: 'key-stub' };
+  },
+  async rejected() {},
+  async uncertain() {},
+  async succeeded() {},
+};
+
+describe('DraftOrchestrator — G1 fallback gate (no attempt-aware hook, no fallback)', () => {
+  it('rejects a configured fallback before ANY provider is called when no hook is supplied', async () => {
     const primary = createMockAdapter('primary-provider', 'success');
     const fallback = createMockAdapter('fallback-provider', 'success');
     const orchestrator = new DraftOrchestrator({ primary, fallback });
+
+    const result = await orchestrator.generateDraft(defaultRequest);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.category).toBe('INVALID_CONFIGURATION');
+      expect(result.error.dispatchPhase).toBe('not_dispatched');
+    }
+    expect(primary.calls).toBe(0);
+    expect(fallback.calls).toBe(0);
+  });
+
+  it('rejects a tertiary-only configuration at construction', () => {
+    const primary = createMockAdapter('primary-provider', 'success');
+    const tertiary = createMockAdapter('tertiary-provider', 'success');
+    expect(() => new DraftOrchestrator({ primary, tertiary })).toThrow(ProviderError);
+  });
+
+  it('accepts the hook per request instead of per config', async () => {
+    const primary = createMockAdapter('primary-provider', 'fail-401');
+    const fallback = createMockAdapter('fallback-provider', 'success');
+    const orchestrator = new DraftOrchestrator({ primary, fallback });
+
+    const result = await orchestrator.generateDraft({
+      ...defaultRequest,
+      onDispatchAttempt: stubDispatchHook,
+    });
+
+    expect(result.success).toBe(true);
+    expect(fallback.calls).toBe(1);
+  });
+});
+
+describe('DraftOrchestrator — fallback-capable with a G1 dispatch hook (not used in production)', () => {
+  const withHook = (config: ConstructorParameters<typeof DraftOrchestrator>[0]) =>
+    new DraftOrchestrator({ ...config, onDispatchAttempt: stubDispatchHook });
+
+  it('does not call fallback when primary succeeds', async () => {
+    const primary = createMockAdapter('primary-provider', 'success');
+    const fallback = createMockAdapter('fallback-provider', 'success');
+    const orchestrator = withHook({ primary, fallback });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
@@ -248,10 +353,10 @@ describe('DraftOrchestrator — fallback-capable (reintroduction coverage, not u
     expect(fallback.calls).toBe(0);
   });
 
-  it('falls back on a transient primary failure (HTTP 500)', async () => {
-    const primary = createMockAdapter('primary-provider', 'fail-500');
+  it('falls back when the primary dispatch is proven not to have executed (HTTP 401 rejection)', async () => {
+    const primary = createMockAdapter('primary-provider', 'fail-401');
     const fallback = createMockAdapter('fallback-provider', 'success');
-    const orchestrator = new DraftOrchestrator({ primary, fallback });
+    const orchestrator = withHook({ primary, fallback });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
@@ -262,39 +367,70 @@ describe('DraftOrchestrator — fallback-capable (reintroduction coverage, not u
     expect(fallback.calls).toBe(1);
   });
 
-  it('does not fall back on a terminal primary failure (HTTP 400)', async () => {
+  it('falls back on a model/request rejection (HTTP 400, rejected_before_execution)', async () => {
     const primary = createMockAdapter('primary-provider', 'fail-400');
     const fallback = createMockAdapter('fallback-provider', 'success');
-    const orchestrator = new DraftOrchestrator({ primary, fallback });
+    const orchestrator = withHook({ primary, fallback });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.category).toBe('HTTP_400');
-    }
-    expect(fallback.calls).toBe(0);
+    expect(result.success).toBe(true);
+    expect(fallback.calls).toBe(1);
   });
 
-  it('returns failure when both primary and fallback fail', async () => {
+  it('does NOT fall back on an ambiguous primary failure (HTTP 500): the dispatch may have been billed', async () => {
+    // G1 behavior change, stated plainly: under the legacy category-only
+    // matrix HTTP_5XX was fallback-allowed. Its dispatch phase is
+    // ambiguous_after_dispatch, so the attempt is submission_uncertain
+    // and automation must stop instead of making a second submission.
     const primary = createMockAdapter('primary-provider', 'fail-500');
-    const fallback = createMockAdapter('fallback-provider', 'fail-500');
-    const orchestrator = new DraftOrchestrator({ primary, fallback });
+    const fallback = createMockAdapter('fallback-provider', 'success');
+    const orchestrator = withHook({ primary, fallback });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error.category).toBe('HTTP_5XX');
+      expect(result.error.provider).toBe('primary-provider');
+      expect(result.error.dispatchPhase).toBe('ambiguous_after_dispatch');
+    }
+    expect(fallback.calls).toBe(0);
+  });
+
+  it.each(['timeout', 'network', 'fail-408', 'fail-429'] as const)(
+    'does NOT fall back on the ambiguous behavior %s',
+    async (behavior) => {
+      const primary = createMockAdapter('primary-provider', behavior);
+      const fallback = createMockAdapter('fallback-provider', 'success');
+      const orchestrator = withHook({ primary, fallback });
+
+      const result = await orchestrator.generateDraft(defaultRequest);
+
+      expect(result.success).toBe(false);
+      expect(fallback.calls).toBe(0);
+    }
+  );
+
+  it('returns failure when both primary and fallback are definitively rejected', async () => {
+    const primary = createMockAdapter('primary-provider', 'fail-401');
+    const fallback = createMockAdapter('fallback-provider', 'fail-403');
+    const orchestrator = withHook({ primary, fallback });
+
+    const result = await orchestrator.generateDraft(defaultRequest);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.category).toBe('HTTP_403');
       expect(result.error.provider).toBe('fallback-provider');
     }
   });
 
-  it('chains through to tertiary when both primary and fallback fail transiently', async () => {
-    const primary = createMockAdapter('primary-provider', 'fail-500');
-    const fallback = createMockAdapter('fallback-provider', 'fail-500');
+  it('chains through to tertiary when both primary and fallback are definitively rejected', async () => {
+    const primary = createMockAdapter('primary-provider', 'fail-401');
+    const fallback = createMockAdapter('fallback-provider', 'fail-403');
     const tertiary = createMockAdapter('tertiary-provider', 'success');
-    const orchestrator = new DraftOrchestrator({ primary, fallback, tertiary });
+    const orchestrator = withHook({ primary, fallback, tertiary });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
@@ -305,26 +441,26 @@ describe('DraftOrchestrator — fallback-capable (reintroduction coverage, not u
     expect(tertiary.calls).toBe(1);
   });
 
-  it('does not call tertiary when fallback fails terminally', async () => {
-    const primary = createMockAdapter('primary-provider', 'fail-500');
-    const fallback = createMockAdapter('fallback-provider', 'fail-401');
+  it('does not call tertiary when the fallback outcome is ambiguous', async () => {
+    const primary = createMockAdapter('primary-provider', 'fail-401');
+    const fallback = createMockAdapter('fallback-provider', 'fail-500');
     const tertiary = createMockAdapter('tertiary-provider', 'success');
-    const orchestrator = new DraftOrchestrator({ primary, fallback, tertiary });
+    const orchestrator = withHook({ primary, fallback, tertiary });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.category).toBe('HTTP_401');
+      expect(result.error.category).toBe('HTTP_5XX');
       expect(result.error.provider).toBe('fallback-provider');
     }
     expect(tertiary.calls).toBe(0);
   });
 
   it('works with only two providers configured (no tertiary)', async () => {
-    const primary = createMockAdapter('primary-provider', 'fail-500');
-    const fallback = createMockAdapter('fallback-provider', 'fail-500');
-    const orchestrator = new DraftOrchestrator({ primary, fallback });
+    const primary = createMockAdapter('primary-provider', 'fail-401');
+    const fallback = createMockAdapter('fallback-provider', 'fail-404');
+    const orchestrator = withHook({ primary, fallback });
 
     const result = await orchestrator.generateDraft(defaultRequest);
 
@@ -332,6 +468,39 @@ describe('DraftOrchestrator — fallback-capable (reintroduction coverage, not u
     if (!result.success) {
       expect(result.error.provider).toBe('fallback-provider');
     }
+  });
+});
+
+describe('DraftOrchestrator — G1 execution context passthrough', () => {
+  it('passes executionAttemptId, idempotencyKey and the hook to the provider', async () => {
+    let seen: CompletionOptions | undefined;
+    const primary: AIProviderAdapter = {
+      providerName: 'capturing-provider',
+      async generateCompletion(_messages, options) {
+        seen = options;
+        return {
+          id: 'test-id',
+          provider: 'capturing-provider',
+          model: 'test-model',
+          text: 'This is a valid draft response.',
+          usage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 },
+          latencyMs: 1,
+        };
+      },
+    };
+    const orchestrator = new DraftOrchestrator({ primary });
+
+    const result = await orchestrator.generateDraft({
+      ...defaultRequest,
+      executionAttemptId: 'attempt-42',
+      idempotencyKey: 'draft-model:job-9:1',
+      onDispatchAttempt: stubDispatchHook,
+    });
+
+    expect(result.success).toBe(true);
+    expect(seen?.executionAttemptId).toBe('attempt-42');
+    expect(seen?.idempotencyKey).toBe('draft-model:job-9:1');
+    expect(seen?.onDispatchAttempt).toBe(stubDispatchHook);
   });
 });
 

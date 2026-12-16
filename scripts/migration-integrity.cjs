@@ -40,6 +40,35 @@ const ANCHOR = process.env.MIGRATION_INTEGRITY_ANCHOR || DEFAULT_ANCHOR;
 const NAME_RE = /^(\d{14})_[a-z0-9_]+\.sql$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
 
+/**
+ * The one closed Batch 07 exception (PR #36), authorized once by the owner before any deployment
+ * and never repeatable. It is enumerated exactly: these commit/parent pairs, these three migration
+ * files, and only the two change kinds that actually occurred there (the migration bytes and the
+ * corresponding manifest checksum). No date range, no path pattern, no other commit, no deletion or
+ * removal, and no other file is excused. Any other historical change - including another change in
+ * one of these commits, or the same files in any other commit - remains a violation.
+ */
+const HISTORY_EXCEPTION_FILES = [
+  '20261106000001_sso_reconciliation_core.sql',
+  '20261106000002_sso_reconciliation_support.sql',
+  '20261106000003_sso_reconciliation_business_compatibility.sql',
+];
+const HISTORY_EXCEPTIONS = [
+  {
+    commit: 'ec269ad51c2aebfab19ca3a00ca8d118e495f6bd',
+    parent: 'f1623073cbf60e87f2a2c5cb582cb8f6ecf38542',
+    files: HISTORY_EXCEPTION_FILES,
+  },
+  {
+    // The PR #36 merge commit: the same change entering RC6 against the same parent.
+    commit: '7e6a3dbd6f3be923ba07e6ac4416cfb04d4b4dce',
+    parent: 'f1623073cbf60e87f2a2c5cb582cb8f6ecf38542',
+    files: HISTORY_EXCEPTION_FILES,
+  },
+];
+const isEnumeratedHistoryException = (commit, parent, fileName) =>
+  HISTORY_EXCEPTIONS.some((x) => x.commit === commit && x.parent === parent && x.files.includes(fileName));
+
 class CannotVerify extends Error {}
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -152,6 +181,7 @@ function checkAgainstBase(root, wt, entries, baseRef) {
 /** Layer 3: every commit from the anchor to `tip` only ever added migrations and manifest entries. */
 function checkHistory(root, tip) {
   const v = [];
+  let enumeratedExceptions = 0;
   if ((git(root, ['rev-parse', '--is-shallow-repository']).trim()) === 'true') throw new CannotVerify('shallow clone; history cannot be verified (CI needs fetch-depth: 0)');
   const anchor = resolveCommit(root, ANCHOR);
   if (git(root, ['merge-base', '--is-ancestor', anchor, tip], { allowFail: true }) === null) {
@@ -160,7 +190,7 @@ function checkHistory(root, tip) {
     // manifest; layer 2 still proves every migration on that base is byte-identical. Anything else fails closed.
     const preAnchor = tip !== anchor && git(root, ['merge-base', '--is-ancestor', tip, anchor], { allowFail: true }) !== null;
     if (preAnchor && !(MANIFEST in filesAt(root, tip))) {
-      return { violations: v, commits: 0, anchor, bootstrap: true };
+      return { violations: v, commits: 0, anchor, bootstrap: true, enumeratedExceptions };
     }
     throw new CannotVerify(`anchor ${ANCHOR.slice(0, 12)} is not an ancestor of ${tip.slice(0, 12)} (history rewritten or unrelated branch)`);
   }
@@ -175,20 +205,26 @@ function checkHistory(root, tip) {
         const short = `${c.slice(0, 12)} (vs parent ${p.slice(0, 12)})`;
         if (file.endsWith('.sql')) {
           if (status === 'D') v.push(['HISTORY_DELETED_MIGRATION', `${short} deleted ${file}`]);
-          else if (status !== 'A' && srcBlob !== dstBlob) v.push(['HISTORY_MODIFIED_MIGRATION', `${short} modified ${file}`]);
+          else if (status !== 'A' && srcBlob !== dstBlob) {
+            if (isEnumeratedHistoryException(c, p, path.posix.basename(file))) enumeratedExceptions++;
+            else v.push(['HISTORY_MODIFIED_MIGRATION', `${short} modified ${file}`]);
+          }
         } else if (file === MANIFEST && status !== 'A') {
           if (status === 'D') { v.push(['HISTORY_MANIFEST_DELETED', `${short} deleted ${MANIFEST}`]); continue; }
           const before = parseManifest(blobBytes(root, srcBlob).toString('utf8'), `${MANIFEST}@${p.slice(0, 12)}`).entries;
           const after = parseManifest(blobBytes(root, dstBlob).toString('utf8'), `${MANIFEST}@${c.slice(0, 12)}`).entries;
           for (const [k, h] of Object.entries(before)) {
             if (!(k in after)) v.push(['HISTORY_MANIFEST_ENTRY_REMOVED', `${short} removed ${k} from ${MANIFEST}`]);
-            else if (after[k] !== h) v.push(['HISTORY_MANIFEST_ENTRY_CHANGED', `${short} changed the checksum of ${k}`]);
+            else if (after[k] !== h) {
+              if (isEnumeratedHistoryException(c, p, k)) enumeratedExceptions++;
+              else v.push(['HISTORY_MANIFEST_ENTRY_CHANGED', `${short} changed the checksum of ${k}`]);
+            }
           }
         }
       }
     }
   }
-  return { violations: v, commits: commits.length, anchor };
+  return { violations: v, commits: commits.length, anchor, enumeratedExceptions };
 }
 
 function update(root) {
@@ -233,7 +269,7 @@ function run(argv, root = process.cwd()) {
       all.push(...r.violations);
       lines.push(r.bootstrap
         ? `history: base ${(tip || 'HEAD').slice(0, 12)} predates the manifest anchor ${r.anchor.slice(0, 12)} (bootstrap: no post-policy history to walk; base comparison still enforced)`
-        : `history: ${r.commits} commit(s) from anchor ${r.anchor.slice(0, 12)} to ${(tip || 'HEAD').slice(0, 12)}`);
+        : `history: ${r.commits} commit(s) from anchor ${r.anchor.slice(0, 12)} to ${(tip || 'HEAD').slice(0, 12)}; ${r.enumeratedExceptions} enumerated Batch 07 exception change(s) excused`);
     }
     for (const [c, m] of all) lines.push(`VIOLATION ${c}: ${m}`);
     lines.push(all.length ? `FAILED: ${all.length} violation(s)` : 'OK');
@@ -244,7 +280,7 @@ function run(argv, root = process.cwd()) {
   }
 }
 
-module.exports = { run, ANCHOR, DEFAULT_ANCHOR, MANIFEST, MIGRATIONS_DIR };
+module.exports = { run, ANCHOR, DEFAULT_ANCHOR, MANIFEST, MIGRATIONS_DIR, HISTORY_EXCEPTIONS };
 
 if (require.main === module) {
   const r = run(process.argv.slice(2));

@@ -23,6 +23,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ProviderError,
   PROVIDER_DETAIL_MAX_LENGTH,
+  classifyDispatchPhase,
   extractProviderDetail,
   sanitizeProviderDetail,
 } from './errors';
@@ -221,5 +222,123 @@ describe('ProviderError', () => {
       const err = ProviderError.fromHttpStatus('langdock', 400, 'invalid_request_error: no such model');
       expect(err.providerDetail).toBe('invalid_request_error: no such model');
     });
+  });
+});
+
+// ===========================================================================
+// G1 dispatch phase (AGENT4-G1-REMEDIATION.md §5.2)
+// ===========================================================================
+
+describe('ProviderError dispatchPhase', () => {
+  it.each([400, 401, 403, 404, 422])(
+    'classifies HTTP %i as rejected_before_execution: the provider proved non-execution',
+    (status) => {
+      expect(ProviderError.fromHttpStatus('langdock', status).dispatchPhase).toBe(
+        'rejected_before_execution'
+      );
+    }
+  );
+
+  it.each([408, 429, 500, 503])(
+    'classifies HTTP %i as ambiguous_after_dispatch: the dispatch may have been billed',
+    (status) => {
+      // 429 in particular: a bare 429 is NOT a proven model-quota
+      // rejection. Only the rotating adapter, which knows the dispatch
+      // was per-model, may reclassify its 429s — see langdock-rotation.
+      expect(ProviderError.fromHttpStatus('langdock', status).dispatchPhase).toBe(
+        'ambiguous_after_dispatch'
+      );
+    }
+  );
+
+  it.each(['INVALID_CONFIGURATION', 'INVALID_REQUEST'] as const)(
+    'classifies local %s as not_dispatched',
+    (category) => {
+      expect(new ProviderError('langdock', category).dispatchPhase).toBe('not_dispatched');
+      expect(classifyDispatchPhase(category)).toBe('not_dispatched');
+    }
+  );
+
+  it.each([
+    'NETWORK_FAILURE',
+    'TIMEOUT',
+    'HTTP_408',
+    'HTTP_429',
+    'HTTP_5XX',
+    'MALFORMED_PROVIDER_RESPONSE',
+    'UNKNOWN_FAILURE',
+  ] as const)('classifies %s as ambiguous_after_dispatch', (category) => {
+    expect(new ProviderError('langdock', category).dispatchPhase).toBe('ambiguous_after_dispatch');
+  });
+
+  it('classifies a model-specific 400 as rejected_before_execution', () => {
+    const err = ProviderError.fromHttpStatus(
+      'langdock',
+      400,
+      'invalid_request_error: Invalid model, available models are: gpt-5'
+    );
+    expect(err.dispatchPhase).toBe('rejected_before_execution');
+  });
+
+  it('lets an explicit phase win over the derivation', () => {
+    // The rotation case: a 429 the rotating adapter has identified as
+    // the per-model quota rejection for one dispatch.
+    const err = new ProviderError('langdock', 'HTTP_429', 429, 'rate limited', 'rejected_before_execution');
+    expect(err.dispatchPhase).toBe('rejected_before_execution');
+  });
+
+  it('withDispatchPhase copies every other field unchanged', () => {
+    const original = ProviderError.fromHttpStatus('langdock', 429, 'rate limited');
+    const copy = original.withDispatchPhase('rejected_before_execution');
+    expect(copy).not.toBe(original);
+    expect(copy.provider).toBe('langdock');
+    expect(copy.category).toBe('HTTP_429');
+    expect(copy.httpStatus).toBe(429);
+    expect(copy.providerDetail).toBe('rate limited');
+    expect(copy.dispatchPhase).toBe('rejected_before_execution');
+    expect(original.dispatchPhase).toBe('ambiguous_after_dispatch');
+  });
+});
+
+describe('ProviderError completedDispatch (G1 finding A3)', () => {
+  const dispatch = {
+    providerReference: 'provider-ref-123',
+    model: 'gpt-5-mini',
+    usage: { promptTokens: 1200, completionTokens: 340, totalTokens: 1540 },
+    latencyMs: 42,
+  };
+
+  it('is absent on an ordinary provider failure: no response ever came back', () => {
+    expect(new ProviderError('langdock', 'TIMEOUT').completedDispatch).toBeUndefined();
+    expect(ProviderError.fromHttpStatus('langdock', 500).completedDispatch).toBeUndefined();
+  });
+
+  it('withCompletedDispatch carries the dispatch identity and usage, unchanged in every other field', () => {
+    const original = new ProviderError('langdock', 'EMPTY_OUTPUT');
+    const copy = original.withCompletedDispatch(dispatch);
+    expect(copy).not.toBe(original);
+    expect(copy.completedDispatch).toEqual(dispatch);
+    expect(copy.provider).toBe('langdock');
+    expect(copy.category).toBe('EMPTY_OUTPUT');
+    expect(copy.dispatchPhase).toBe('ambiguous_after_dispatch');
+    expect(original.completedDispatch).toBeUndefined();
+  });
+
+  it('survives withDispatchPhase: reclassifying the phase must not drop the accounting payload', () => {
+    const original = new ProviderError('langdock', 'OUTPUT_TOO_LONG').withCompletedDispatch(dispatch);
+    const copy = original.withDispatchPhase('ambiguous_after_dispatch');
+    expect(copy.completedDispatch).toEqual(dispatch);
+  });
+
+  it('can be supplied through the constructor', () => {
+    const err = new ProviderError(
+      'langdock',
+      'EMPTY_OUTPUT',
+      undefined,
+      undefined,
+      undefined,
+      dispatch
+    );
+    expect(err.completedDispatch).toEqual(dispatch);
   });
 });

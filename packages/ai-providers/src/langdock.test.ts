@@ -435,3 +435,98 @@ describe('provider failures', () => {
     await expectRejection(new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES), 'NETWORK_FAILURE');
   });
 });
+
+// ===========================================================================
+// G1 dispatch hook on the direct (non-rotating) adapter
+// ===========================================================================
+
+describe('the G1 dispatch hook', () => {
+  function hookRecorder() {
+    const events: string[] = [];
+    const hook = {
+      async claim(info: { provider: string; model?: string }) {
+        events.push(`claim:${info.model}`);
+        return { ...info, executionAttemptId: 'attempt-1', idempotencyKey: 'key-1' };
+      },
+      async rejected(_ctx: unknown, error: ProviderError) {
+        events.push(`rejected:${error.category}:${error.dispatchPhase}`);
+      },
+      async uncertain(_ctx: unknown, error: ProviderError) {
+        events.push(`uncertain:${error.category}:${error.dispatchPhase}`);
+      },
+      async succeeded(_ctx: unknown, response: { id: string }) {
+        events.push(`succeeded:${response.id}`);
+      },
+    };
+    return { hook, events };
+  }
+
+  it('claims before the HTTP call and closes succeeded with the provider reference', async () => {
+    const { hook, events } = hookRecorder();
+    fetchMock.mockResolvedValue(json(completion()));
+    await new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES, { onDispatchAttempt: hook });
+    expect(events).toEqual(['claim:gpt-5-mini', 'succeeded:cmpl-1']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a definitive rejection as rejected', async () => {
+    const { hook, events } = hookRecorder();
+    fetchMock.mockResolvedValue(json({ error: { message: 'account suspended' } }, 403));
+    await expectRejection(
+      new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'HTTP_403'
+    );
+    expect(events).toEqual(['claim:gpt-5-mini', 'rejected:HTTP_403:rejected_before_execution']);
+  });
+
+  it('closes a 5xx as uncertain, and a bare 429 as uncertain (not a proven model rejection)', async () => {
+    const { hook, events } = hookRecorder();
+    fetchMock.mockResolvedValue(json({ error: { message: 'boom' } }, 500));
+    await expectRejection(
+      new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'HTTP_5XX'
+    );
+    fetchMock.mockResolvedValue(json({ error: { message: 'rate limited' } }, 429));
+    await expectRejection(
+      new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'HTTP_429'
+    );
+    expect(events).toEqual([
+      'claim:gpt-5-mini',
+      'uncertain:HTTP_5XX:ambiguous_after_dispatch',
+      'claim:gpt-5-mini',
+      'uncertain:HTTP_429:ambiguous_after_dispatch',
+    ]);
+  });
+
+  it('never claims for a model refused by the local allowlist', async () => {
+    const { hook, events } = hookRecorder();
+    const err = await expectRejection(
+      new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES, {
+        model: 'gpt-4o',
+        onDispatchAttempt: hook,
+      }),
+      'INVALID_CONFIGURATION'
+    );
+    expect(err.dispatchPhase).toBe('not_dispatched');
+    expect(events).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch when the claim is refused', async () => {
+    const hook = {
+      async claim(info: { provider: string; model?: string }) {
+        return { ...info, claimed: false };
+      },
+      async rejected() {},
+      async uncertain() {},
+      async succeeded() {},
+    };
+    const err = await expectRejection(
+      new LangdockAdapter({ apiKey: KEY }).generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'INVALID_CONFIGURATION'
+    );
+    expect(err.dispatchPhase).toBe('not_dispatched');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

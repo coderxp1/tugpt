@@ -52,6 +52,22 @@
  * of `manual-recon:` request keys, which is what makes the check
  * authoritative in practice.
  *
+ * DRAFT ATTEMPTS (G1, migration 20261129000048)
+ *
+ * A draft model execution attempt resolved to `reconciled_consumed`
+ * takes a different key: its charge must be recorded under the
+ * attempt's own durable identity, `draft-model:<job>:<attempt_no>` —
+ * never a `manual-recon:` key — because
+ * `complete_draft_model_execution` links an event to an attempt only
+ * when the event's `request_id` IS the attempt key. When the input
+ * names a draft attempt, this service looks the event up by the
+ * attempt key as well: an event already recorded under it is linked
+ * (or reported as already recorded when the link exists), and a fresh
+ * recording is written under the attempt key and linked in the same
+ * call, so the operator flow is one action. Migration 048 widened the
+ * completion gate to accept `reconciled_consumed` alongside
+ * `succeeded`, which is what makes that link possible at all.
+ *
  * Nothing here flips entitlement enforcement, which stays disabled.
  */
 
@@ -62,6 +78,16 @@ export interface ManualReservationView {
   readonly periodStart: string | null;
   readonly periodEnd: string | null;
   readonly providerRef: string | null;
+}
+
+export interface ManualDraftAttemptView {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly draftGenerationJobId: string;
+  readonly state: string;
+  /** The attempt's durable identity: `draft-model:<job>:<attempt_no>`. */
+  readonly idempotencyKey: string;
+  readonly providerUsageEventId: string | null;
 }
 
 export interface ManualUsageRecordInput {
@@ -75,6 +101,9 @@ export interface ManualUsageRecordInput {
   readonly requestId: string;
   readonly occurredAt: string;
   readonly metadata: Record<string, unknown>;
+  /** Set on the draft-attempt path: the event must carry the job so
+   * `complete_draft_model_execution` can validate and link it. */
+  readonly draftGenerationJobId?: string | null;
 }
 
 export interface ManualAuditEntry {
@@ -93,6 +122,13 @@ export interface ManualReconciliationPorts {
     requestId: string,
   ): Promise<{ readonly id: string } | null>;
   getReservation(reservationId: string): Promise<ManualReservationView | null>;
+  /** A draft model execution attempt (migration 047), or null. */
+  getDraftAttempt(attemptId: string): Promise<ManualDraftAttemptView | null>;
+  /**
+   * `complete_draft_model_execution`: link the event to the attempt.
+   * True on COMPLETED or REPLAYED (already linked to this event).
+   */
+  linkDraftAttemptUsageEvent(attemptId: string, eventId: string): Promise<boolean>;
   /** 041's own reconcile, outcome 'consumed'. False = the row was no longer pending. */
   reconcileReservation(reservationId: string, actualUnits: number): Promise<boolean>;
   recordUsage(input: ManualUsageRecordInput): Promise<{ readonly id: string }>;
@@ -115,6 +151,12 @@ export interface ManualReconciliationInput {
   readonly reservationId?: string | null;
   /** Required when the named reservation is reconciliation_pending. */
   readonly reservationActualUnits?: number | null;
+  /**
+   * A draft model execution attempt to record the charge against
+   * (migration 048). Mutually exclusive with `reservationId`: the
+   * charge is recorded under the attempt's own key and linked to it.
+   */
+  readonly draftAttemptId?: string | null;
   readonly note?: string | null;
 }
 
@@ -125,13 +167,17 @@ export type ManualReconciliationRefusal =
   | "reservation_org_mismatch"
   | "reservation_live_unflagged"
   | "reservation_terminal"
-  | "reservation_race";
+  | "reservation_race"
+  | "draft_attempt_not_found"
+  | "draft_attempt_org_mismatch"
+  | "draft_attempt_not_reconciled"
+  | "draft_attempt_link_failed";
 
 export type ManualReconciliationResult =
   | {
       readonly status: "recorded";
       readonly eventId: string;
-      readonly via: "standalone" | "expired_reservation" | "pending_reservation";
+      readonly via: "standalone" | "expired_reservation" | "pending_reservation" | "draft_attempt";
       readonly audit: "written" | "failed";
     }
   | { readonly status: "already_recorded"; readonly eventId: string; readonly audit: "written" | "failed" }
@@ -235,6 +281,8 @@ export async function reconcileUnmatchedCharge(
     Number.isNaN(occurredAtMs) ||
     occurredAtMs > now.getTime() + 5 * 60 * 1000 ||
     (input.reservationId != null && !UUID.test(input.reservationId)) ||
+    (input.draftAttemptId != null && !UUID.test(input.draftAttemptId)) ||
+    (input.reservationId != null && input.draftAttemptId != null) ||
     (input.reservationActualUnits != null &&
       (!Number.isInteger(input.reservationActualUnits) || input.reservationActualUnits < 0))
   ) {
@@ -249,19 +297,122 @@ export async function reconcileUnmatchedCharge(
     return refuse("not_authorized", { actor_role: role });
   }
 
-  // -- 3. Exactly once ------------------------------------------------------
-  const existing = await ports.findUsageEventByRequestId(organizationId, requestKey);
-  if (existing) {
-    const auditResult = await audit("already_recorded", { event_id: existing.id });
-    return { status: "already_recorded", eventId: existing.id, audit: auditResult };
-  }
-
   const baseMetadata: Record<string, unknown> = {
     source: "manual_reconciliation",
     evidence_reference: input.evidenceReference.trim(),
     actor_user_id: actorUserId,
     ...(input.note ? { note: input.note } : {}),
   };
+
+  // -- 2b. Draft attempt disposition (G1, migration 048) --------------------
+  // The charge belongs to a draft execution attempt, so its identity is
+  // the attempt's key, not a manual-recon key: the lookup runs against
+  // the attempt key, the recording is written under it, and the link
+  // completes the flow in the same call.
+  if (input.draftAttemptId != null) {
+    const attempt = await ports.getDraftAttempt(input.draftAttemptId);
+    if (!attempt) {
+      return refuse("draft_attempt_not_found", { draft_attempt_id: input.draftAttemptId });
+    }
+    if (attempt.organizationId !== organizationId) {
+      // An attempt id from another tenant authorizes nothing here and
+      // must not be recorded or linked against.
+      return refuse("draft_attempt_org_mismatch", {
+        draft_attempt_id: attempt.id,
+        attempt_state: attempt.state,
+      });
+    }
+    const attemptAudit: Record<string, unknown> = {
+      draft_attempt_id: attempt.id,
+      draft_generation_job_id: attempt.draftGenerationJobId,
+      request_id: attempt.idempotencyKey,
+    };
+
+    // Already linked: recorded and attached. Nothing left to do.
+    if (attempt.providerUsageEventId) {
+      const auditResult = await audit("already_recorded", {
+        ...attemptAudit,
+        event_id: attempt.providerUsageEventId,
+      });
+      return { status: "already_recorded", eventId: attempt.providerUsageEventId, audit: auditResult };
+    }
+
+    // Recorded under the attempt key but never linked — the recording
+    // process died, or the link itself failed. Complete the link; that
+    // repair is exactly what 048's widened completion gate allows.
+    const existingForAttempt = await ports.findUsageEventByRequestId(
+      organizationId,
+      attempt.idempotencyKey,
+    );
+    if (existingForAttempt) {
+      const linked = await ports.linkDraftAttemptUsageEvent(attempt.id, existingForAttempt.id);
+      if (!linked) {
+        return refuse("draft_attempt_link_failed", {
+          ...attemptAudit,
+          event_id: existingForAttempt.id,
+        });
+      }
+      const auditResult = await audit("already_recorded", {
+        ...attemptAudit,
+        event_id: existingForAttempt.id,
+        link_repaired: true,
+      });
+      return { status: "already_recorded", eventId: existingForAttempt.id, audit: auditResult };
+    }
+
+    // Nothing recorded yet. Only a reconciled-consumed resolution
+    // establishes that the provider executed this dispatch; recording
+    // against any other state would invent a charge the resolution
+    // never confirmed (and the completion gate would refuse to link).
+    if (attempt.state !== "reconciled_consumed") {
+      return refuse("draft_attempt_not_reconciled", {
+        ...attemptAudit,
+        attempt_state: attempt.state,
+      });
+    }
+
+    const event = await ports.recordUsage({
+      organizationId,
+      modality: input.modality.trim().toLowerCase(),
+      provider,
+      model: typeof input.model === "string" && input.model.length > 0 ? input.model.slice(0, 200) : null,
+      quantities: input.quantities,
+      providerReference: input.providerReference.trim(),
+      requestId: attempt.idempotencyKey,
+      occurredAt: new Date(occurredAtMs).toISOString(),
+      metadata: {
+        ...baseMetadata,
+        draft_attempt_id: attempt.id,
+        draft_generation_job_id: attempt.draftGenerationJobId,
+      },
+      draftGenerationJobId: attempt.draftGenerationJobId,
+    });
+    const linked = await ports.linkDraftAttemptUsageEvent(attempt.id, event.id);
+    if (!linked) {
+      // The charge IS recorded under the attempt key; a retry of this
+      // call finds it above and completes the link. Audit the partial
+      // outcome rather than reporting a clean recording.
+      const auditResult = await audit("recorded_link_failed", {
+        ...attemptAudit,
+        event_id: event.id,
+        via: "draft_attempt",
+      });
+      return { status: "recorded", eventId: event.id, via: "draft_attempt", audit: auditResult };
+    }
+    const auditResult = await audit("recorded", {
+      ...attemptAudit,
+      event_id: event.id,
+      via: "draft_attempt",
+    });
+    return { status: "recorded", eventId: event.id, via: "draft_attempt", audit: auditResult };
+  }
+
+  // -- 3. Exactly once ------------------------------------------------------
+  const existing = await ports.findUsageEventByRequestId(organizationId, requestKey);
+  if (existing) {
+    const auditResult = await audit("already_recorded", { event_id: existing.id });
+    return { status: "already_recorded", eventId: existing.id, audit: auditResult };
+  }
 
   async function record(
     via: "standalone" | "expired_reservation" | "pending_reservation",

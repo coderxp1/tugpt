@@ -35,6 +35,12 @@ import {
   parseLangdockModelList,
   type ModelRotationEvent,
 } from './langdock-rotation';
+import type {
+  CompletionResponse,
+  DispatchAttemptContext,
+  DispatchAttemptInfo,
+  DispatchAttemptLifecycle,
+} from './adapter';
 import { LANGDOCK_ALLOWED_MODELS } from './langdock';
 import { ProviderError } from './errors';
 
@@ -490,6 +496,198 @@ describe('onRotate', () => {
   it('rotates fine without a hook', async () => {
     fetchMock.mockResolvedValueOnce(err(429, 'rate limited')).mockResolvedValueOnce(ok());
     await expect(rotating().generateCompletion(MESSAGES)).resolves.toMatchObject({ model: 'gpt-5.1' });
+  });
+});
+
+// ===========================================================================
+// G1 attempt-aware dispatch hook (AGENT4-G1-REMEDIATION.md §5.3)
+// ===========================================================================
+
+interface HookLog {
+  claims: DispatchAttemptInfo[];
+  contexts: DispatchAttemptContext[];
+  rejected: Array<{ context: DispatchAttemptContext; error: ProviderError }>;
+  uncertain: Array<{ context: DispatchAttemptContext; error: ProviderError }>;
+  succeeded: Array<{ context: DispatchAttemptContext; response: CompletionResponse }>;
+}
+
+/** A hook that hands out a DISTINCT attempt id and idempotency key per claim. */
+function recordingHook(overrides: Partial<DispatchAttemptLifecycle> = {}): {
+  hook: DispatchAttemptLifecycle;
+  log: HookLog;
+} {
+  const log: HookLog = { claims: [], contexts: [], rejected: [], uncertain: [], succeeded: [] };
+  let n = 0;
+  const hook: DispatchAttemptLifecycle = {
+    async claim(info) {
+      n += 1;
+      log.claims.push(info);
+      const context: DispatchAttemptContext = {
+        ...info,
+        executionAttemptId: `attempt-${n}`,
+        idempotencyKey: `draft-model:job-1:${n}`,
+      };
+      log.contexts.push(context);
+      return context;
+    },
+    async rejected(context, error) {
+      log.rejected.push({ context, error });
+    },
+    async uncertain(context, error) {
+      log.uncertain.push({ context, error });
+    },
+    async succeeded(context, response) {
+      log.succeeded.push({ context, response });
+    },
+    ...overrides,
+  };
+  return { hook, log };
+}
+
+describe('the G1 dispatch hook', () => {
+  it('claims one attempt per model dispatch, with distinct ids and keys, and closes the rejected model attempt before rotating', async () => {
+    const { hook, log } = recordingHook();
+    fetchMock.mockResolvedValueOnce(err(429, 'rate limited')).mockResolvedValueOnce(ok());
+
+    const res = await rotating().generateCompletion(MESSAGES, {
+      executionAttemptId: 'parent-attempt',
+      idempotencyKey: 'parent-key',
+      onDispatchAttempt: hook,
+    });
+
+    expect(res.model).toBe('gpt-5.1');
+    expect(log.claims.map((c) => c.model)).toEqual(['gpt-5-mini', 'gpt-5.1']);
+    expect(log.claims[0].parentExecutionAttemptId).toBe('parent-attempt');
+    expect(log.claims[0].parentIdempotencyKey).toBe('parent-key');
+    // Distinct durable identity per dispatch — the whole point of §5.3.
+    expect(log.contexts.map((c) => c.executionAttemptId)).toEqual(['attempt-1', 'attempt-2']);
+    expect(log.contexts.map((c) => c.idempotencyKey)).toEqual([
+      'draft-model:job-1:1',
+      'draft-model:job-1:2',
+    ]);
+    // The model-quota 429 closed attempt-1 as provider_rejected...
+    expect(log.rejected).toHaveLength(1);
+    expect(log.rejected[0].context.executionAttemptId).toBe('attempt-1');
+    expect(log.rejected[0].error.category).toBe('HTTP_429');
+    expect(log.rejected[0].error.dispatchPhase).toBe('rejected_before_execution');
+    // ...and the successful dispatch closed as succeeded, with its reference.
+    expect(log.uncertain).toHaveLength(0);
+    expect(log.succeeded).toHaveLength(1);
+    expect(log.succeeded[0].context.executionAttemptId).toBe('attempt-2');
+    expect(log.succeeded[0].response.id).toBe('cmpl-1');
+  });
+
+  it('closes a model-specific 400 as rejected and rotates', async () => {
+    const { hook, log } = recordingHook();
+    fetchMock.mockResolvedValueOnce(modelGone()).mockResolvedValueOnce(ok());
+
+    await rotating().generateCompletion(MESSAGES, { onDispatchAttempt: hook });
+
+    expect(modelsTried()).toEqual(['gpt-5-mini', 'gpt-5.1']);
+    expect(log.rejected).toHaveLength(1);
+    expect(log.rejected[0].error.category).toBe('HTTP_400');
+    expect(log.rejected[0].error.dispatchPhase).toBe('rejected_before_execution');
+    expect(log.uncertain).toHaveLength(0);
+  });
+
+  it.each([
+    [500, 'HTTP_5XX'],
+    [408, 'HTTP_408'],
+  ] as const)('does NOT rotate on HTTP %i with a hook: the attempt closes as uncertain', async (status, category) => {
+    const { hook, log } = recordingHook();
+    always(() => err(status));
+
+    const error = await expectRejection(
+      rotating().generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      category
+    );
+
+    expect(error.dispatchPhase).toBe('ambiguous_after_dispatch');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(log.rejected).toHaveLength(0);
+    expect(log.uncertain).toHaveLength(1);
+    expect(log.uncertain[0].context.executionAttemptId).toBe('attempt-1');
+  });
+
+  it('does NOT rotate on a timeout with a hook', async () => {
+    const { hook, log } = recordingHook();
+    const abort = new Error('The operation was aborted');
+    abort.name = 'AbortError';
+    fetchMock.mockRejectedValue(abort);
+
+    const error = await expectRejection(
+      rotating().generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'TIMEOUT'
+    );
+
+    expect(error.dispatchPhase).toBe('ambiguous_after_dispatch');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(log.uncertain).toHaveLength(1);
+    expect(log.rejected).toHaveLength(0);
+  });
+
+  it('closes a definitive non-model rejection (403) as rejected but does not rotate', async () => {
+    const { hook, log } = recordingHook();
+    always(() => err(403, 'account suspended'));
+
+    const error = await expectRejection(
+      rotating().generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'HTTP_403'
+    );
+
+    expect(error.dispatchPhase).toBe('rejected_before_execution');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(log.rejected).toHaveLength(1);
+    expect(log.uncertain).toHaveLength(0);
+  });
+
+  it('never dispatches when the claim is refused', async () => {
+    const { hook, log } = recordingHook({
+      async claim(info) {
+        log.claims.push(info);
+        return { ...info, claimed: false };
+      },
+    });
+
+    const error = await expectRejection(
+      rotating().generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'INVALID_CONFIGURATION'
+    );
+
+    expect(error.dispatchPhase).toBe('not_dispatched');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('stops rotation when closing the rejected attempt fails', async () => {
+    // The next model attempt must not be created over an unclosed
+    // predecessor — that is exactly the durable-ordering G1 requires.
+    const { hook } = recordingHook({
+      async rejected() {
+        throw new Error('db unavailable');
+      },
+    });
+    always(() => err(429, 'rate limited'));
+
+    await expectRejection(
+      rotating().generateCompletion(MESSAGES, { onDispatchAttempt: hook }),
+      'HTTP_429'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a pinned explicit model ambiguous on 429: no rotation, closes uncertain', async () => {
+    const { hook, log } = recordingHook();
+    always(() => err(429, 'rate limited'));
+
+    const error = await expectRejection(
+      rotating().generateCompletion(MESSAGES, { model: 'gpt-5.2', onDispatchAttempt: hook }),
+      'HTTP_429'
+    );
+
+    expect(error.dispatchPhase).toBe('ambiguous_after_dispatch');
+    expect(modelsTried()).toEqual(['gpt-5.2']);
+    expect(log.uncertain).toHaveLength(1);
+    expect(log.rejected).toHaveLength(0);
   });
 });
 

@@ -16,6 +16,7 @@
 
 import { NextResponse } from 'next/server';
 import { defaultLogger } from '@tugpt/observability';
+import { crossOriginMutationResponse } from '@/lib/http/mutations';
 import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@tugpt/database';
 import { AuthService } from '@tugpt/auth';
@@ -107,6 +108,11 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ jobId: string }> }
 ) {
+  // CSRF/origin guard first: no session, DB, storage or review-service
+  // work for a cross-origin or non-JSON mutation.
+  const csrf = crossOriginMutationResponse(request);
+  if (csrf) return csrf;
+
   const requestId = request.headers.get('x-request-id') || `req-${Date.now()}`;
 
   try {

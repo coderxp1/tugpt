@@ -38,6 +38,19 @@ script; `MIGRATION_INTEGRITY_ANCHOR` overrides it **for the tool's own tests onl
 repositories). CI refuses to run if it is set, and `migration-integrity-ci.test.ts` asserts nothing
 under `.github/` sets it.
 
+**Enumerated Batch 07 exception.** The history layer excuses exactly one closed historical event:
+the Batch 07 correction in PR #36, authorized once by the owner before any deployment. The exception
+is a literal list in `scripts/migration-integrity.cjs`, not a pattern: commit
+`ec269ad51c2aebfab19ca3a00ca8d118e495f6bd` against parent
+`f1623073cbf60e87f2a2c5cb582cb8f6ecf38542`, and the PR #36 merge commit
+`7e6a3dbd6f3be923ba07e6ac4416cfb04d4b4dce` against the same parent, for exactly
+`20261106000001_sso_reconciliation_core.sql`,
+`20261106000002_sso_reconciliation_support.sql` and
+`20261106000003_sso_reconciliation_business_compatibility.sql`, and only for the migration-byte and
+manifest-checksum changes that occurred there. A deletion, a manifest removal, another file, another
+parent, or the same files in any other commit still fails. The exception is closed; it is not a
+precedent for editing an applied migration.
+
 **Bootstrap.** The first pull request that brings the manifest to a branch has a merge base from
 before the anchor. That case alone is accepted: the base must be a strict ancestor of the anchor and
 contain no manifest. The immutability layer still byte-compares every migration on that base. Any

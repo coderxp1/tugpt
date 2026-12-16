@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { shouldFallback } from '../src/fallback-matrix';
+import { ProviderError } from '@tugpt/ai-providers';
+import { shouldFallback, shouldFallbackForError } from '../src/fallback-matrix';
 
 describe('fallback-matrix', () => {
   // T14: HTTP 408 → FALLBACK_ALLOWED
@@ -80,5 +81,37 @@ describe('fallback-matrix', () => {
   // T29: Unknown failure → FALLBACK_PROHIBITED
   it('prohibits fallback for UNKNOWN_FAILURE', () => {
     expect(shouldFallback('UNKNOWN_FAILURE')).toBe('FALLBACK_PROHIBITED');
+  });
+});
+describe('shouldFallbackForError — the G1 phase rule used by the orchestrator', () => {
+  it('allows fallback only when the dispatch provably did not execute', () => {
+    expect(
+      shouldFallbackForError(new ProviderError('p', 'HTTP_401', 401))
+    ).toBe('FALLBACK_ALLOWED');
+    expect(
+      shouldFallbackForError(new ProviderError('p', 'HTTP_400', 400))
+    ).toBe('FALLBACK_ALLOWED');
+    expect(
+      shouldFallbackForError(new ProviderError('p', 'INVALID_CONFIGURATION'))
+    ).toBe('FALLBACK_ALLOWED');
+  });
+
+  it.each([
+    ['NETWORK_FAILURE', undefined],
+    ['TIMEOUT', undefined],
+    ['HTTP_408', 408],
+    ['HTTP_429', 429],
+    ['HTTP_5XX', 500],
+    ['MALFORMED_PROVIDER_RESPONSE', undefined],
+    ['UNKNOWN_FAILURE', undefined],
+  ] as const)('prohibits fallback for the ambiguous category %s, whatever the legacy matrix said', (category, status) => {
+    expect(shouldFallbackForError(new ProviderError('p', category, status))).toBe(
+      'FALLBACK_PROHIBITED'
+    );
+  });
+
+  it('honours an explicitly reclassified phase (rotation model-quota 429)', () => {
+    const err = new ProviderError('p', 'HTTP_429', 429, 'rate limited', 'rejected_before_execution');
+    expect(shouldFallbackForError(err)).toBe('FALLBACK_ALLOWED');
   });
 });

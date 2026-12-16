@@ -28,9 +28,14 @@
  * option, distinct from the character-length output constraint.
  */
 
-import type { AIProviderAdapter, ChatMessage, CompletionOptions } from '@tugpt/ai-providers';
+import type {
+  AIProviderAdapter,
+  ChatMessage,
+  CompletionOptions,
+  DispatchAttemptLifecycle,
+} from '@tugpt/ai-providers';
 import { ProviderError } from '@tugpt/ai-providers';
-import { shouldFallback } from './fallback-matrix';
+import { shouldFallbackForError } from './fallback-matrix';
 import { buildPromptMessages } from './prompt-builder';
 import type { DraftRequest, DraftGenerationResult, DraftResult } from './types';
 
@@ -52,21 +57,44 @@ export interface DraftOrchestratorConfig {
    * Optional secondary fallback provider. Not configured in production
    * today — see the file header. When omitted, any primary failure is
    * returned as-is; no hand-off is attempted.
+   *
+   * G1: configuring `fallback` (or `tertiary`) requires an attempt-aware
+   * dispatch hook for EVERY provider dispatch — supplied here as
+   * `onDispatchAttempt` or per request as `DraftRequest.onDispatchAttempt`.
+   * Without one, generateDraft rejects the configuration before any
+   * provider is called (see generateDraft).
    */
   fallback?: AIProviderAdapter;
   /** Optional tertiary fallback provider. Only meaningful when `fallback` is also set. */
   tertiary?: AIProviderAdapter;
+  /**
+   * G1: durable dispatch lifecycle hook applied to every provider call
+   * this orchestrator makes. A per-request hook
+   * (`DraftRequest.onDispatchAttempt`) overrides it.
+   */
+  onDispatchAttempt?: DispatchAttemptLifecycle;
 }
 
 export class DraftOrchestrator {
   private primary: AIProviderAdapter;
   private fallback: AIProviderAdapter | null;
   private tertiary: AIProviderAdapter | null;
+  private onDispatchAttempt: DispatchAttemptLifecycle | null;
 
   constructor(config: DraftOrchestratorConfig) {
+    if (config.tertiary && !config.fallback) {
+      throw new ProviderError(
+        'draft-orchestrator',
+        'INVALID_CONFIGURATION',
+        undefined,
+        'A tertiary provider requires a fallback provider.',
+        'not_dispatched'
+      );
+    }
     this.primary = config.primary;
     this.fallback = config.fallback ?? null;
     this.tertiary = config.tertiary ?? null;
+    this.onDispatchAttempt = config.onDispatchAttempt ?? null;
   }
 
   /**
@@ -83,12 +111,39 @@ export class DraftOrchestrator {
    * preserved at the worker level, not here.
    */
   async generateDraft(request: DraftRequest): Promise<DraftGenerationResult> {
+    // G1 execution context: the request's hook wins over the config's.
+    const dispatchHook = request.onDispatchAttempt ?? this.onDispatchAttempt ?? undefined;
+
+    // G1 fallback gate (§5.3): a fallback/tertiary chain dispatch is a
+    // second potentially billable submission per provider, so EVERY
+    // dispatch in the chain must be attempt-aware. Without a dispatch
+    // hook there is no durable per-dispatch attempt, and the whole
+    // generation is rejected BEFORE any provider is called — falling
+    // back to "primary only" silently would hide a misconfiguration.
+    if ((this.fallback || this.tertiary) && !dispatchHook) {
+      return {
+        success: false,
+        error: new ProviderError(
+          'draft-orchestrator',
+          'INVALID_CONFIGURATION',
+          undefined,
+          'Fallback/tertiary providers are configured without an attempt-aware ' +
+            'dispatch hook (onDispatchAttempt). Every provider dispatch must claim ' +
+            'a durable execution attempt before it is made; no provider was called.',
+          'not_dispatched'
+        ),
+      };
+    }
+
     const messages = buildPromptMessages(request.sourceMessageText, request.config);
 
     const options: CompletionOptions = {
       maxTokens: CONSERVATIVE_TOKEN_LIMIT,
       organizationId: request.organizationId,
       requestId: request.requestId,
+      ...(request.executionAttemptId ? { executionAttemptId: request.executionAttemptId } : {}),
+      ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
+      ...(dispatchHook ? { onDispatchAttempt: dispatchHook } : {}),
     };
 
     // Attempt the configured provider with a 25s timeout.
@@ -106,8 +161,10 @@ export class DraftOrchestrator {
       return { success: false, error: primaryResult.error };
     }
 
-    // Check if fallback is allowed for this error category
-    const fallbackDecision = shouldFallback(primaryResult.error.category);
+    // G1 fallback rule: hand off only when the primary dispatch provably
+    // did not execute (phase not_dispatched / rejected_before_execution).
+    // An ambiguous outcome is submission_uncertain — no fallback dispatch.
+    const fallbackDecision = shouldFallbackForError(primaryResult.error);
 
     if (fallbackDecision === 'FALLBACK_PROHIBITED') {
       return { success: false, error: primaryResult.error };
@@ -121,8 +178,8 @@ export class DraftOrchestrator {
       return this.validateOutput(fallbackResult.response, request.config.maxDraftLength);
     }
 
-    // Check if tertiary fallback is allowed for the secondary's error category
-    const tertiaryDecision = shouldFallback(fallbackResult.error.category);
+    // Same G1 rule for the tertiary hand-off.
+    const tertiaryDecision = shouldFallbackForError(fallbackResult.error);
 
     if (tertiaryDecision === 'FALLBACK_PROHIBITED') {
       return { success: false, error: fallbackResult.error };
@@ -181,24 +238,41 @@ export class DraftOrchestrator {
   /**
    * Validate provider output: non-empty and within maxDraftLength.
    * maxDraftLength is a character-length constraint on the final draft text.
+   *
+   * A rejection here is NOT a failed dispatch: the provider executed,
+   * returned a response, and may have billed for it. The error therefore
+   * carries the completed dispatch (provider reference, model, usage)
+   * so the caller can settle the accounting for it — record the usage
+   * event and close the execution attempt — instead of treating the
+   * job as though no provider execution occurred (G1 finding A3).
    */
   private validateOutput(
     response: import('@tugpt/ai-providers').CompletionResponse,
     maxDraftLength: number
   ): DraftGenerationResult {
     const text = response.text;
+    const completedDispatch = {
+      providerReference: response.id,
+      model: response.model,
+      usage: response.usage,
+      latencyMs: response.latencyMs,
+    };
 
     if (!text || text.trim().length === 0) {
       return {
         success: false,
-        error: new ProviderError(response.provider, 'EMPTY_OUTPUT'),
+        error: new ProviderError(response.provider, 'EMPTY_OUTPUT').withCompletedDispatch(
+          completedDispatch
+        ),
       };
     }
 
     if (text.length > maxDraftLength) {
       return {
         success: false,
-        error: new ProviderError(response.provider, 'OUTPUT_TOO_LONG'),
+        error: new ProviderError(response.provider, 'OUTPUT_TOO_LONG').withCompletedDispatch(
+          completedDispatch
+        ),
       };
     }
 

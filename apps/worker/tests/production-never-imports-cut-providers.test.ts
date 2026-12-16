@@ -65,6 +65,7 @@ export const CUT_ADAPTERS = ['LogiccAdapter', 'AnymizeAdapter'] as const;
 export const PRODUCTION_ROOTS = [
   'apps/worker/src',
   'apps/web/src',
+  'apps/desktop-electron/src',
   'packages/ai-orchestration/src',
   'packages/appointments/src',
   'packages/auth/src',
