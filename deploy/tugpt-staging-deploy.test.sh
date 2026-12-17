@@ -184,17 +184,28 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 # Unknown operation.
-run_script frobnicate >/dev/null 2>&1
-[ $? -ne 0 ] && ok "unknown operation rejected" || bad "unknown operation rejected"
+if ! run_script frobnicate >/dev/null 2>&1; then
+    ok "unknown operation rejected"
+else
+    bad "unknown operation rejected"
+fi
 check "journal records the unknown-operation refusal" journal_has "reason=unknown-operation"
 
 # No arguments.
 run_script >/dev/null 2>&1
-[ $? -eq 2 ] && ok "zero arguments rejected with exit 2" || bad "zero arguments rejected with exit 2"
+rc=$?
+if [ "$rc" -eq 2 ]; then
+    ok "zero arguments rejected with exit 2"
+else
+    bad "zero arguments rejected with exit 2"
+fi
 
 # Deploy with no request file.
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "deploy without a request file is refused" || bad "deploy without a request file is refused"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "deploy without a request file is refused"
+else
+    bad "deploy without a request file is refused"
+fi
 
 # Bad SHA formats (each must be refused AND the request consumed).
 for payload in 'sha=ABC123' 'sha=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' 'branch=main' 'sha=xyz extra' ; do
@@ -209,23 +220,39 @@ for payload in 'sha=ABC123' 'sha=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' 'bran
 done
 # Two-line request.
 printf 'sha=%s\nsha=%s\n' "$SHA_B" "$SHA_B" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "two-line request refused" || bad "two-line request refused"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "two-line request refused"
+else
+    bad "two-line request refused"
+fi
 
 # Commit not reachable from RC6.
 printf 'sha=%s\n' "$SHA_C" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "non-RC6-reachable commit refused" || bad "non-RC6-reachable commit refused"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "non-RC6-reachable commit refused"
+else
+    bad "non-RC6-reachable commit refused"
+fi
 check "journal records the ancestry refusal" journal_has "not reachable"
 
 # Happy-path deploy of the RC6 tip.
 printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -eq 0 ] && ok "deploy of RC6 tip succeeds" || bad "deploy of RC6 tip succeeds"
-[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
-    && ok "state records the deployed release" || bad "state records the deployed release"
+if run_script deploy >/dev/null 2>&1; then
+    ok "deploy of RC6 tip succeeds"
+else
+    bad "deploy of RC6 tip succeeds"
+fi
+if [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ]; then
+    ok "state records the deployed release"
+else
+    bad "state records the deployed release"
+fi
 check "journal records the successful deploy" journal_has "op=deploy result=success sha=$SHA_B"
-[ ! -f "$REQUEST" ] && ok "successful request is consumed" || bad "successful request is consumed"
+if [ ! -f "$REQUEST" ]; then
+    ok "successful request is consumed"
+else
+    bad "successful request is consumed"
+fi
 
 # Second deploy (D) then rollback to B. The fixture repo and the mirror
 # are owned by the test user by now, so the mutation runs as that user
@@ -244,40 +271,63 @@ SHA_D=$(fxgit rev-parse HEAD)
 fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
 allow_release "$SHA_D"
 printf 'sha=%s\n' "$SHA_D" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -eq 0 ] && [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current")" = "$SHA_D" ] \
-    && ok "second deploy advances current and records previous" || bad "second deploy advances current and records previous"
-run_script rollback >/dev/null 2>&1
-[ $? -eq 0 ] && [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current")" = "$SHA_B" ] \
-    && ok "rollback restores the previous release" || bad "rollback restores the previous release"
+if run_script deploy >/dev/null 2>&1 && [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current")" = "$SHA_D" ]; then
+    ok "second deploy advances current and records previous"
+else
+    bad "second deploy advances current and records previous"
+fi
+if run_script rollback >/dev/null 2>&1 && [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current")" = "$SHA_B" ]; then
+    ok "rollback restores the previous release"
+else
+    bad "rollback restores the previous release"
+fi
 
 # Status runs without integrity verification (exempt by design) and succeeds.
-run_script status >/dev/null 2>&1
-[ $? -eq 0 ] && ok "status succeeds" || bad "status succeeds"
+if run_script status >/dev/null 2>&1; then
+    ok "status succeeds"
+else
+    bad "status succeeds"
+fi
 
 # Tampered Compose definition -> refusal.
 printf 'tampered: true\n' >> "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.staging.yml"
-run_script preflight >/dev/null 2>&1
-[ $? -ne 0 ] && ok "tampered compose file causes refusal" || bad "tampered compose file causes refusal"
+if ! run_script preflight >/dev/null 2>&1; then
+    ok "tampered compose file causes refusal"
+else
+    bad "tampered compose file causes refusal"
+fi
 check "journal records the integrity refusal" journal_has "reason=integrity-mismatch"
 printf 'services: {}\n' > "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.staging.yml"
-run_script preflight >/dev/null 2>&1
-[ $? -eq 0 ] && ok "preflight passes again after restore" || bad "preflight passes again after restore"
+if run_script preflight >/dev/null 2>&1; then
+    ok "preflight passes again after restore"
+else
+    bad "preflight passes again after restore"
+fi
 
 # Tampered manifest -> refusal (a forged entry for a covered file).
 printf '0000000000000000000000000000000000000000000000000000000000000000  etc/tugpt-staging-deploy/compose/Caddyfile\n' \
     >> "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"
-run_script preflight >/dev/null 2>&1
-[ $? -ne 0 ] && ok "tampered manifest causes refusal" || bad "tampered manifest causes refusal"
+if ! run_script preflight >/dev/null 2>&1; then
+    ok "tampered manifest causes refusal"
+else
+    bad "tampered manifest causes refusal"
+fi
 write_manifest
 if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"; fi
 
 # Journal exists and accumulated entries across all of the above.
-[ -s "$JOURNAL" ] && ok "deployment journal was written" || bad "deployment journal was written"
+if [ -s "$JOURNAL" ]; then
+    ok "deployment journal was written"
+else
+    bad "deployment journal was written"
+fi
 
 # --- §14.4: journal permissions and content --------------------------------------
-[ "$(stat -c '%a' "$JOURNAL")" = "640" ] \
-    && ok "journal file mode is 640 (not world-readable)" || bad "journal file mode is 640 (not world-readable)"
+if [ "$(stat -c '%a' "$JOURNAL")" = "640" ]; then
+    ok "journal file mode is 640 (not world-readable)"
+else
+    bad "journal file mode is 640 (not world-readable)"
+fi
 if grep -q 'sk-test-7f3d9c2b' "$JOURNAL" || grep -q 'staging\.invalid' "$JOURNAL"; then
     bad "journal contains no env file values"
 else
@@ -289,11 +339,17 @@ fi
 printf 'sha=%s\n' "$SHA_B" > "$FAKE/home/tugpt-staging-deploy/real-request"
 if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/home/tugpt-staging-deploy/real-request"; fi
 ln -s "$FAKE/home/tugpt-staging-deploy/real-request" "$REQUEST"
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "symlinked deploy request is refused" || bad "symlinked deploy request is refused"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "symlinked deploy request is refused"
+else
+    bad "symlinked deploy request is refused"
+fi
 check "journal records the symlink refusal" journal_has "deploy request is a symlink"
-[ -f "$FAKE/home/tugpt-staging-deploy/real-request" ] && [ ! -e "$REQUEST" ] \
-    && ok "symlink is consumed and its target untouched" || bad "symlink is consumed and its target untouched"
+if [ -f "$FAKE/home/tugpt-staging-deploy/real-request" ] && [ ! -e "$REQUEST" ]; then
+    ok "symlink is consumed and its target untouched"
+else
+    bad "symlink is consumed and its target untouched"
+fi
 
 # Group-writable request (right owner, wrong mode): refused and consumed.
 printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; fix_request; chmod 664 "$REQUEST"
@@ -314,21 +370,33 @@ fxgit -c user.email=t@t.invalid -c user.name=t commit -qm 'fixture E (rc6, not a
 SHA_E=$(fxgit rev-parse HEAD)
 fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
 printf 'sha=%s\n' "$SHA_E" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "RC6-reachable commit missing from the allowlist is refused" || bad "RC6-reachable commit missing from the allowlist is refused"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "RC6-reachable commit missing from the allowlist is refused"
+else
+    bad "RC6-reachable commit missing from the allowlist is refused"
+fi
 check "journal records the allowlist refusal" journal_has "not on the approved-release allowlist"
-[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
-    && ok "allowlist refusal leaves the current release untouched" || bad "allowlist refusal leaves the current release untouched"
+if [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ]; then
+    ok "allowlist refusal leaves the current release untouched"
+else
+    bad "allowlist refusal leaves the current release untouched"
+fi
 
 # --- §14.3: tampered release script ---------------------------------------------------
 REL_B=$FAKE/srv/tugpt-staging/releases/$SHA_B
 printf '# tampered after materialisation\n' >> "$REL_B/deploy/check-host.sh"
-run_script preflight >/dev/null 2>&1
-[ $? -ne 0 ] && ok "tampered release check-host.sh causes refusal" || bad "tampered release check-host.sh causes refusal"
+if ! run_script preflight >/dev/null 2>&1; then
+    ok "tampered release check-host.sh causes refusal"
+else
+    bad "tampered release check-host.sh causes refusal"
+fi
 check "journal records the release-scripts mismatch" journal_has "reason=release-scripts-mismatch"
 printf '#!/bin/sh\nexit 0\n' > "$REL_B/deploy/check-host.sh"
-run_script preflight >/dev/null 2>&1
-[ $? -eq 0 ] && ok "preflight passes again after the release script is restored" || bad "preflight passes again after the release script is restored"
+if run_script preflight >/dev/null 2>&1; then
+    ok "preflight passes again after the release script is restored"
+else
+    bad "preflight passes again after the release script is restored"
+fi
 
 # --- F3: preflight validates the INSTALLED definitions --------------------------
 # Fixture commit F carries a definitions-aware preflight stub: it
@@ -360,11 +428,17 @@ printf '# DIVERGENT-MARKER\n' >> "$FAKE/etc/tugpt-staging-deploy/compose/docker-
 write_manifest
 if [ -n "$CHOWN_TO" ]; then chown "$CHOWN_TO" "$FAKE/etc/tugpt-staging-deploy/manifest.sha256"; fi
 printf 'sha=%s\n' "$SHA_F" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "deploy refuses when installed definitions fail preflight (F3)" || bad "deploy refuses when installed definitions fail preflight (F3)"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "deploy refuses when installed definitions fail preflight (F3)"
+else
+    bad "deploy refuses when installed definitions fail preflight (F3)"
+fi
 check "journal records the F3 preflight refusal" journal_has "reason=preflight-failed"
-[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
-    && ok "F3 refusal leaves the current release untouched" || bad "F3 refusal leaves the current release untouched"
+if [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ]; then
+    ok "F3 refusal leaves the current release untouched"
+else
+    bad "F3 refusal leaves the current release untouched"
+fi
 # Restore sound installed definitions.
 printf 'services: {}\n' > "$FAKE/etc/tugpt-staging-deploy/compose/docker-compose.staging.yml"
 write_manifest
@@ -390,8 +464,11 @@ STUB
 chmod 755 "$FAKE/fakebin/docker"
 rm -f "$FAKE/docker-capture.log"
 printf 'sha=%s\n' "$SHA_B" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -eq 0 ] && ok "deploy succeeds with the interpolation env file wired (F7)" || bad "deploy succeeds with the interpolation env file wired (F7)"
+if run_script deploy >/dev/null 2>&1; then
+    ok "deploy succeeds with the interpolation env file wired (F7)"
+else
+    bad "deploy succeeds with the interpolation env file wired (F7)"
+fi
 if grep -q 'NEXT_PUBLIC_SUPABASE_URL=https://staging.invalid' "$FAKE/docker-capture.log" 2>/dev/null; then
     ok "compose invocations receive the staging env file for interpolation (F7)"
 else
@@ -409,17 +486,28 @@ chmod 755 "$FAKE/fakebin/docker"
 # "dep loy" sanitises to "deploy" — it must nevertheless be rejected
 # as an unknown operation (exit 2), never routed into op_deploy.
 run_script 'dep loy' >/dev/null 2>&1
-[ $? -eq 2 ] && ok "operation argument with a space is rejected as unknown (F8)" || bad "operation argument with a space is rejected as unknown (F8)"
+rc=$?
+if [ "$rc" -eq 2 ]; then
+    ok "operation argument with a space is rejected as unknown (F8)"
+else
+    bad "operation argument with a space is rejected as unknown (F8)"
+fi
 
 # --- F9: a missing state dir is an integrity failure, not a skip -------------------
 STATE_DIR_PATH=$FAKE/etc/tugpt-staging-deploy/state
 mv "$STATE_DIR_PATH" "$STATE_DIR_PATH.away"
-run_script preflight >/dev/null 2>&1
-[ $? -ne 0 ] && ok "missing state dir causes an integrity refusal (F9)" || bad "missing state dir causes an integrity refusal (F9)"
+if ! run_script preflight >/dev/null 2>&1; then
+    ok "missing state dir causes an integrity refusal (F9)"
+else
+    bad "missing state dir causes an integrity refusal (F9)"
+fi
 check "journal records the missing state dir (F9)" journal_has "state dir missing"
 mv "$STATE_DIR_PATH.away" "$STATE_DIR_PATH"
-run_script preflight >/dev/null 2>&1
-[ $? -eq 0 ] && ok "preflight passes again after the state dir is restored (F9)" || bad "preflight passes again after the state dir is restored (F9)"
+if run_script preflight >/dev/null 2>&1; then
+    ok "preflight passes again after the state dir is restored (F9)"
+else
+    bad "preflight passes again after the state dir is restored (F9)"
+fi
 
 # --- F4: a symlinked release script is refused at materialisation ------------------
 # Fixture commit G: deploy/check-host.sh is a SYMLINK out of the
@@ -436,13 +524,22 @@ SHA_G=$(fxgit rev-parse HEAD)
 fxgit push -q "$FAKE/srv/tugpt-staging/mirror.git" a5/rc6-candidate
 allow_release "$SHA_G"
 printf 'sha=%s\n' "$SHA_G" > "$REQUEST"; fix_request
-run_script deploy >/dev/null 2>&1
-[ $? -ne 0 ] && ok "deploy of a release with a symlinked check-host.sh is refused (F4)" || bad "deploy of a release with a symlinked check-host.sh is refused (F4)"
+if ! run_script deploy >/dev/null 2>&1; then
+    ok "deploy of a release with a symlinked check-host.sh is refused (F4)"
+else
+    bad "deploy of a release with a symlinked check-host.sh is refused (F4)"
+fi
 check "journal records the F4 symlink refusal" journal_has "reason=release-script-symlink"
-[ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ] \
-    && ok "F4 refusal leaves the current release untouched" || bad "F4 refusal leaves the current release untouched"
-[ ! -d "$FAKE/srv/tugpt-staging/releases/$SHA_G" ] \
-    && ok "refused symlinked release tree is removed (F4)" || bad "refused symlinked release tree is removed (F4)"
+if [ "$(cat "$FAKE/etc/tugpt-staging-deploy/state/current" 2>/dev/null)" = "$SHA_B" ]; then
+    ok "F4 refusal leaves the current release untouched"
+else
+    bad "F4 refusal leaves the current release untouched"
+fi
+if [ ! -d "$FAKE/srv/tugpt-staging/releases/$SHA_G" ]; then
+    ok "refused symlinked release tree is removed (F4)"
+else
+    bad "refused symlinked release tree is removed (F4)"
+fi
 
 # --- Batch 06: caddy-reload validates under the pinned image digest ----------------
 # Swap in a docker stub that records every invocation and answers the
@@ -474,8 +571,11 @@ esac
 STUB
 chmod 755 "$FAKE/fakebin/docker"
 rm -f "$FAKE/docker-calls.log" "$FAKE/caddy-validate-bad"
-run_script caddy-reload >/dev/null 2>&1
-[ $? -eq 0 ] && ok "caddy-reload succeeds against the stub container (Batch 06)" || bad "caddy-reload succeeds against the stub container (Batch 06)"
+if run_script caddy-reload >/dev/null 2>&1; then
+    ok "caddy-reload succeeds against the stub container (Batch 06)"
+else
+    bad "caddy-reload succeeds against the stub container (Batch 06)"
+fi
 if grep -q 'caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 caddy validate' "$FAKE/docker-calls.log" 2>/dev/null; then
     ok "caddy-reload validates under the pinned image digest (Batch 06)"
 else
@@ -490,11 +590,17 @@ check "journal records the caddy-reload success" journal_has "op=caddy-reload re
 # Fail-closed: validation failure refuses, with exactly one run attempt.
 touch "$FAKE/caddy-validate-bad"
 : > "$FAKE/docker-calls.log"
-run_script caddy-reload >/dev/null 2>&1
-[ $? -ne 0 ] && ok "caddy-reload refuses when validation fails (Batch 06)" || bad "caddy-reload refuses when validation fails (Batch 06)"
+if ! run_script caddy-reload >/dev/null 2>&1; then
+    ok "caddy-reload refuses when validation fails (Batch 06)"
+else
+    bad "caddy-reload refuses when validation fails (Batch 06)"
+fi
 check "journal records the caddy-reload validation refusal" journal_has "op=caddy-reload result=refused reason=Caddyfile failed validation"
-[ "$(grep -c '^run ' "$FAKE/docker-calls.log" 2>/dev/null)" = "1" ] \
-    && ok "failed validation is not retried under another image (Batch 06)" || bad "failed validation is not retried under another image (Batch 06)"
+if [ "$(grep -c '^run ' "$FAKE/docker-calls.log" 2>/dev/null)" = "1" ]; then
+    ok "failed validation is not retried under another image (Batch 06)"
+else
+    bad "failed validation is not retried under another image (Batch 06)"
+fi
 rm -f "$FAKE/caddy-validate-bad" "$FAKE/docker-calls.log"
 printf '#!/bin/sh\nexit 0\n' > "$FAKE/fakebin/docker"
 chmod 755 "$FAKE/fakebin/docker"
@@ -512,28 +618,49 @@ INSTALLER=$WORK/installer.sh
 cp "$REPO_ROOT/deploy/install-staging-deploy.sh" "$INSTALLER"
 chmod 755 "$INSTALLER"
 if [ -n "$CHOWN_TO" ]; then chown -R "$CHOWN_TO" "$FAKE2" "$CLONE"; chmod 755 "$WORK" "$FAKE2"; fi
-"${AS_USER[@]}" env TUGPT_STAGING_ROOT="$FAKE2" HOME="$FAKE2/home/tugpt-staging-deploy" \
-    bash "$INSTALLER" --source "$CLONE" --pinned "$PINNED" >/dev/null 2>&1
-[ $? -eq 0 ] && ok "installer succeeds from a clean pinned checkout" || bad "installer succeeds from a clean pinned checkout"
-[ -f "$FAKE2/usr/local/sbin/tugpt-staging-deploy" ] && [ -f "$FAKE2/etc/tugpt-staging-deploy/manifest.sha256" ] \
-    && ok "installer laid down the script and manifest" || bad "installer laid down the script and manifest"
-[ -f "$FAKE2/etc/sudoers.d/tugpt-staging-deploy" ] \
-    && ok "installer laid down the sudoers drop-in" || bad "installer laid down the sudoers drop-in"
-[ -f "$FAKE2/etc/tugpt-staging-deploy/approved-releases.txt" ] \
-    && ok "installer created the approved-release allowlist" || bad "installer created the approved-release allowlist"
-[ "$(stat -c '%a' "$FAKE2/var/log/tugpt-staging-deploy" 2>/dev/null)" = "750" ] \
-    && ok "installer created the journal directory 0750" || bad "installer created the journal directory 0750"
+if "${AS_USER[@]}" env TUGPT_STAGING_ROOT="$FAKE2" HOME="$FAKE2/home/tugpt-staging-deploy" \
+    bash "$INSTALLER" --source "$CLONE" --pinned "$PINNED" >/dev/null 2>&1; then
+    ok "installer succeeds from a clean pinned checkout"
+else
+    bad "installer succeeds from a clean pinned checkout"
+fi
+if [ -f "$FAKE2/usr/local/sbin/tugpt-staging-deploy" ] && [ -f "$FAKE2/etc/tugpt-staging-deploy/manifest.sha256" ]; then
+    ok "installer laid down the script and manifest"
+else
+    bad "installer laid down the script and manifest"
+fi
+if [ -f "$FAKE2/etc/sudoers.d/tugpt-staging-deploy" ]; then
+    ok "installer laid down the sudoers drop-in"
+else
+    bad "installer laid down the sudoers drop-in"
+fi
+if [ -f "$FAKE2/etc/tugpt-staging-deploy/approved-releases.txt" ]; then
+    ok "installer created the approved-release allowlist"
+else
+    bad "installer created the approved-release allowlist"
+fi
+if [ "$(stat -c '%a' "$FAKE2/var/log/tugpt-staging-deploy" 2>/dev/null)" = "750" ]; then
+    ok "installer created the journal directory 0750"
+else
+    bad "installer created the journal directory 0750"
+fi
 
 # Installer refuses a dirty checkout.
 printf 'dirty\n' >> "$CLONE/README.md"
-"${AS_USER[@]}" env TUGPT_STAGING_ROOT="$FAKE2" \
-    bash "$INSTALLER" --source "$CLONE" --pinned "$PINNED" >/dev/null 2>&1
-[ $? -ne 0 ] && ok "installer refuses a dirty checkout" || bad "installer refuses a dirty checkout"
+if ! "${AS_USER[@]}" env TUGPT_STAGING_ROOT="$FAKE2" \
+    bash "$INSTALLER" --source "$CLONE" --pinned "$PINNED" >/dev/null 2>&1; then
+    ok "installer refuses a dirty checkout"
+else
+    bad "installer refuses a dirty checkout"
+fi
 
 # Installer refuses a wrong pinned SHA.
-"${AS_USER[@]}" env TUGPT_STAGING_ROOT="$FAKE2" \
-    bash "$INSTALLER" --source "$CLONE" --pinned "$SHA_B" >/dev/null 2>&1
-[ $? -ne 0 ] && ok "installer refuses a HEAD/pinned mismatch" || bad "installer refuses a HEAD/pinned mismatch"
+if ! "${AS_USER[@]}" env TUGPT_STAGING_ROOT="$FAKE2" \
+    bash "$INSTALLER" --source "$CLONE" --pinned "$SHA_B" >/dev/null 2>&1; then
+    ok "installer refuses a HEAD/pinned mismatch"
+else
+    bad "installer refuses a HEAD/pinned mismatch"
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
