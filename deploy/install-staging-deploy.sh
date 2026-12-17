@@ -100,9 +100,9 @@ regen_manifest() {
         printf '# change to a covered definition or to the env-file name list.\n'
         if [ -d "$ENV_DIR" ]; then
             local name
-            for name in $(ls -1 "$ENV_DIR" | sort); do
+            while IFS= read -r name; do
                 printf '# env: %s\n' "$name"
-            done
+            done < <(find "$ENV_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
         fi
         (cd "${ROOT:-/}" && sha256sum \
             usr/local/sbin/tugpt-staging-deploy \
