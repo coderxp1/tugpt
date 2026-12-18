@@ -131,11 +131,15 @@ describe('DraftWorker', () => {
   it('does not finish the job when usage recording fails: draft stands, message left for recovery', async () => {
     const client = createSuccessClient();
     (client as unknown as { rpc: ReturnType<typeof vi.fn> }).rpc.mockImplementation(
-      async (name: string) => {
+      async (name: string, params?: Record<string, unknown>) => {
         if (name === 'record_provider_usage') {
           return { data: null, error: { message: 'boom' } };
         }
-        if (name === 'is_feature_enabled') return { data: true, error: null };
+        if (name === 'is_feature_enabled') {
+          // Per-key, as production: on for the draft flag, off for
+          // the cutover flag the Step 5 seam switch reads.
+          return { data: params?.p_flag_key === 'ai_draft_generation', error: null };
+        }
         if (name === 'reserve_draft_usage') {
           return { data: { status: 'NEWLY_RESERVED', reason: null }, error: null };
         }
@@ -851,7 +855,7 @@ describe('DraftWorker', () => {
     const client = {
       rpc: vi.fn().mockImplementation((name: string, params: Record<string, unknown>) => {
         rpcCalls.push({ name, params });
-        if (name === 'is_feature_enabled') return Promise.resolve({ data: true, error: null });
+        if (name === 'is_feature_enabled') return Promise.resolve({ data: params.p_flag_key === 'ai_draft_generation', error: null });
         if (name === 'reserve_draft_usage') {
           return Promise.resolve({ data: { status: 'NEWLY_RESERVED', reason: null }, error: null });
         }
@@ -879,6 +883,7 @@ describe('DraftWorker', () => {
           select: vi.fn().mockReturnThis(),
           eq: vi.fn(() => qb),
           single: vi.fn().mockResolvedValue({ data, error: null }),
+          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
         };
         return qb;
       }),
@@ -905,7 +910,7 @@ describe('DraftWorker', () => {
 
     const client = {
       rpc: vi.fn().mockImplementation((name: string, params: Record<string, unknown>) => {
-        if (name === 'is_feature_enabled') return Promise.resolve({ data: true, error: null });
+        if (name === 'is_feature_enabled') return Promise.resolve({ data: params.p_flag_key === 'ai_draft_generation', error: null });
         if (name === 'reserve_draft_usage') {
           return Promise.resolve({ data: { status: 'NEWLY_RESERVED', reason: null }, error: null });
         }
@@ -926,6 +931,7 @@ describe('DraftWorker', () => {
           select: vi.fn().mockReturnThis(),
           eq: vi.fn(() => qb),
           single: vi.fn().mockResolvedValue({ data, error: null }),
+          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
         };
         return qb;
       }),

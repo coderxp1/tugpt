@@ -13,6 +13,7 @@
     "dev:transcription": "tsx src/transcription-index.ts",
     "dev:workspace-maintenance": "tsx src/workspace-maintenance-index.ts",
     "e2e:media": "tsx src/e2e/media-e2e.ts",
+    "e2e:media-rehearsal": "tsx src/e2e/media-acceptance-rehearsal.ts",
     "e2e:milestone1": "tsx src/e2e/milestone1.ts",
     "secrets": "node dist/secrets-cli.js",
     "start": "node dist/index.js",

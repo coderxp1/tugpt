@@ -1,15 +1,68 @@
 @import "tailwindcss";
+@import "../styles/design-tokens.css";
 
+/*
+ * App-wide defaults come from the shared design tokens
+ * (src/styles/design-tokens.css), which carry the public landing page's
+ * design language. Do not restyle the app from here: change the token
+ * source, or better, use the tokens in the component's own module.
+ * The previous boilerplate (white background, Arial body, Geist theme
+ * variables that nothing loaded) contradicted every built surface and
+ * was retired when the token layer landed.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: var(--tugpt-paper);
+  --foreground: var(--tugpt-ink);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-ink: var(--tugpt-ink);
+  --color-ink-deep: var(--tugpt-ink-deep);
+  --color-ink-raised: var(--tugpt-ink-raised);
+  --color-ink-soft: var(--tugpt-ink-soft);
+  --color-paper: var(--tugpt-paper);
+  --color-paper-hub: var(--tugpt-paper-hub);
+  --color-signal: var(--tugpt-yellow);
+  --color-signal-hover: var(--tugpt-yellow-hover);
+  --color-signal-wash: var(--tugpt-yellow-wash);
+  --color-accent-soft: var(--tugpt-pink);
+  /* Text + line neutrals and surfaces, from the token source. Utility
+   * surfaces (settings, shell, drafts, inbox, media, control center)
+   * consume these instead of the Tailwind default palette. */
+  --color-secondary: var(--tugpt-text-secondary);
+  --color-muted: var(--tugpt-text-muted);
+  --color-faint: var(--tugpt-text-faint);
+  --color-on-dark: var(--tugpt-text-on-dark);
+  --color-muted-on-dark: var(--tugpt-text-muted-on-dark);
+  --color-line: var(--tugpt-line);
+  --color-line-card: var(--tugpt-line-card);
+  --color-line-input: var(--tugpt-line-input);
+  --color-surface: var(--tugpt-surface);
+  --color-surface-tint: var(--tugpt-surface-tint);
+  --color-surface-hover: var(--tugpt-surface-hover);
+  /* State colors, canonical as built in connect. */
+  --color-danger: var(--tugpt-danger);
+  --color-danger-hover: var(--tugpt-danger-hover);
+  --color-danger-wash: var(--tugpt-danger-wash);
+  --color-danger-line: var(--tugpt-danger-line);
+  --color-success: var(--tugpt-success-text);
+  --color-success-wash: var(--tugpt-success-wash);
+  --color-success-line: var(--tugpt-success-line);
+  --color-warning: var(--tugpt-warning-text);
+  --color-warning-wash: var(--tugpt-warning-wash);
+  --color-warning-line: var(--tugpt-warning-line);
+  /* Radii from the token source. */
+  --radius-input: var(--tugpt-radius-input);
+  --radius-button: var(--tugpt-radius-button);
+  --radius-card: var(--tugpt-radius-card);
+  --radius-panel: var(--tugpt-radius-panel);
+  --radius-dialog: var(--tugpt-radius-dialog);
+  --radius-chip: var(--tugpt-radius-chip);
+  --font-sans: var(--tugpt-font-body);
+  --font-display: var(--tugpt-font-display);
+  --font-mono: var(--tugpt-font-mono);
 }
 
 :root { color-scheme: light; }
@@ -17,5 +70,5 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--tugpt-font-body);
 }

@@ -25,6 +25,10 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // Chat is the Workspace's front door; since Phase 1 it lives at /workspace (2026-11-16).
   { href: '/workspace', labelKey: 'nav.chat' },
   { href: '/dashboard/inbox', labelKey: 'nav.inbox' },
+  // WhatsApp Business Suite: next to the inbox it feeds. The page is
+  // honest about being in development; the nav entry promises the
+  // suite, not a live connection.
+  { href: '/dashboard/whatsapp', labelKey: 'nav.whatsapp' },
   { href: '/dashboard/drafts', labelKey: 'nav.drafts' },
   // Knowledge sits with the reviewer's tools: it is what the drafts
   // are grounded in, and the person reviewing drafts is the person

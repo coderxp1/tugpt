@@ -50,6 +50,8 @@ import {
   appendServerMessage, asChatDb, countTurnAnswers, getThread, listCapabilities, listMessages, parseMentions, titleFrom, touchThread, type CapabilityRow,
 } from '@/lib/chat/store';
 import { claimFresh, claimRetry, currentTurn, decideTurn, openTurn, withServerTurnId, type TurnRun } from '@/lib/chat/turn-send';
+import { resolveVisionAttachments, userMessageWithImages } from '@/lib/chat/vision-attachments';
+import type { VisionImageInput } from '@tugpt/ai-providers';
 import { modelHistory, parseTurnRequest, type TurnView } from '@/lib/chat/turns';
 import { runAgentTurn, threadAgentId } from '@/lib/workspace-data/agent-turn';
 import { knowledgeSystemPrompt, retrieveForThread, toCitations } from '@/lib/workspace-data/agents';
@@ -178,10 +180,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ thr
   // entitled right now; any failure degrades to "no platform tools".
   const platformToolset = await platformToolsetForTurn({ organizationId: orgId, userId: ctx.userId, threadId }).catch(() => null);
   const toolset = platformToolset ? unionToolsets(connectToolset, platformToolset) : connectToolset;
+  // Image attachments: offered as image input only when the chosen model
+  // declares vision (operator-declared, TUGPT_CHAT_VISION_MODELS). A model
+  // without the declaration is never sent an image. Resolution failure
+  // degrades to a text-only turn, like knowledge retrieval above; the call
+  // itself stays the turn's one metered model call (USAGE-1).
+  let visionImages: readonly VisionImageInput[] = [];
+  if (model.vision) {
+    try {
+      visionImages = (await resolveVisionAttachments(asWorkspaceDb(ctx.db), {
+        organizationId: orgId, userId: ctx.userId, threadId,
+      })).images;
+    } catch { visionImages = []; }
+  }
   const wire: WireMessage[] = [
     { role: 'system', content: knowledgeSystemPrompt(systemPrompt({ organizationName: ctx.tenant.organizationName, now: new Date(), timeZone: validTimeZone(body.timeZone), attached: toolset.labels }), hits) },
     ...modelHistory(history, HISTORY),
-    { role: 'user', content },
+    userMessageWithImages(content, visionImages),
   ];
 
   const encoder = new TextEncoder();

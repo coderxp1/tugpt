@@ -10,6 +10,7 @@
 
 import { NextResponse } from 'next/server';
 import { defaultLogger } from '@tugpt/observability';
+import { crossOriginMutationResponse } from '@/lib/http/mutations';
 import { createAuthenticatedServerClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@tugpt/database';
 import { AuthService } from '@tugpt/auth';
@@ -34,6 +35,13 @@ function errorResponse(status: number, code: string, message: string) {
 }
 
 export async function POST(request: Request) {
+  // CSRF/origin guard first: no session, DB, quota or enqueue work for a
+  // cross-origin or non-JSON mutation. The only callers are browser
+  // components (MediaJobForm), which send x-tugpt-csrf; there is no
+  // server-to-server HTTP caller of this route.
+  const csrf = crossOriginMutationResponse(request);
+  if (csrf) return csrf;
+
   const requestId = request.headers.get('x-request-id') || `req-${Date.now()}`;
   const rawTenantId = request.headers.get('x-tenant-id');
 

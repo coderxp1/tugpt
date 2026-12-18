@@ -2,9 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from './route';
 
-const mocks = vi.hoisted(() => ({ user: vi.fn(), rpc: vi.fn() }));
+const mocks = vi.hoisted(() => ({ user: vi.fn(), rpc: vi.fn(), orgRow: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({
-  createAuthenticatedServerClient: vi.fn(async () => ({ rpc: mocks.rpc })),
+  createAuthenticatedServerClient: vi.fn(async () => ({
+    rpc: mocks.rpc,
+    from: vi.fn(() => ({
+      select: vi.fn(() => ({
+        eq: vi.fn(() => ({
+          single: mocks.orgRow,
+        })),
+      })),
+    })),
+  })),
 }));
 vi.mock('@tugpt/auth', () => ({
   AuthService: vi.fn().mockImplementation(function () {
@@ -26,6 +35,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.user.mockResolvedValue({ id: 'user-1' });
   mocks.rpc.mockResolvedValue({ data: 'org-1', error: null });
+  mocks.orgRow.mockResolvedValue({ data: { id: 'org-1', name: 'Acme', slug: 'acme' }, error: null });
 });
 
 describe('POST /api/v1/organizations', () => {
@@ -74,5 +84,46 @@ describe('POST /api/v1/organizations', () => {
     });
     expect((await POST(bad)).status).toBe(403);
     expect(mocks.user).not.toHaveBeenCalled();
+  });
+
+  it('forwards a well-formed idempotency key to the RPC', async () => {
+    const key = '123e4567-e89b-12d3-a456-426614174000';
+    const r = await POST(req({ name: 'Acme', slug: 'acme', idempotencyKey: key }));
+    expect(r.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith('create_organization_with_owner', {
+      p_name: 'Acme', p_slug: 'acme', p_owner_id: 'user-1', p_idempotency_key: key,
+    });
+  });
+
+  it('rejects a malformed idempotency key with VALIDATION and never calls the RPC', async () => {
+    const r = await POST(req({ name: 'Acme', slug: 'acme', idempotencyKey: 'not-a-uuid' }));
+    expect(r.status).toBe(400);
+    expect((await r.json()).code).toBe('VALIDATION');
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('rejects unexpected body fields before the RPC', async () => {
+    const r = await POST(req({ name: 'Acme', slug: 'acme', admin: true }));
+    expect(r.status).toBe(400);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('answers a replay with the stored organization, not the retried request values', async () => {
+    // The attempt created "Acme / acme"; the retry (response lost) edited
+    // the slug. The RPC returns the original organization's id and the
+    // route must report the stored row.
+    mocks.orgRow.mockResolvedValue({ data: { id: 'org-1', name: 'Acme', slug: 'acme' }, error: null });
+    const r = await POST(req({ name: 'Acme Renamed', slug: 'acme-renamed', idempotencyKey: '123e4567-e89b-12d3-a456-426614174000' }));
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(body.organization).toEqual({ id: 'org-1', name: 'Acme', slug: 'acme' });
+  });
+
+  it('fails closed with 500 when the created organization cannot be read back', async () => {
+    mocks.orgRow.mockResolvedValue({ data: null, error: { message: 'row missing' } });
+    const r = await POST(req({ name: 'Acme', slug: 'acme' }));
+    expect(r.status).toBe(500);
+    const body = await r.json();
+    expect(body.organization).toBeUndefined();
   });
 });

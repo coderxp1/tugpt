@@ -37,6 +37,7 @@ import {
   type DraftErrorCode,
   type DraftSkipReason,
 } from './draft-rpc-error-codes.js';
+import { DraftEntitlementLifecycle } from './draft-entitlement.js';
 
 /**
  * Queue visibility delays for failures that occur BEFORE any provider
@@ -347,6 +348,7 @@ export class DraftWorker {
   private queue: DraftPgmqAdapter;
   private orchestratorOrFactory: DraftOrchestrator | OrchestratorFactory;
   private orchestratorInstance: DraftOrchestrator | null = null;
+  private entitlementLifecycle: DraftEntitlementLifecycle | null = null;
   private pollIntervalMs: number;
   private visibilityTimeoutSeconds: number;
 
@@ -378,6 +380,25 @@ export class DraftWorker {
       this.orchestratorInstance = this.orchestratorOrFactory;
     }
     return this.orchestratorInstance;
+  }
+
+  /**
+   * Lazily construct the unified-accounting shadow lifecycle
+   * (draft-entitlement.ts). It is consulted only by the Step 5
+   * authority seam switch, and only for jobs that carry no existing
+   * authority yet, so workers that never see a cutover organization
+   * never build it.
+   */
+  private getEntitlementLifecycle(): DraftEntitlementLifecycle {
+    if (!this.entitlementLifecycle) {
+      this.entitlementLifecycle = new DraftEntitlementLifecycle({
+        rpc: async (fn: string, args: Record<string, unknown>) => {
+          const { data, error } = await this.client.rpc(fn, args);
+          return { data, error };
+        },
+      });
+    }
+    return this.entitlementLifecycle;
   }
 
   /**
@@ -515,8 +536,19 @@ export class DraftWorker {
           ? { ...baseConfig, knowledgeEntries }
           : baseConfig;
 
-      // Step 5: Reserve quota
-      const reservation = await this.reserveQuota(draftGenerationJobId);
+      // Step 5: Reserve quota, through the authority seam switch
+      // (design §1.2.1/§1.2.2; migration 20261129000054). A job's
+      // accounting authority -- legacy hold or 041 reservation -- is
+      // decided by pre-checking what the job already carries, never
+      // by minting first: a pre-cutover job drains under the legacy
+      // seam, a linked job executes under its 041 reservation, and
+      // only a job with no authority yet consults the per-org
+      // cutover flag. The decided authority is threaded through the
+      // generation loop so the pre-submission successor is created
+      // by the same authority that created attempt 1.
+      const step5 = await this.reserveAuthority(draftGenerationJobId, jobRow, null);
+      let authority = step5.authority;
+      const reservation = step5.result;
       if (reservation.status === 'DENIED') {
         logger.info('Quota denied, skipping draft job', {
           draftGenerationJobId,
@@ -821,7 +853,13 @@ export class DraftWorker {
             await this.archiveFailed(msgId, draftGenerationJobId, 'DRAFT_INTERNAL_ERROR');
             return;
           }
-          const next = await this.reserveQuota(draftGenerationJobId);
+          const nextStep = await this.reserveAuthority(
+            draftGenerationJobId,
+            jobRow,
+            authority
+          );
+          authority = nextStep.authority;
+          const next = nextStep.result;
           if (
             next.status === 'PRE_SUBMISSION_RETRY_EXHAUSTED' ||
             !next.attemptId ||
@@ -1342,10 +1380,11 @@ export class DraftWorker {
     conversation_id: string;
     source_message_id: string;
     business_profile_id: string;
+    entitlement_reservation_id: string | null;
   } | null> {
     const { data, error } = await this.client
       .from('draft_generation_jobs')
-      .select('organization_id, conversation_id, source_message_id, business_profile_id')
+      .select('organization_id, conversation_id, source_message_id, business_profile_id, entitlement_reservation_id')
       .eq('id', jobId)
       .single();
 
@@ -1466,6 +1505,195 @@ export class DraftWorker {
     const { data, error } = await this.client.rpc('reserve_draft_usage', {
       p_draft_generation_job_id: jobId,
     });
+
+    if (error) {
+      return {
+        status: 'DENIED',
+        reason: 'RPC_ERROR',
+        attemptId: null,
+        attemptNo: null,
+        state: null,
+        idempotencyKey: null,
+        replayed: false,
+      };
+    }
+
+    const result = firstRpcRow<{
+      status: string;
+      reason: string | null;
+      execution_attempt_id?: string | null;
+      execution_attempt_no?: number | null;
+      execution_state?: string | null;
+      execution_idempotency_key?: string | null;
+      execution_replayed?: boolean;
+    }>(data);
+
+    return {
+      status: result?.status ?? 'DENIED',
+      reason: result?.reason ?? null,
+      attemptId: result?.execution_attempt_id ?? null,
+      attemptNo: result?.execution_attempt_no ?? null,
+      state: result?.execution_state ?? null,
+      idempotencyKey: result?.execution_idempotency_key ?? null,
+      replayed: result?.execution_replayed ?? false,
+    };
+  }
+
+  /**
+   * The Step 5 authority seam switch (UNIFIED-ACCOUNTING-CUTOVER-
+   * DESIGN.md §1.2.1 and §1.2.2; migration 20261129000054).
+   *
+   * The pre-check of existing authority runs BEFORE any reserving,
+   * and only while the authority is still unknown (the first call
+   * in a processJob run; the generation loop's successor call
+   * passes the authority Step 5 decided):
+   *
+   *   - the job carries a 041 link (loadJob read it) -> the
+   *     entitlement authority: begin_draft_entitlement_execution
+   *     creates/replays attempts under the job's one reservation.
+   *     The legacy seam is never called for a linked job -- the
+   *     database denies it there by construction (migration 053).
+   *   - a legacy hold row exists for the job (any state) -> the
+   *     legacy authority: this is a pre-cutover job and it drains
+   *     under the legacy seam (§1.2.1), however the flag is set.
+   *   - neither -> the per-organization cutover flag decides. Off
+   *     (or missing, or unreadable): the legacy seam, untouched.
+   *     On: the shadow lifecycle reserves the job's 041 hold and
+   *     links it, then the entitlement begin runs. A shadow denial
+   *     is soak data, never a stop (enforcement stays disabled):
+   *     the job falls back to the legacy seam. The lifecycle's
+   *     legacy_authority result -- a live legacy hold surfacing
+   *     between the pre-check and the reserve -- drains the same
+   *     way; it is the backstop, not the expected path.
+   *
+   * A failed pre-check read throws: guessing an authority could
+   * mint the wrong one, so the caller's pre-claim queue policy
+   * (visibility retry, then archive) owns the failure instead.
+   * Lifecycle reserve/link failures throw for the same reason.
+   */
+  private async reserveAuthority(
+    jobId: string,
+    jobRow: {
+      organization_id: string;
+      entitlement_reservation_id: string | null;
+    },
+    knownAuthority: 'legacy' | 'entitlement' | null
+  ): Promise<{
+    result: DraftReservationResult;
+    authority: 'legacy' | 'entitlement';
+  }> {
+    let authority = knownAuthority;
+
+    if (!authority) {
+      if (jobRow.entitlement_reservation_id) {
+        authority = 'entitlement';
+      } else {
+        const { data, error } = await this.client
+          .from('draft_usage_reservations')
+          .select('draft_generation_job_id')
+          .eq('draft_generation_job_id', jobId)
+          .maybeSingle();
+        if (error) {
+          throw new Error(
+            `draft authority pre-check failed: ${error.message}`
+          );
+        }
+        if (data) {
+          authority = 'legacy';
+        }
+      }
+    }
+
+    if (authority === 'entitlement') {
+      return {
+        result: await this.beginEntitlementExecution(
+          jobId,
+          jobRow.organization_id
+        ),
+        authority,
+      };
+    }
+    if (authority === 'legacy') {
+      return { result: await this.reserveQuota(jobId), authority };
+    }
+
+    const lifecycle = this.getEntitlementLifecycle();
+    if (!(await lifecycle.isCutoverEnabled(jobRow.organization_id))) {
+      return { result: await this.reserveQuota(jobId), authority: 'legacy' };
+    }
+
+    const shadow = await lifecycle.reserveShadow(jobRow.organization_id, jobId);
+    if (shadow.kind === 'reserved') {
+      return {
+        result: await this.beginEntitlementExecution(
+          jobId,
+          jobRow.organization_id
+        ),
+        authority: 'entitlement',
+      };
+    }
+    // 'shadow_denied' (suppressed: enforcement is disabled) and
+    // 'legacy_authority' (the drain backstop) both continue under
+    // the legacy seam.
+    return { result: await this.reserveQuota(jobId), authority: 'legacy' };
+  }
+
+  /**
+   * The entitlement authority's begin: creates or replays the G1
+   * attempt under the job's 041 reservation and maps the result
+   * onto the same DraftReservationResult shape the legacy seam
+   * returns, so every downstream branch (terminal discards,
+   * recovery states, the generation loop) is authority-blind.
+   *
+   * Two results are resolved here rather than surfaced:
+   *   RESERVATION_EXPIRED -- the hold lapsed before execution
+   *     began. It is revived through reserve_entitlement's
+   *     idempotent replay (the lifecycle's reserve) and begin is
+   *     retried once; a hold still expired after revival is a
+   *     DENIED with reason ENTITLEMENT_RESERVATION_EXPIRED, never
+   *     a loop.
+   *   DENIED / DRAFT_ON_LEGACY_AUTHORITY -- the database says the
+   *     job carries no link (the pre-check read a link the row no
+   *     longer reports, or the successor call's authority was
+   *     threaded from a stale read): route to the legacy seam,
+   *     which is the authority the database records for the job.
+   */
+  private async beginEntitlementExecution(
+    jobId: string,
+    organizationId: string
+  ): Promise<DraftReservationResult> {
+    let result = await this.callBeginDraftEntitlementExecution(jobId);
+
+    if (result.status === 'RESERVATION_EXPIRED') {
+      const lifecycle = this.getEntitlementLifecycle();
+      const shadow = await lifecycle.reserveShadow(organizationId, jobId);
+      if (shadow.kind === 'reserved') {
+        result = await this.callBeginDraftEntitlementExecution(jobId);
+      }
+      if (result.status === 'RESERVATION_EXPIRED') {
+        return {
+          ...result,
+          status: 'DENIED',
+          reason: 'ENTITLEMENT_RESERVATION_EXPIRED',
+        };
+      }
+    }
+
+    if (result.status === 'DENIED' && result.reason === 'DRAFT_ON_LEGACY_AUTHORITY') {
+      return this.reserveQuota(jobId);
+    }
+    return result;
+  }
+
+  private async callBeginDraftEntitlementExecution(
+    jobId: string
+  ): Promise<DraftReservationResult> {
+    const { data, error } = await this.client.rpc(
+      'begin_draft_entitlement_execution',
+      {
+        p_draft_generation_job_id: jobId,
+      }
+    );
 
     if (error) {
       return {

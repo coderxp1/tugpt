@@ -1,6 +1,6 @@
 import {beforeAll,beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {generateKeyPair,exportJWK,createLocalJWKSet,SignJWT,exportPKCS8,jwtVerify,decodeJwt} from 'jose';
-import {verifyCanonical,canonicalConfig,opaque,digest,cookie,cookieValue,bridgeToken,dbUrl,SESSION_COOKIE,type AppSession} from './core';
+import {verifyCanonical,canonicalConfig,selfBindingIssuer,opaque,digest,cookie,cookieValue,bridgeToken,dbUrl,origins,SESSION_COOKIE,type AppSession} from './core';
 // Unit-test-only issuer. No network or real provider identity is used.
 const TEST_REF='abcdefghijklmnopqrst',ISSUER='https://'+TEST_REF+'.supabase.co/auth/v1';
 beforeEach(()=>{vi.stubEnv('TUGPT_AUTH_ENVIRONMENT','nonproduction');vi.stubEnv('TUGPT_NONPROD_PROJECT_REF',TEST_REF);vi.stubEnv('TUGPT_CANONICAL_AUTH_URL','https://'+TEST_REF+'.supabase.co');});
@@ -42,4 +42,40 @@ it('rejects a production-issued JWT before online user validation',async()=>{
  vi.stubEnv('TUGPT_CANONICAL_PUBLIC_KEY','synthetic-public-key');const f=user();
  await expect(verifyCanonical(await token({iss:'https://rbiumegrwtavmljxbknp.supabase.co/auth/v1'}),f,keys)).rejects.toMatchObject({status:401});
  expect(f).not.toHaveBeenCalled();
+});
+it('self-binding gate opens only for the exact non-production derivative configuration',()=>{
+ // The beforeEach stub env is the derivative configuration.
+ expect(selfBindingIssuer()).toBe(ISSUER);
+ expect(selfBindingIssuer({TUGPT_AUTH_ENVIRONMENT:'nonproduction',TUGPT_NONPROD_PROJECT_REF:'andyyuwynkwivuwuhxab',TUGPT_CANONICAL_AUTH_URL:'https://andyyuwynkwivuwuhxab.supabase.co'}))
+  .toBe('https://andyyuwynkwivuwuhxab.supabase.co/auth/v1');
+});
+it.each([
+ {},
+ {TUGPT_AUTH_ENVIRONMENT:'production',TUGPT_NONPROD_PROJECT_REF:TEST_REF,TUGPT_CANONICAL_AUTH_URL:'https://'+TEST_REF+'.supabase.co'},
+ {TUGPT_AUTH_ENVIRONMENT:'nonproduction',TUGPT_NONPROD_PROJECT_REF:'rbiumegrwtavmljxbknp',TUGPT_CANONICAL_AUTH_URL:'https://rbiumegrwtavmljxbknp.supabase.co'},
+ {TUGPT_AUTH_ENVIRONMENT:'nonproduction',TUGPT_NONPROD_PROJECT_REF:'andyyuwynkwivuwuhxab',TUGPT_CANONICAL_AUTH_URL:'https://rbiumegrwtavmljxbknp.supabase.co'},
+ {TUGPT_AUTH_ENVIRONMENT:'nonproduction',TUGPT_NONPROD_PROJECT_REF:TEST_REF,TUGPT_CANONICAL_AUTH_URL:'https://evil.invalid'},
+ {TUGPT_AUTH_ENVIRONMENT:'nonproduction',TUGPT_NONPROD_PROJECT_REF:TEST_REF},
+])('self-binding gate stays closed under production or inexact configuration %#', env=>{
+ expect(selfBindingIssuer(env)).toBeNull();
+});
+it('origins default to the production site and dashboard',()=>{
+ expect(origins({})).toEqual({site:'https://tugpt.pro',dashboard:'https://dashboard.tugpt.pro'});
+});
+it('origins accepts exact https origin overrides for a non-production deployment',()=>{
+ expect(origins({TUGPT_SITE_ORIGIN:'https://staging.tugpt.pro',TUGPT_DASHBOARD_ORIGIN:'https://staging.tugpt.pro'}))
+  .toEqual({site:'https://staging.tugpt.pro',dashboard:'https://staging.tugpt.pro'});
+ expect(origins({TUGPT_DASHBOARD_ORIGIN:'https://staging.tugpt.pro'}))
+  .toEqual({site:'https://tugpt.pro',dashboard:'https://staging.tugpt.pro'});
+});
+it.each([
+ {TUGPT_SITE_ORIGIN:'http://staging.tugpt.pro'},
+ {TUGPT_SITE_ORIGIN:'https://staging.tugpt.pro/'},
+ {TUGPT_SITE_ORIGIN:'https://staging.tugpt.pro/login.html'},
+ {TUGPT_SITE_ORIGIN:'https://user@staging.example'},
+ {TUGPT_SITE_ORIGIN:'staging.tugpt.pro'},
+ {TUGPT_DASHBOARD_ORIGIN:'https://dashboard.tugpt.pro?x=1'},
+ {TUGPT_DASHBOARD_ORIGIN:'https://dashboard.tugpt.pro#frag'},
+])('origins fails closed on a malformed override %#',(env)=>{
+ expect(()=>origins(env)).toThrowError('configuration_unavailable');
 });

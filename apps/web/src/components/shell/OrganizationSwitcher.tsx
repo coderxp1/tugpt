@@ -32,22 +32,22 @@ export function OrganizationSwitcher({ label, currentId = null }: { label: strin
     } catch { setError(t('org.switchFailed')); setBusy(null); }
   }
   if (organizations === null) return <div>
-    <button type="button" onClick={load} disabled={busy !== null} className="rounded border border-zinc-300 px-3 py-1.5 text-sm disabled:opacity-50">{busy === 'load' ? t('org.loading') : label}</button>
-    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+    <button type="button" onClick={load} disabled={busy !== null} className="rounded-button border border-line-input px-3 py-1.5 text-sm disabled:opacity-50">{busy === 'load' ? t('org.loading') : label}</button>
+    {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
   </div>;
   return <div>
     <ul aria-label={t('org.list')} className="space-y-2">
       {organizations.map((org) => {
         const current = org.organizationId === currentId;
-        return <li key={org.organizationId} className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-200 px-3 py-2 text-sm">
-          <span><strong>{org.organizationName}</strong> <span className="text-zinc-600">· {roleLabel(org.role, t)}</span></span>
+        return <li key={org.organizationId} className="flex flex-wrap items-center justify-between gap-2 rounded-button border border-line-card px-3 py-2 text-sm">
+          <span><strong>{org.organizationName}</strong> <span className="text-secondary">· {roleLabel(org.role, t)}</span></span>
           {current
-            ? <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-semibold" aria-label={t('org.currentAria', { org: org.organizationName })}>{t('org.current')}</span>
-            : <button type="button" onClick={() => void select(org.organizationId)} disabled={busy !== null} className="rounded border border-zinc-300 px-3 py-1 disabled:opacity-50" aria-label={t('org.switchTo', { org: org.organizationName })}>{busy === org.organizationId ? t('org.switching') : t('org.switch')}</button>}
+            ? <span className="rounded-full bg-surface-tint px-2 py-0.5 text-xs font-semibold" aria-label={t('org.currentAria', { org: org.organizationName })}>{t('org.current')}</span>
+            : <button type="button" onClick={() => void select(org.organizationId)} disabled={busy !== null} className="rounded-button border border-line-input px-3 py-1 disabled:opacity-50" aria-label={t('org.switchTo', { org: org.organizationName })}>{busy === org.organizationId ? t('org.switching') : t('org.switch')}</button>}
         </li>;
       })}
     </ul>
-    {organizations.length === 1 && <p className="mt-2 text-sm text-zinc-600">{t('org.one')}</p>}
-    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+    {organizations.length === 1 && <p className="mt-2 text-sm text-secondary">{t('org.one')}</p>}
+    {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
   </div>;
 }

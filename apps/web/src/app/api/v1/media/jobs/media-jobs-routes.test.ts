@@ -77,6 +77,7 @@ vi.mock('@tugpt/auth', () => ({
 
 const JOB_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
 const ORG_ID = 'org-1';
+const ORIGIN = 'https://dashboard.example';
 
 const JOB_ROW = {
   id: JOB_ID,
@@ -111,10 +112,33 @@ function makeJobRequest(url: string, options?: RequestInit) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      // Same-origin mutation headers, exactly what the browser clients
+      // (MediaJobForm, MediaJobDetail, VideoJobCard) now send.
+      Origin: ORIGIN,
+      'x-tugpt-csrf': '1',
       ...options?.headers,
     },
   });
 }
+
+/** POST with full control over the guard-relevant headers (undefined omits). */
+function makeRawJobRequest(
+  url: string,
+  headers: Record<string, string | undefined>,
+  body?: string
+) {
+  const h = new Headers({ 'x-tenant-id': ORG_ID });
+  for (const [k, v] of Object.entries(headers)) {
+    if (v !== undefined) h.set(k, v);
+  }
+  return new Request(`http://localhost${url}`, { method: 'POST', headers: h, body });
+}
+
+const GOOD_GUARD_HEADERS: Record<string, string | undefined> = {
+  'Content-Type': 'application/json',
+  Origin: ORIGIN,
+  'x-tugpt-csrf': '1',
+};
 
 function makeParams(jobId: string) {
   return Promise.resolve({ jobId });
@@ -132,6 +156,7 @@ function setupSuccessAuth() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('TUGPT_APP_ORIGIN', ORIGIN);
   setupSuccessAuth();
 });
 
@@ -473,6 +498,138 @@ describe('Media API Routes', () => {
       expect(data.error.code).toBe('MEDIA_JOB_NOT_FOUND');
       expect(chain.eq).toHaveBeenCalledWith('organization_id', ORG_ID);
       expect(mockCreateSignedUrl).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('origin/CSRF guard on the mutation routes', () => {
+    const submitBody = JSON.stringify({ kind: 'image', prompt: 'Un cartel' });
+
+    /** A guard rejection must be total: no session, tenant, DB or RPC work. */
+    function expectNoWork() {
+      expect(mockGetCurrentUser).not.toHaveBeenCalled();
+      expect(mockResolveTenantContext).not.toHaveBeenCalled();
+      expect(mockFrom).not.toHaveBeenCalled();
+      expect(mockRpc).not.toHaveBeenCalled();
+      expect(mockAdminRpc).not.toHaveBeenCalled();
+    }
+
+    it('G1: rejects a foreign-Origin job submission with 403 and creates no job', async () => {
+      const res = await jobsPOST(
+        makeRawJobRequest(
+          '/api/v1/media/jobs',
+          { ...GOOD_GUARD_HEADERS, Origin: 'https://evil.example' },
+          submitBody
+        )
+      );
+      expect(res.status).toBe(403);
+      const data = await res.json();
+      expect(data.error.code).toBe('FORBIDDEN');
+      expect(data.error.message).toBe('Invalid origin');
+      expectNoWork();
+    });
+
+    it('G2: rejects a job submission without x-tugpt-csrf and creates no job', async () => {
+      const res = await jobsPOST(
+        makeRawJobRequest(
+          '/api/v1/media/jobs',
+          { ...GOOD_GUARD_HEADERS, 'x-tugpt-csrf': undefined },
+          submitBody
+        )
+      );
+      expect(res.status).toBe(403);
+      expectNoWork();
+    });
+
+    it('G3: rejects a job submission without an Origin header', async () => {
+      const res = await jobsPOST(
+        makeRawJobRequest(
+          '/api/v1/media/jobs',
+          { ...GOOD_GUARD_HEADERS, Origin: undefined },
+          submitBody
+        )
+      );
+      expect(res.status).toBe(403);
+      expectNoWork();
+    });
+
+    it('G4: rejects a job submission marked sec-fetch-site: cross-site', async () => {
+      const res = await jobsPOST(
+        makeRawJobRequest(
+          '/api/v1/media/jobs',
+          { ...GOOD_GUARD_HEADERS, 'sec-fetch-site': 'cross-site' },
+          submitBody
+        )
+      );
+      expect(res.status).toBe(403);
+      expectNoWork();
+    });
+
+    it('G5: rejects a non-JSON job submission (simple request, no preflight)', async () => {
+      const res = await jobsPOST(
+        makeRawJobRequest(
+          '/api/v1/media/jobs',
+          { ...GOOD_GUARD_HEADERS, 'Content-Type': 'text/plain' },
+          submitBody
+        )
+      );
+      expect(res.status).toBe(403);
+      expectNoWork();
+    });
+
+    it('G6: rejects a foreign-Origin cancel with 403 and records no cancellation', async () => {
+      const res = await cancelPOST(
+        makeRawJobRequest(
+          '/x',
+          { ...GOOD_GUARD_HEADERS, Origin: 'https://evil.example' },
+          JSON.stringify({ reason: 'attacker' })
+        ),
+        { params: makeParams(JOB_ID) }
+      );
+      expect(res.status).toBe(403);
+      const data = await res.json();
+      expect(data.error.code).toBe('FORBIDDEN');
+      expectNoWork();
+      expect(mockAdminRpc).not.toHaveBeenCalledWith('cancel_media_job', expect.anything());
+    });
+
+    it('G7: rejects a cancel without x-tugpt-csrf and records no cancellation', async () => {
+      const res = await cancelPOST(
+        makeRawJobRequest('/x', { ...GOOD_GUARD_HEADERS, 'x-tugpt-csrf': undefined }, '{}'),
+        { params: makeParams(JOB_ID) }
+      );
+      expect(res.status).toBe(403);
+      expectNoWork();
+    });
+
+    it('G8: the guard runs before authentication (cross-origin + unauthenticated is 403, not 401)', async () => {
+      mockGetCurrentUser.mockResolvedValue(null);
+      const res = await jobsPOST(
+        makeRawJobRequest(
+          '/api/v1/media/jobs',
+          { ...GOOD_GUARD_HEADERS, Origin: 'https://evil.example' },
+          submitBody
+        )
+      );
+      expect(res.status).toBe(403);
+      expect(mockGetCurrentUser).not.toHaveBeenCalled();
+    });
+
+    it('G9: a same-origin cancel for another org’s job stays an indistinguishable 404 and never reaches the cancel RPC', async () => {
+      // The org-scoped read finds no row for the caller's tenant (the job
+      // belongs to another organization), so the answer is the same 404 as
+      // an unknown job and the cancel RPC is never invoked.
+      const chain = createChainableMock();
+      mockFrom.mockReturnValue(chain);
+
+      const res = await cancelPOST(
+        makeRawJobRequest('/x', GOOD_GUARD_HEADERS, JSON.stringify({ reason: 'no longer needed' })),
+        { params: makeParams(JOB_ID) }
+      );
+      expect(res.status).toBe(404);
+      const data = await res.json();
+      expect(data.error.code).toBe('MEDIA_JOB_NOT_FOUND');
+      expect(chain.eq).toHaveBeenCalledWith('organization_id', ORG_ID);
+      expect(mockAdminRpc).not.toHaveBeenCalledWith('cancel_media_job', expect.anything());
     });
   });
 });

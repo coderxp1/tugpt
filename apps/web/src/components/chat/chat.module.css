@@ -74,6 +74,7 @@
 @media (pointer:coarse),(max-width:1023px){.iconTool,.tool{min-height:44px;min-width:44px}}
 .fileNotice{margin:8px 4px 0;font-size:12.5px;color:#8a4a00}
 .hint{font-size:11.5px;color:#7b7c75;margin:8px 2px 0;text-align:center}
+.attachLimits{font-size:11.5px;color:#7b7c75;margin:8px 2px 0;text-align:center}
 .composerHero .hint{display:none}
 
 .menuRoot{position:relative}
@@ -92,6 +93,8 @@
 .agentPanel{left:0;width:min(330px,calc(100vw - 32px));display:grid;gap:6px;padding:8px}
 .agentList{list-style:none;margin:0;padding:0}
 .agentRow{position:relative;display:flex;gap:10px;align-items:flex-start;padding:9px 34px 9px 9px;border-radius:9px;background:#f6f5f0}
+a.agentRow{padding-right:9px;text-decoration:none;color:inherit}
+a.agentRow:hover{background:#efeee7}
 .agentRow strong{display:block;font-size:14px}.agentRow small{display:block;color:#5d5e57;font-size:12.5px}
 .agentAvatar{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#ffe436;box-shadow:inset 0 0 0 1.5px #171715;flex:none}
 .agentNote{margin:0;padding:2px 8px;font-size:12.5px;color:#5d5e57}

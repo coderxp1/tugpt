@@ -66,6 +66,41 @@ export function resolveMediaWorkerConfig(
   return { mode: 'legacy', supabaseUrl, serviceRoleKey };
 }
 
+export type MediaWorkerDomain = 'image' | 'video';
+
+/**
+ * Resolve the media lanes this worker instance serves, from
+ * MEDIA_WORKER_DOMAINS (comma-separated, e.g. "image" for an
+ * image-only deployment). The boot check is scoped to exactly these
+ * lanes (mismatch M6): a lane that is not enabled imposes no model
+ * requirements, and every enabled lane keeps its full fail-closed
+ * requirements. Unset means both lanes, the historical behaviour.
+ * An empty or unknown value is a configuration error: the worker
+ * must refuse to start rather than guess which lanes it serves.
+ */
+export function resolveMediaWorkerDomains(
+  env: Readonly<Record<string, string | undefined>>
+): readonly MediaWorkerDomain[] {
+  const raw = env.MEDIA_WORKER_DOMAINS;
+  if (raw === undefined || raw.trim() === '') return ['image', 'video'];
+  const domains: MediaWorkerDomain[] = [];
+  for (const part of raw.split(',')) {
+    const value = part.trim().toLowerCase();
+    if (value !== 'image' && value !== 'video') {
+      throw new Error(
+        `Invalid MEDIA_WORKER_DOMAINS value '${raw}': expected a comma-separated subset of image,video`
+      );
+    }
+    if (!domains.includes(value)) domains.push(value);
+  }
+  if (domains.length === 0) {
+    throw new Error(
+      `Invalid MEDIA_WORKER_DOMAINS value '${raw}': at least one of image,video must be enabled`
+    );
+  }
+  return domains;
+}
+
 /** The slice of pg.Pool this client uses (the test seam). */
 export interface PgQueryPool {
   query(

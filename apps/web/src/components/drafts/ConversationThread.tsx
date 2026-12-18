@@ -139,17 +139,17 @@ export function ConversationThread({ draftId }: { draftId: string }) {
 
   return (
     <section className="mb-6">
-      <h2 className="mb-2 text-lg font-semibold text-zinc-800">{t('drafts.thread.heading')}</h2>
+      <h2 className="font-display mb-2 text-lg font-semibold text-ink">{t('drafts.thread.heading')}</h2>
 
-      {loading && <p className="text-sm text-zinc-500">{t('drafts.thread.loading')}</p>}
+      {loading && <p className="text-sm text-muted">{t('drafts.thread.loading')}</p>}
 
       {!loading && error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4">
-          <p className="text-sm text-red-700">{error}</p>
+        <div className="rounded-card border border-danger-line bg-danger-wash p-4">
+          <p className="text-sm text-danger">{error}</p>
           <button
             type="button"
             onClick={retry}
-            className="mt-2 rounded border border-red-300 px-3 py-1 text-sm font-medium text-red-700 transition hover:bg-red-100"
+            className="mt-2 rounded-button border border-danger-line px-3 py-1 text-sm font-medium text-danger transition hover:bg-danger-wash"
           >
             {t('drafts.thread.retry')}
           </button>
@@ -157,8 +157,8 @@ export function ConversationThread({ draftId }: { draftId: string }) {
       )}
 
       {!loading && !error && thread && (
-        <div className="rounded-lg border border-zinc-200 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-2 text-xs text-zinc-500">
+        <div className="rounded-card border border-line-card bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-card px-4 py-2 text-xs text-muted">
             {thread.contact_display && <span>{thread.contact_display}</span>}
             <span>
               {t('drafts.detail.conversationStatus', {
@@ -173,7 +173,7 @@ export function ConversationThread({ draftId }: { draftId: string }) {
             conversation" is what actually happened.
           */}
           {thread.status === 'needs_human' && (
-            <p className="border-b border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
+            <p className="border-b border-line-card bg-accent-soft px-4 py-2 text-xs text-ink">
               {t('thread.handedOff')}
             </p>
           )}
@@ -184,7 +184,7 @@ export function ConversationThread({ draftId }: { draftId: string }) {
             teaches a reviewer to stop reading error messages.
           */}
           {thread.status !== 'closed' && (
-            <div className="border-b border-zinc-200 px-4 py-2">
+            <div className="border-b border-line-card px-4 py-2">
               <button
                 type="button"
                 disabled={handoffPending}
@@ -195,7 +195,7 @@ export function ConversationThread({ draftId }: { draftId: string }) {
                     thread.conversation_id
                   )
                 }
-                className="rounded border border-zinc-300 px-3 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50"
+                className="rounded-button border border-line-input px-3 py-1 text-xs font-medium text-secondary transition hover:bg-surface-hover disabled:opacity-50"
               >
                 {thread.status === 'needs_human'
                   ? t('thread.returnToAi')
@@ -216,27 +216,27 @@ export function ConversationThread({ draftId }: { draftId: string }) {
             thing you just did did not happen".
           */}
           {handoffError && (
-            <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
+            <p role="alert" className="border-b border-danger-line bg-danger-wash px-4 py-2 text-xs text-danger">
               {handoffError}
             </p>
           )}
 
           {thread.has_more && (
-            <p className="border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-xs text-zinc-500">
+            <p className="border-b border-line-card bg-surface-tint px-4 py-2 text-xs text-muted">
               {t('drafts.thread.olderHidden', { count: String(thread.messages.length) })}
             </p>
           )}
 
           {!thread.source_in_window && (
-            <p className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+            <p className="border-b border-warning-line bg-warning-wash px-4 py-2 text-xs text-warning">
               {t('drafts.thread.sourceOutOfWindow')}
             </p>
           )}
 
           {thread.messages.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-zinc-500">{t('drafts.thread.empty')}</p>
+            <p className="px-4 py-6 text-sm text-muted">{t('drafts.thread.empty')}</p>
           ) : (
-            <ol className="divide-y divide-zinc-100">
+            <ol className="divide-y divide-line">
               {thread.messages.map((m) => (
                 <li
                   key={m.id}
@@ -244,23 +244,23 @@ export function ConversationThread({ draftId }: { draftId: string }) {
                   // label, not colour alone — a reviewer who cannot distinguish
                   // amber from white still needs to find it, and it is the one
                   // thing on this screen they are here to find.
-                  className={`px-4 py-3 ${m.is_source ? 'border-l-4 border-l-amber-400 bg-amber-50' : ''}`}
+                  className={`px-4 py-3 ${m.is_source ? 'border-l-4 border-l-warning-line bg-warning-wash' : ''}`}
                 >
-                  <div className="mb-1 flex flex-wrap items-baseline gap-x-3 text-xs text-zinc-500">
-                    <span className="font-medium text-zinc-700">
+                  <div className="mb-1 flex flex-wrap items-baseline gap-x-3 text-xs text-muted">
+                    <span className="font-medium text-secondary">
                       {m.direction === 'inbound'
                         ? t('drafts.thread.fromCustomer')
                         : t('drafts.thread.fromBusiness')}
                     </span>
                     <span>{formatDateTime(m.created_at, t.locale)}</span>
                     {m.is_source && (
-                      <span className="rounded bg-amber-200 px-2 py-0.5 font-medium text-amber-900">
+                      <span className="rounded-chip bg-warning-line px-2 py-0.5 font-medium text-warning">
                         {t('drafts.thread.sourceLabel')}
                       </span>
                     )}
                   </div>
-                  <p className="whitespace-pre-wrap text-sm text-zinc-800">
-                    {m.body || <span className="italic text-zinc-400">{t('drafts.thread.noBody')}</span>}
+                  <p className="whitespace-pre-wrap text-sm text-ink">
+                    {m.body || <span className="italic text-faint">{t('drafts.thread.noBody')}</span>}
                   </p>
                 </li>
               ))}

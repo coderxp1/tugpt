@@ -11,7 +11,20 @@ const frozen = {
   // previous pin's lineage; no SSO logic in the file changed.
   'apps/web/src/proxy.ts': 'a06ece162cd761c2b9b9bd5cebb2ba8ea1918b42746883368aa74127567fba62',
   'packages/database/src/client.ts': 'cfd67225ceb1f4bc60ce61326c9415ae35237b66b0e141ef1305ee5da0d455bc',
-  'apps/web/src/lib/sso/core.ts': '1a3b29519edfbc787b522c11c8a809933d23c18adc1ee5609f424ebcbbe36669',
+  // core.ts pin updated on feat/signup-dashboard-journey (2026-12-17):
+  // origins() now accepts TUGPT_SITE_ORIGIN / TUGPT_DASHBOARD_ORIGIN
+  // overrides (bare https origins only, failing closed otherwise) so the
+  // handoff can bind to the staging hostname; with no overrides the values
+  // are byte-identical to the previous pin's production origins, and no
+  // other SSO logic in the file changed. Same reviewed-pin-update
+  // precedent as the proxy.ts pin above.
+  // core.ts pin updated again on feat/identity-self-binding (2026-12-17):
+  // selfBindingIssuer() added -- it returns canonicalConfig's issuer
+  // only when the non-production derivative configuration is exactly in
+  // force and null under production configuration, gating the scoped
+  // self-binding call in routes.ts (G-2, reply #16). No existing
+  // function in the file changed.
+  'apps/web/src/lib/sso/core.ts': 'df15c9ab13bd5a2eefe767f4ab7254b5b99652ba4d1b14f2d166ec5ab9d67346',
 };
 // Original P2 candidate is preserved and independently hashed outside this run-owned tree.
 // The core digest below covers only the explicit non-production issuer configuration delta.

@@ -27,8 +27,13 @@ export function ContactsManager() {
   const [loading, setLoading] = useState(true);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(
-    async (q: string) => {
+  // The request itself is state-free: it fetches and reports the
+  // outcome as a value. Callers apply that value to state, which
+  // keeps the effect below free of synchronous setState — the load
+  // it runs applies results only from the fetch continuation, and
+  // drops them if the effect has been cleaned up in the meantime.
+  const requestContacts = useCallback(
+    async (q: string): Promise<{ contacts: CrmContact[] } | { error: string }> => {
       try {
         const url = q.trim()
           ? `/api/v1/crm/contacts?q=${encodeURIComponent(q.trim())}`
@@ -36,23 +41,44 @@ export function ContactsManager() {
         const res = await fetch(url);
         const body = await res.json();
         if (!res.ok) {
-          setLoadError(apiErrorText(t, body) || t('crm.loadError'));
-          return;
+          return { error: apiErrorText(t, body) || t('crm.loadError') };
         }
-        setContacts(body.contacts as CrmContact[]);
-        setLoadError(null);
+        return { contacts: body.contacts as CrmContact[] };
       } catch {
-        setLoadError(t('crm.loadError'));
-      } finally {
-        setLoading(false);
+        return { error: t('crm.loadError') };
       }
     },
     [t]
   );
 
+  const applyContactsLoad = (result: { contacts: CrmContact[] } | { error: string }) => {
+    if ('error' in result) {
+      setLoadError(result.error);
+    } else {
+      setContacts(result.contacts);
+      setLoadError(null);
+    }
+    setLoading(false);
+  };
+
+  const load = useCallback(
+    async (q: string) => {
+      applyContactsLoad(await requestContacts(q));
+    },
+    [requestContacts]
+  );
+
   useEffect(() => {
-    void load('');
-  }, [load]);
+    let cancelled = false;
+    const run = async () => {
+      const result = await requestContacts('');
+      if (!cancelled) applyContactsLoad(result);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestContacts]);
 
   function onSearch(value: string) {
     setQuery(value);

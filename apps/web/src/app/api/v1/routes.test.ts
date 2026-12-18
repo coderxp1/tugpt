@@ -3,12 +3,20 @@ import { GET as sessionGET } from './auth/session/route';
 import { GET as orgsGET, POST as orgsPOST } from './organizations/route';
 
 const mockRpc = vi.fn();
+const mockOrgSingle = vi.fn();
 
 // Mock the cookie-aware server client used by all routes
 vi.mock('@/lib/supabase/server', () => ({
   createAuthenticatedServerClient: vi.fn(() =>
     Promise.resolve({
       rpc: mockRpc,
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            single: mockOrgSingle,
+          })),
+        })),
+      })),
     })
   ),
 }));
@@ -149,6 +157,10 @@ describe('API v1 Organizations Route', () => {
   it('successfully creates organization via create_organization_with_owner RPC', async () => {
     mockGetCurrentUser.mockResolvedValueOnce({ id: 'user-1' });
     mockRpc.mockResolvedValueOnce({ data: 'created-org-id-123', error: null });
+    // The route reports the stored organization row it reads back after
+    // the RPC, which is what makes an idempotent replay answer with the
+    // originally created name/slug.
+    mockOrgSingle.mockResolvedValueOnce({ data: { id: 'created-org-id-123', name: 'Acme Corp', slug: 'acme-corp' }, error: null });
 
     const req = new Request('http://localhost/api/v1/organizations', {
       method: 'POST',

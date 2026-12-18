@@ -6,7 +6,7 @@ vi.mock('@/lib/workspace/agents', async (load) => ({ ...await load<object>(), ag
 import { AgentCollectionsDialog } from '../AgentCollectionsDialog';
 import { fakeApi } from './fake-api';
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const agent: CustomAgent = { id: 'a', name: 'Research', description: null, instructions: 'Research', starters: [], collectionIds: [], modelKey: null, visibility: 'private', ownedByMe: true, canEdit: true, canDelete: true, version: 1, tools: [], createdAt: '', updatedAt: '' };
+const agent: CustomAgent = { id: 'a', name: 'Research', description: null, instructions: 'Research', starters: [], collectionIds: [], modelKey: null, visibility: 'private', ownedByMe: true, canEdit: true, canDelete: true, version: 1, tools: [], disabled: false, createdAt: '', updatedAt: '' };
 const col: Collection = { id: 'c', name: 'Knowledge', description: null, visibility: 'private', ownedByMe: true, createdAt: '', updatedAt: '' };
 function setup(status: number, error?: string, linked = false, resource = agent) {
   const api = fakeApi({

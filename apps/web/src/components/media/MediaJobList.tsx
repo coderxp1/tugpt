@@ -97,7 +97,7 @@ export function MediaJobList() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <p className="text-zinc-500">{t('media.list.loading')}</p>
+        <p className="text-muted">{t('media.list.loading')}</p>
       </div>
     );
   }
@@ -105,7 +105,7 @@ export function MediaJobList() {
   if (featureUnavailable) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-lg font-medium text-zinc-700">{t('errors.FEATURE_UNAVAILABLE')}</p>
+        <p className="text-lg font-medium text-secondary">{t('errors.FEATURE_UNAVAILABLE')}</p>
       </div>
     );
   }
@@ -113,10 +113,10 @@ export function MediaJobList() {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-red-600">{error}</p>
+        <p className="text-danger">{error}</p>
         <button
           onClick={retry}
-          className="mt-4 rounded bg-zinc-800 px-4 py-2 text-white hover:bg-zinc-700"
+          className="mt-4 rounded-button bg-ink px-4 py-2 text-on-dark hover:bg-ink-soft"
         >
           {t('common.retry')}
         </button>
@@ -127,10 +127,10 @@ export function MediaJobList() {
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-zinc-900">{t('media.list.title')}</h1>
+        <h1 className="font-display text-2xl font-bold text-ink">{t('media.list.title')}</h1>
         <Link
           href="/dashboard/media/new"
-          className="rounded bg-zinc-800 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700"
+          className="rounded-button bg-ink px-4 py-2 text-sm font-medium text-on-dark hover:bg-ink-soft"
         >
           {t('media.list.newJob')}
         </Link>
@@ -145,10 +145,10 @@ export function MediaJobList() {
               setStatusFilter(s);
               setPage(1);
             }}
-            className={`rounded px-3 py-1 text-sm font-medium ${
+            className={`rounded-button px-3 py-1 text-sm font-medium ${
               statusFilter === s
-                ? 'bg-zinc-800 text-white'
-                : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                ? 'bg-ink text-on-dark'
+                : 'bg-surface-tint text-secondary hover:bg-line-card'
             }`}
           >
             {t(`media.filter.${s}`)}
@@ -159,10 +159,10 @@ export function MediaJobList() {
       {/* Empty state */}
       {jobs.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20">
-          <p className="text-zinc-500">{t('media.list.empty')}</p>
+          <p className="text-muted">{t('media.list.empty')}</p>
           <Link
             href="/dashboard/media/new"
-            className="mt-4 rounded bg-zinc-800 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700"
+            className="mt-4 rounded-button bg-ink px-4 py-2 text-sm font-medium text-on-dark hover:bg-ink-soft"
           >
             {t('media.list.newJob')}
           </Link>
@@ -175,16 +175,16 @@ export function MediaJobList() {
               <Link
                 key={job.id}
                 href={`/dashboard/media/${job.id}`}
-                className="block rounded-lg border border-zinc-200 p-4 transition hover:border-zinc-300 hover:shadow-sm"
+                className="block rounded-card border border-line-card p-4 transition hover:border-line-input hover:shadow-sm"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <p className="flex-1 truncate text-sm text-zinc-800">{job.prompt}</p>
-                  <span className="shrink-0 rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-600">
+                  <p className="flex-1 truncate text-sm text-ink">{job.prompt}</p>
+                  <span className="shrink-0 rounded-chip bg-surface-tint px-2 py-1 text-xs font-medium text-secondary">
                     {t(`media.kind.${job.kind}`)}
                   </span>
                   <MediaStatusBadge status={job.status} />
                 </div>
-                <div className="mt-2 flex items-center gap-3 text-xs text-zinc-400">
+                <div className="mt-2 flex items-center gap-3 text-xs text-faint">
                   <span>{formatDateTime(job.createdAt, t.locale)}</span>
                   {job.gpuSeconds != null && (
                     <span>{t('media.list.gpuSeconds', { seconds: Math.round(job.gpuSeconds) })}</span>
@@ -200,11 +200,11 @@ export function MediaJobList() {
               <button
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
-                className="rounded px-3 py-1 text-sm disabled:opacity-50"
+                className="rounded-button px-3 py-1 text-sm disabled:opacity-50"
               >
                 {t('common.previous')}
               </button>
-              <span className="text-sm text-zinc-500">
+              <span className="text-sm text-muted">
                 {t('media.list.pagination', {
                   page,
                   pages: Math.ceil(total / PAGE_LIMIT),
@@ -213,7 +213,7 @@ export function MediaJobList() {
               <button
                 onClick={() => setPage((p) => p + 1)}
                 disabled={page * PAGE_LIMIT >= total}
-                className="rounded px-3 py-1 text-sm disabled:opacity-50"
+                className="rounded-button px-3 py-1 text-sm disabled:opacity-50"
               >
                 {t('common.next')}
               </button>

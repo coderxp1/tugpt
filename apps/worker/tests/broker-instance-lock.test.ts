@@ -35,6 +35,10 @@ function fakeDatabase() {
         if (holder !== null && holder !== this) {
           return { rows: [{ locked: false }], rowCount: 1 };
         }
+        // The fake database must record WHICH client holds its one advisory
+        // lock; identity comparison against the closure variable is the
+        // mechanism under test, so `this` is stored deliberately here.
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         holder = this;
         return { rows: [{ locked: true }], rowCount: 1 };
       }

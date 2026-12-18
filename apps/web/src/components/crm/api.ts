@@ -133,3 +133,43 @@ export async function sendJson(
   const body = (await res.json().catch(() => undefined)) as ApiError | undefined;
   return { ok: res.ok, status: res.status, body };
 }
+
+/**
+ * The outcome of one fanned-out sub-list read on the detail and board
+ * screens, where a primary record and several secondary lists load
+ * together:
+ *
+ * - `loaded` — the response was ok and its body parsed into rows.
+ * - `unavailable` — the response was not ok. Callers leave the
+ *   matching state untouched (the long-standing partial-failure
+ *   semantics: a failed sub-list never clears what is already shown,
+ *   and on a first load the section simply renders empty).
+ * - `malformed` — the response was ok but its body could not be
+ *   parsed into rows. Callers still leave the matching state
+ *   untouched, but they also flag the section as failed, so the
+ *   screen keeps the primary data that loaded fine and shows an
+ *   error inside the affected section instead of discarding
+ *   everything for one bad secondary body.
+ */
+export type SubListResult<T> =
+  | { status: 'loaded'; rows: T[] }
+  | { status: 'unavailable' }
+  | { status: 'malformed' };
+
+/**
+ * Reads one sub-list response into a SubListResult. `pick` extracts
+ * (and may filter) the rows from the parsed body; any throw from
+ * `res.json()` or from `pick` — an unparseable body, or a body whose
+ * shape is not the expected list — is the `malformed` outcome.
+ */
+export async function readSubList<T>(
+  res: Response,
+  pick: (body: unknown) => T[]
+): Promise<SubListResult<T>> {
+  if (!res.ok) return { status: 'unavailable' };
+  try {
+    return { status: 'loaded', rows: pick(await res.json()) };
+  } catch {
+    return { status: 'malformed' };
+  }
+}

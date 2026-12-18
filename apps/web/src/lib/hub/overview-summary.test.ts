@@ -3,8 +3,9 @@ import type { CapabilityRow } from '@/lib/chat/store';
 import type { Member } from '@/lib/team/members.server';
 import type { CustomAgent } from '@/lib/workspace-data/agents';
 import type { FeatureStatus } from './features';
+import type { InboxConversation } from '@/lib/conversations/types';
 import {
-  summarizeAgents, summarizeEntitlements, summarizeIntegrations, summarizeMembers,
+  summarizeAgents, summarizeEntitlements, summarizeIntegrations, summarizeMembers, summarizeRecentConversations,
 } from './overview-summary';
 
 const cap = (providerKey: string, providerName: string, state: CapabilityRow['state'], capabilityKey = 'x'): CapabilityRow => ({
@@ -70,6 +71,19 @@ describe('summarizeAgents', () => {
   it('totals agents and previews the first three names', () => {
     const s = summarizeAgents([agent('Support'), agent('Sales'), agent('Ops'), agent('Legal')]);
     expect(s).toEqual({ total: 4, names: ['Support', 'Sales', 'Ops'] });
+  });
+});
+
+describe('summarizeRecentConversations', () => {
+  const conv = (id: string): InboxConversation => ({
+    id, contact_display: '+593 ••• ••• 000', status: 'open', activity_at: '2026-12-10T00:00:00Z', awaiting_draft_id: null, assigned_to: null,
+  });
+  it('keeps the inbox order and caps the overview at five rows', () => {
+    const rows = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'].map(conv);
+    expect(summarizeRecentConversations(rows).map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5']);
+  });
+  it('returns an empty list for an organization with no conversations', () => {
+    expect(summarizeRecentConversations([])).toEqual([]);
   });
 });
 

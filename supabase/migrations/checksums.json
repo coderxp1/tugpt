@@ -188,5 +188,12 @@
   "20261129000045_transcription_submission_uncertain_code.sql": "4dde5a72c60a3b59dd504fe7ccf3dbf03dc64bcfc0ff2b2fe950b64908c42d49",
   "20261129000046_manual_recon_request_id_unique.sql": "8c54072f389dcaa8e90de7d5d6c7c02d66569b0ab3641f3ce3720a3796708272",
   "20261129000047_draft_model_execution_tracking.sql": "d379cd960eb2806ae0c5fba97e9ccf10577797ec24eb53460cf26bf1056ae11f",
-  "20261129000048_draft_model_execution_recovery_linkage.sql": "3e3b3273b3c272b2968da42688bf82f553600d6dfd8e5cee184502123aa9a970"
+  "20261129000048_draft_model_execution_recovery_linkage.sql": "3e3b3273b3c272b2968da42688bf82f553600d6dfd8e5cee184502123aa9a970",
+  "20261129000049_whatsapp_connection_provider.sql": "589492b46c93b19c5169563c59e39fdf15951e91a7539c4efbb02a53835d52e5",
+  "20261129000050_whatsapp_outbound_deliveries_and_runtime_settings.sql": "46750a3ed5509abb1c3e147d6341e4988c7c830a6140399b31fb711303591e45",
+  "20261129000052_workspace_agent_disable.sql": "53f080ef13ac673fbff2a1d2fb4afd7efdf9e1adf9a08b68a893455426d98fb3",
+  "20261129000053_draft_cutover_bridge.sql": "e565cb42eed13680be5344ab13c7529b1c6d5b47cd324489a6d78025029c627f",
+  "20261129000054_draft_claim_store_composition.sql": "e508fefbdffe75efd1b079ad52e46f605abcc1e7e5eb4b8e7a9347d858232a04",
+  "20261129000055_onboarding_creation_idempotency.sql": "9e4dece823af745a1bb29858b7daecf0067a2ce46a2ff5da2dfe4febc00d6a0c",
+  "20261129000056_sso_self_binding_and_staging_issuer.sql": "842d3fd7d1ae5104a12eea534d924e744438b22350ff9cd7ee0dbb17265ecb71"
 }

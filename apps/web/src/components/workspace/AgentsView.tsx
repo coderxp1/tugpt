@@ -6,7 +6,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useT } from '@/i18n/provider';
 import type { MessageKey } from '@/i18n/types';
 import type { PublicModel } from '@/components/chat/types';
-import type { Collection } from '@/lib/workspace-data/contracts';
+import type { Collection, WorkspaceResult } from '@/lib/workspace-data/contracts';
+import type { Capability } from '@/components/chat/MentionPicker';
 import { agentCatalogue, agentsApiAvailable } from '@/lib/workspace/agents';
 import { AGENT_LIMITS, agentsApi, cleanAgent, validateAgent, type AgentInput, type CustomAgent } from '@/lib/workspace/custom-agents';
 import { hasArray, messageKeyFor, workspaceApi } from '@/lib/workspace/service';
@@ -31,9 +32,11 @@ type Editing = { mode: 'new' } | { mode: 'edit'; agent: CustomAgent } | null;
 
 /**
  * Agents. The built-in TuGPT Assistant is the Workspace chat and works today. Custom agents are
- * built in a dialog (name, description, instructions, model, starters, knowledge, visibility)
- * against contract C-1. The page probes GET /api/v1/agents: until it exists, the builder can be
- * opened and filled in, but saving is disabled and says why; nothing is listed that cannot run.
+ * built in a dialog (name, description, instructions, model, starters, knowledge, tools,
+ * visibility) against contract C-1. The page probes GET /api/v1/agents: until it loads, the
+ * builder can be opened and filled in, but saving is disabled and says why; nothing is listed
+ * that cannot run. The separate kill switch (lib/workspace/agents.ts) can close the whole
+ * surface without touching API authorization.
  */
 function isBuilderAgent(value: unknown): value is CustomAgent {
   if (!value || typeof value !== 'object') return false;
@@ -52,13 +55,27 @@ export function AgentsView({ models: configured = [], role = 'viewer' }: AgentsV
   const [editing, setEditing] = useState<Editing>(null);
   const [remove, setRemove] = useState<CustomAgent | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // API availability and release authorization are separate. A successful read
-  // must not unlock writes or execution while the release gate remains closed.
+  // The kill switch and a successful read are separate: a loaded list must not
+  // unlock writes while the operator switch is off.
   const canWrite = agentsApiAvailable && load.state === 'ready';
   const permissions = agentPermissions(role);
   const [knowledge, setKnowledge] = useState<CustomAgent | null>(null);
   const available = load.state === 'ready';
   const custom = available ? load.value.agents : [];
+  const [toggling, setToggling] = useState<string | null>(null);
+
+  /** Disable or re-enable an agent (owner action, PATCH {disabled}); the list entry is replaced with the server's answer. */
+  async function toggleDisabled(a: CustomAgent) {
+    if (toggling) return;
+    setToggling(a.id);
+    const r = await agentsApi().updateAgent(a.id, { disabled: !a.disabled });
+    setToggling(null);
+    if (r.ok && r.value?.agent) {
+      const saved = r.value.agent;
+      update((v) => ({ agents: v.agents.map((x) => (x.id === a.id ? saved : x)) }));
+      setNotice(t(a.disabled ? 'workspace.agents.enabledNotice' : 'workspace.agents.disabledNotice', { name: a.name }));
+    } else setNotice(t('workspace.agents.toggleFailed'));
+  }
 
   return (
     <div className={s.page}>
@@ -102,6 +119,7 @@ export function AgentsView({ models: configured = [], role = 'viewer' }: AgentsV
                     ...(agentPermissions(role, a).edit ? [
                       { key: 'edit', label: t('workspace.agents.edit'), icon: 'pencil' as const, onSelect: () => setEditing({ mode: 'edit', agent: a }) },
                       { key: 'knowledge', label: t('workspace.agents.f.knowledge'), icon: 'library' as const, onSelect: () => setKnowledge(a) },
+                      { key: 'toggle', label: t(a.disabled ? 'workspace.agents.enable' : 'workspace.agents.disable'), icon: a.disabled ? 'play' : 'pause', onSelect: () => { void toggleDisabled(a); } },
                     ] : []),
                     ...(agentPermissions(role, a).delete ? [{ key: 'delete', label: t('workspace.agents.delete'), icon: 'trash' as const, danger: true, separated: true, onSelect: () => setRemove(a) }] : []),
                   ]} />}
@@ -109,8 +127,9 @@ export function AgentsView({ models: configured = [], role = 'viewer' }: AgentsV
                 </div>
                 <div className={s.tags}>
                   <Badge tone={a.visibility === 'organization' ? 'info' : 'neutral'}>{t(a.visibility === 'organization' ? 'workspace.lib.visOrg' : 'workspace.lib.visPrivate')}</Badge>
+                  {a.disabled && <Badge tone="neutral">{t('workspace.agents.disabledBadge')}</Badge>}
                   {a.collectionIds.length > 0 && <span className={s.tag}>{t('workspace.agents.sources', { count: a.collectionIds.length })}</span>}
-                  {canWrite && <Link href={`${WORKSPACE_HOME}?agent=${encodeURIComponent(a.id)}`} prefetch={false} className={s.primary}>{t('workspace.agents.start')}</Link>}
+                  {canWrite && !a.disabled && <Link href={`${WORKSPACE_HOME}?agent=${encodeURIComponent(a.id)}`} prefetch={false} className={s.primary}>{t('workspace.agents.start')}</Link>}
                   <span className={g.updated}><When iso={a.updatedAt} prefix="workspace.lib.updated" /></span>
                 </div>
               </li>
@@ -141,12 +160,21 @@ export function AgentsView({ models: configured = [], role = 'viewer' }: AgentsV
   );
 }
 
-const EMPTY: AgentInput = { name: '', description: null, instructions: '', modelKey: null, starters: [''], collectionIds: [], visibility: 'private' };
+const EMPTY: AgentInput = { name: '', description: null, instructions: '', modelKey: null, starters: [''], collectionIds: [], visibility: 'private', tools: [] };
+
+/** The caller's own connected apps (same endpoint the chat @ picker uses): the only tools an agent may be given. */
+async function listChatCapabilities(): Promise<WorkspaceResult<{ capabilities: readonly Capability[] }>> {
+  try {
+    const r = await fetch('/api/v1/chat/capabilities', { cache: 'no-store' });
+    if (!r.ok) return { ok: false, status: r.status, error: 'UNEXPECTED_RESPONSE' };
+    return { ok: true, value: (await r.json()) as { capabilities: readonly Capability[] } };
+  } catch { return { ok: false, status: 0, error: 'NETWORK_ERROR' }; }
+}
 
 function AgentBuilder({ editing, models, canSave, canShare, onClose, onSaved }: { editing: NonNullable<Editing>; models: readonly PublicModel[]; canSave: boolean; canShare: boolean; onClose(): void; onSaved(a: CustomAgent, created: boolean): void }) {
   const t = useT();
   const start = editing.mode === 'edit' ? editing.agent : null;
-  const [form, setForm] = useState<AgentInput>(start ? { ...start, starters: start.starters.length ? [...start.starters] : [''] } : EMPTY);
+  const [form, setForm] = useState<AgentInput>(start ? { ...start, starters: start.starters.length ? [...start.starters] : [''], tools: start.tools.map((x) => ({ ...x })) } : EMPTY);
   const [saving, setSaving] = useState(false);
   const saveLock = useRef(false);
   const [knowledgeQuery, setKnowledgeQuery] = useState('');
@@ -157,6 +185,7 @@ function AgentBuilder({ editing, models, canSave, canShare, onClose, onSaved }: 
   const [touched, setTouched] = useState(false);
   const id = useId();
   const { load: cols } = useLoad<{ collections: readonly Collection[] }>('agent-builder-collections', () => workspaceApi().listCollections(), (v) => hasArray(v, 'collections'));
+  const { load: caps } = useLoad<{ capabilities: readonly Capability[] }>('agent-builder-capabilities', listChatCapabilities, (v) => hasArray(v, 'capabilities'));
   const set = <K extends keyof AgentInput>(k: K, v: AgentInput[K]) => setForm((f) => ({ ...f, [k]: v }));
   const problem = validateAgent(cleanAgent(form));
 
@@ -225,6 +254,37 @@ function AgentBuilder({ editing, models, canSave, canShare, onClose, onSaved }: 
               </label>
             );
           })}
+        </fieldset>
+
+        <fieldset className={u.choices}>
+          <legend>{t('workspace.agents.f.tools')}</legend>
+          <p className={u.help}>{t('workspace.agents.f.toolsHelp')}</p>
+          {caps.state === 'loading' && <p className={u.help}>{t('workspace.agents.f.toolsLoading')}</p>}
+          {caps.state === 'error' && <p className={u.help}>{t('workspace.agents.f.toolsUnavailable')}</p>}
+          {caps.state === 'ready' && caps.value.capabilities.length === 0 && form.tools.length === 0 && <p className={u.help}>{t('workspace.agents.f.toolsNone')}</p>}
+          {caps.state === 'ready' && caps.value.capabilities.map((c) => {
+            const selected = form.tools.some((x) => x.capability === c.capabilityKey && x.provider === c.providerKey);
+            const usable = c.state === 'connected' && c.toolAvailable !== false;
+            const reason = usable ? null
+              : c.state === 'requires_connection' ? t('workspace.agents.f.toolNeedsConnection')
+              : c.state === 'disabled_by_policy' ? t('workspace.agents.f.toolDisabledByPolicy')
+              : t('workspace.agents.f.toolNotInChat');
+            return (
+              <label key={`${c.providerKey}\u0000${c.capabilityKey}`} className={u.choice}>
+                <input type="checkbox" checked={selected} disabled={!usable && !selected}
+                  onChange={() => set('tools', selected
+                    ? form.tools.filter((x) => !(x.capability === c.capabilityKey && x.provider === c.providerKey))
+                    : [...form.tools, { capability: c.capabilityKey, provider: c.providerKey }])} />
+                <span>{c.providerName}: {c.description}{reason && <small>{reason}</small>}</span>
+              </label>
+            );
+          })}
+          {form.tools.filter((x) => !(caps.state === 'ready' && caps.value.capabilities.some((c) => c.capabilityKey === x.capability && c.providerKey === x.provider))).map((x) => (
+            <label key={`${x.provider}\u0000${x.capability}`} className={u.choice}>
+              <input type="checkbox" checked onChange={() => set('tools', form.tools.filter((y) => !(y.capability === x.capability && y.provider === x.provider)))} />
+              <span>{x.provider} / {x.capability}<small>{t('workspace.agents.f.toolSavedUnavailable')}</small></span>
+            </label>
+          ))}
         </fieldset>
 
         <fieldset className={u.choices}>

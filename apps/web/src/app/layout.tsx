@@ -3,6 +3,7 @@ import "./globals.css";
 import { APP_CONFIG } from "@/config/locales";
 import { createTranslator } from "@/i18n";
 import { SessionRenewal } from "@/components/shell/SessionRenewal";
+import { origins } from "@/lib/sso/core";
 import { I18nProvider } from "@/i18n/provider";
 import { getRequestLocale } from "@/i18n/server";
 
@@ -39,10 +40,20 @@ export default async function RootLayout({
   // which cannot set `<html lang>` and would have left the attribute lying.
   const locale = await getRequestLocale();
 
+  // The renewal banner sends an expired session back through the website
+  // sign-in of THIS deployment (staging overrides the site origin). A
+  // malformed origin override must not break every page render — the
+  // handoff endpoints themselves fail closed on it — so fall back to the
+  // production website here.
+  let renewUrl = "https://tugpt.pro/login.html?dashboard=1";
+  try {
+    renewUrl = `${origins().site}/login.html?dashboard=1`;
+  } catch { /* keep the production default */ }
+
   return (
     <html lang={locale}>
       <body className="min-h-screen flex flex-col antialiased">
-        <I18nProvider locale={locale}><SessionRenewal />{children}</I18nProvider>
+        <I18nProvider locale={locale}><SessionRenewal renewUrl={renewUrl} />{children}</I18nProvider>
       </body>
     </html>
   );

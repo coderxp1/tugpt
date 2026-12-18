@@ -1,11 +1,13 @@
 /**
- * The Dashboard Overview's organization panels (paul §3, 2026-12-09):
- * organization facts, connected integrations, AI agents, team, usage, access
- * & plan, and security & administration links — each rendered from the real
- * read behind it (lib/hub/overview-data), with an honest "couldn't check" or
- * empty state when the data is not there. Nothing here invents a figure:
- * usage shows the customer usage report's quantities, and costs are stated
- * as not available because no customer-facing cost source exists.
+ * The Dashboard business overview panels: recent conversations, connected
+ * integrations, active agents, team, usage summaries, plan and quick
+ * actions — each rendered from the real read behind it
+ * (lib/hub/overview-data), with an honest "couldn't check" or empty state
+ * when the data is not there. Nothing here invents a figure: usage shows
+ * the customer usage report's quantities, and costs are stated as not
+ * available because no customer-facing cost source exists. The
+ * feature-availability inventory is NOT here: it lives in Settings
+ * (FeatureStatusPanel, /dashboard/settings#features).
  */
 
 import Link from 'next/link';
@@ -30,6 +32,7 @@ export async function OverviewPanels({ locale, statuses }: { locale: Locale; sta
 
 export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t: Translator; locale: Locale }) {
   const dates = new Intl.DateTimeFormat(locale === 'es' ? 'es-EC' : 'en-US', { dateStyle: 'medium' });
+  const times = new Intl.DateTimeFormat(locale === 'es' ? 'es-EC' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
   const numbers = new Intl.NumberFormat(locale === 'es' ? 'es-EC' : 'en-US');
   const head = (id: string, title: string, lead: string, count?: number) => (
     <div className={s.secHead}>
@@ -44,7 +47,7 @@ export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t:
   const agents = data.agents;
   const members = data.members;
   const usage = data.usage;
-  const ent = data.entitlements;
+  const conversations = data.recentConversations;
   const plan = data.plan;
   const metricLabel = (metric: string) => {
     if (metric === 'seats') return t('overview.plan.metric.seats');
@@ -55,6 +58,36 @@ export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t:
 
   return (
     <>
+      <section aria-labelledby="ov-conversations" data-panel="conversations">
+        {head('ov-conversations', t('overview.conversations.title'), t('overview.conversations.lead'), conversations?.length)}
+        {conversations === null ? unavailable(t('overview.conversations.unavailable')) : conversations.length === 0 ? (
+          <>
+            <p className={s.empty}>{t('overview.conversations.none')}</p>
+            <p><Link href="/dashboard/inbox" prefetch={false} className={s.action}>{t('overview.conversations.open')} <span aria-hidden="true">→</span></Link></p>
+          </>
+        ) : (
+          <>
+            <ul className={s.rows}>
+              {conversations.map((c) => (
+                <li key={c.id} className={s.row}>
+                  <div className={s.rowName}>
+                    <h3>{c.contact_display ?? t('overview.conversations.unknownContact')}</h3>
+                    <span className={`${s.badge} ${c.status === 'needs_human' ? s.review : c.status === 'open' ? s.ready : s.off}`}>{t(`overview.conversations.status.${c.status}`)}</span>
+                  </div>
+                  <div className={s.rowBody}>
+                    <p><time dateTime={c.activity_at}>{times.format(new Date(c.activity_at))}</time></p>
+                    {c.awaiting_draft_id && <p className={s.who}>{t('overview.conversations.awaiting')}</p>}
+                    {c.assigned_to && <p className={s.who}>{t('overview.conversations.assigned', { name: c.assigned_to.display })}</p>}
+                  </div>
+                  <Link href="/dashboard/inbox" prefetch={false} className={s.rowLink}>{t('overview.conversations.open')}</Link>
+                </li>
+              ))}
+            </ul>
+            <p><Link href="/dashboard/inbox" prefetch={false} className={s.action}>{t('overview.conversations.open')} <span aria-hidden="true">→</span></Link></p>
+          </>
+        )}
+      </section>
+
       <section aria-labelledby="ov-org" data-panel="org">
         {head('ov-org', t('overview.org.title'), t('overview.org.lead'))}
         {org === null ? unavailable(t('overview.org.unavailable')) : (
@@ -148,13 +181,8 @@ export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t:
         )}
       </section>
 
-      <section aria-labelledby="ov-access" data-panel="access">
-        {head('ov-access', t('overview.access.title'), t('overview.access.lead'))}
-        <dl className={s.facts}>
-          <div className={s.fact}><dt>{t('overview.access.ready')}</dt><dd>{ent.ready}</dd></div>
-          <div className={s.fact}><dt>{t('overview.access.setup')}</dt><dd>{ent.setup}</dd></div>
-          <div className={s.fact}><dt>{t('overview.access.off')}</dt><dd>{ent.disabled}</dd></div>
-        </dl>
+      <section aria-labelledby="ov-plan" data-panel="plan">
+        {head('ov-plan', t('overview.plan.title'), t('overview.plan.lead'))}
         {plan === null ? unavailable(t('overview.access.planUnavailable')) : plan.assigned ? (
           <dl className={s.facts}>
             {plan.rows.map((row) => (
@@ -173,24 +201,23 @@ export function OverviewPanelsView({ data, t, locale }: { data: OverviewData; t:
         <p><Link href="/dashboard/settings#features" prefetch={false} className={s.action}>{t('overview.access.details')} <span aria-hidden="true">→</span></Link></p>
       </section>
 
-      <section aria-labelledby="ov-admin" data-panel="admin">
-        {head('ov-admin', t('overview.admin.title'), t('overview.admin.lead'))}
+      <section aria-labelledby="ov-actions" data-panel="actions">
+        {head('ov-actions', t('overview.actions.title'), t('overview.actions.lead'))}
         <ul className={s.rows}>
-          <li className={s.row}>
-            <div className={s.rowName}><h3>{t('overview.admin.settings')}</h3></div>
-            <div className={s.rowBody}><p>{t('overview.admin.settingsDetail')}</p></div>
-            <Link href="/dashboard/settings" prefetch={false} className={s.rowLink}>{t('overview.admin.settings')}</Link>
-          </li>
-          <li className={s.row}>
-            <div className={s.rowName}><h3>{t('overview.admin.integrations')}</h3></div>
-            <div className={s.rowBody}><p>{t('overview.admin.integrationsDetail')}</p></div>
-            <Link href="/dashboard/connect" prefetch={false} className={s.rowLink}>{t('overview.admin.integrations')}</Link>
-          </li>
-          <li className={s.row}>
-            <div className={s.rowName}><h3>{t('overview.admin.usage')}</h3></div>
-            <div className={s.rowBody}><p>{t('overview.admin.usageDetail')}</p></div>
-            <Link href="/dashboard/analytics" prefetch={false} className={s.rowLink}>{t('overview.admin.usage')}</Link>
-          </li>
+          {([
+            ['/workspace', 'overview.actions.workspace', 'overview.actions.workspaceDetail'],
+            ['/dashboard/inbox', 'overview.actions.inbox', 'overview.actions.inboxDetail'],
+            ['/dashboard/drafts', 'overview.actions.drafts', 'overview.actions.draftsDetail'],
+            ['/dashboard/connect', 'overview.actions.connect', 'overview.actions.connectDetail'],
+            ['/dashboard/analytics', 'overview.actions.usage', 'overview.actions.usageDetail'],
+            ['/dashboard/settings', 'overview.actions.team', 'overview.actions.teamDetail'],
+          ] as const).map(([href, title, detail]) => (
+            <li key={href} className={s.row}>
+              <div className={s.rowName}><h3>{t(title)}</h3></div>
+              <div className={s.rowBody}><p>{t(detail)}</p></div>
+              <Link href={href} prefetch={false} className={s.rowLink}>{t(title)}</Link>
+            </li>
+          ))}
         </ul>
       </section>
     </>

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   resolveMediaWorkerConfig,
+  resolveMediaWorkerDomains,
   ScopedMediaDbClient,
   type PgQueryPool,
 } from './media-scoped-client.js';
@@ -35,6 +36,26 @@ describe('resolveMediaWorkerConfig', () => {
       })
     ).toEqual({ mode: 'legacy', supabaseUrl: 'https://x', serviceRoleKey: 'k' });
     expect(() => resolveMediaWorkerConfig({})).toThrow(/Missing required environment/);
+  });
+});
+
+describe('resolveMediaWorkerDomains', () => {
+  it('defaults to both lanes when unset or blank (historical behaviour)', () => {
+    expect(resolveMediaWorkerDomains({})).toEqual(['image', 'video']);
+    expect(resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: '  ' })).toEqual(['image', 'video']);
+  });
+
+  it('parses a single-lane and a both-lane scope, trimming and deduplicating', () => {
+    expect(resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: 'image' })).toEqual(['image']);
+    expect(resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: 'video' })).toEqual(['video']);
+    expect(resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: ' video , image ' })).toEqual(['video', 'image']);
+    expect(resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: 'image,image' })).toEqual(['image']);
+  });
+
+  it('refuses unknown or empty lane values instead of guessing', () => {
+    expect(() => resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: 'audio' })).toThrow(/MEDIA_WORKER_DOMAINS/);
+    expect(() => resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: 'image,' })).toThrow(/MEDIA_WORKER_DOMAINS/);
+    expect(() => resolveMediaWorkerDomains({ MEDIA_WORKER_DOMAINS: ',' })).toThrow(/MEDIA_WORKER_DOMAINS/);
   });
 });
 

@@ -30,8 +30,13 @@ export function CompaniesManager() {
   const [email, setEmail] = useState('');
   const [notes, setNotes] = useState('');
 
-  const load = useCallback(
-    async (q: string) => {
+  // The request itself is state-free: it fetches and reports the
+  // outcome as a value. Callers apply that value to state, which
+  // keeps the effect below free of synchronous setState — the load
+  // it runs applies results only from the fetch continuation, and
+  // drops them if the effect has been cleaned up in the meantime.
+  const requestCompanies = useCallback(
+    async (q: string): Promise<{ companies: CrmCompany[] } | { error: string }> => {
       try {
         const url = q.trim()
           ? `/api/v1/crm/companies?q=${encodeURIComponent(q.trim())}`
@@ -39,23 +44,44 @@ export function CompaniesManager() {
         const res = await fetch(url);
         const body = await res.json();
         if (!res.ok) {
-          setLoadError(apiErrorText(t, body) || t('crm.loadError'));
-          return;
+          return { error: apiErrorText(t, body) || t('crm.loadError') };
         }
-        setCompanies(body.companies as CrmCompany[]);
-        setLoadError(null);
+        return { companies: body.companies as CrmCompany[] };
       } catch {
-        setLoadError(t('crm.loadError'));
-      } finally {
-        setLoading(false);
+        return { error: t('crm.loadError') };
       }
     },
     [t]
   );
 
+  const applyCompaniesLoad = (result: { companies: CrmCompany[] } | { error: string }) => {
+    if ('error' in result) {
+      setLoadError(result.error);
+    } else {
+      setCompanies(result.companies);
+      setLoadError(null);
+    }
+    setLoading(false);
+  };
+
+  const load = useCallback(
+    async (q: string) => {
+      applyCompaniesLoad(await requestCompanies(q));
+    },
+    [requestCompanies]
+  );
+
   useEffect(() => {
-    void load('');
-  }, [load]);
+    let cancelled = false;
+    const run = async () => {
+      const result = await requestCompanies('');
+      if (!cancelled) applyCompaniesLoad(result);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestCompanies]);
 
   function onSearch(value: string) {
     setQuery(value);

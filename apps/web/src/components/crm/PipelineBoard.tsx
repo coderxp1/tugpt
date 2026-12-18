@@ -21,6 +21,7 @@ import {
   DEAL_STAGES,
   DEAL_VIEWS,
   formatMoney,
+  readSubList,
   sendJson,
   STAGE_KEYS,
   totalsByCurrency,
@@ -28,6 +29,7 @@ import {
   type CrmDeal,
   type DealStage,
   type DealView,
+  type SubListResult,
 } from './api';
 import s from './crm.module.css';
 
@@ -40,6 +42,7 @@ export function PipelineBoard() {
   const [contacts, setContacts] = useState<CrmContact[]>([]);
   const [view, setView] = useState<ViewFilter>('all');
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [contactsError, setContactsError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -50,30 +53,71 @@ export function PipelineBoard() {
   const [currency, setCurrency] = useState('');
   const [expectedClose, setExpectedClose] = useState('');
 
-  const load = useCallback(async () => {
-    try {
-      const [dealsRes, contactsRes] = await Promise.all([
-        fetch('/api/v1/crm/deals'),
-        fetch('/api/v1/crm/contacts'),
-      ]);
-      const dealsBody = await dealsRes.json();
-      if (!dealsRes.ok) {
-        setLoadError(apiErrorText(t, dealsBody) || t('crm.loadError'));
-        return;
+  // The request itself is state-free: it fetches and reports the
+  // outcome as a value. Callers apply that value to state, which
+  // keeps the effect below free of synchronous setState — the load
+  // it runs applies results only from the fetch continuation, and
+  // drops them if the effect has been cleaned up in the meantime.
+  // The contacts list arrives as a SubListResult: a not-ok response
+  // leaves the contacts state untouched, exactly as before, and an
+  // ok response with an unparseable body does the same but also
+  // flags the contacts section as failed, so the deals — which
+  // loaded fine — stay on the board with the error shown in the
+  // section that presents the contacts list.
+  const requestPipeline = useCallback(
+    async (): Promise<
+      { deals: CrmDeal[]; contacts: SubListResult<CrmContact> } | { error: string }
+    > => {
+      try {
+        const [dealsRes, contactsRes] = await Promise.all([
+          fetch('/api/v1/crm/deals'),
+          fetch('/api/v1/crm/contacts'),
+        ]);
+        const dealsBody = await dealsRes.json();
+        if (!dealsRes.ok) {
+          return { error: apiErrorText(t, dealsBody) || t('crm.loadError') };
+        }
+        const contacts = await readSubList(
+          contactsRes,
+          (body) => (body as { contacts: CrmContact[] }).contacts
+        );
+        return { deals: dealsBody.deals as CrmDeal[], contacts };
+      } catch {
+        return { error: t('crm.loadError') };
       }
-      setDeals(dealsBody.deals as CrmDeal[]);
-      if (contactsRes.ok) setContacts((await contactsRes.json()).contacts as CrmContact[]);
+    },
+    [t]
+  );
+
+  const applyPipelineLoad = (
+    result: { deals: CrmDeal[]; contacts: SubListResult<CrmContact> } | { error: string }
+  ) => {
+    if ('error' in result) {
+      setLoadError(result.error);
+    } else {
+      setDeals(result.deals);
+      if (result.contacts.status === 'loaded') setContacts(result.contacts.rows);
+      setContactsError(result.contacts.status === 'malformed');
       setLoadError(null);
-    } catch {
-      setLoadError(t('crm.loadError'));
-    } finally {
-      setLoading(false);
     }
-  }, [t]);
+    setLoading(false);
+  };
+
+  const load = useCallback(async () => {
+    applyPipelineLoad(await requestPipeline());
+  }, [requestPipeline]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    const run = async () => {
+      const result = await requestPipeline();
+      if (!cancelled) applyPipelineLoad(result);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestPipeline]);
 
   const visibleStages: readonly DealStage[] =
     view === 'all' ? DEAL_STAGES : DEAL_VIEWS[view];
@@ -206,6 +250,11 @@ export function PipelineBoard() {
 
       <section className={s.panel}>
         <h2>{t('crm.deal.new')}</h2>
+        {contactsError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
         <label>
           {t('crm.deal.title')}
           <input value={title} onChange={(e) => setTitle(e.target.value)} />

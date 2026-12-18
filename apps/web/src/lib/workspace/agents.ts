@@ -31,9 +31,8 @@ export const BUILT_IN_AGENT: AgentSummary = {
   updatedAt: null,
 };
 
-/** Default off. Explicit staging build opt-in; never an authorization boundary. */
+/** Enabled by default; NEXT_PUBLIC_TUGPT_WORKSPACE_AGENTS=false is the operator kill switch. Never an authorization boundary. */
 export const agentsApiAvailable = workspaceAgentsEnabled(
-  process.env.NEXT_PUBLIC_TUGPT_DEPLOYMENT_TIER,
   process.env.NEXT_PUBLIC_TUGPT_WORKSPACE_AGENTS,
 );
 

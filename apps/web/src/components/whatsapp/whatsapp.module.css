@@ -1,0 +1,76 @@
+/* WhatsApp Business Suite layout. Shared primitives (cards, badges,
+   buttons, tables, forms) come from connect.module.css, like the team
+   permissions table does; only suite-specific layout lives here. */
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid #e1e1d8;margin:18px 0 22px}
+.tabs button{min-height:44px;padding:10px 16px;border:0;background:transparent;font:inherit;font-weight:700;font-size:14px;color:#4e4f49;cursor:pointer;border-bottom:2px solid transparent}
+.tabs button[aria-selected="true"]{color:#171715;border-bottom-color:#171715}
+.tabs button:focus-visible{outline:3px solid #171715;outline-offset:2px}
+.sectionTitle{font:normal 22px/1.1 Gravity,Arial,sans-serif;margin:0}
+.bannerIdle{background:#fff8c9;border-color:#e3d782;color:#5c4a00}
+.fieldLabel{font-size:13px;font-weight:700}
+.draftLabel{font-size:12px;font-weight:700;letter-spacing:.11em;text-transform:uppercase}
+.accountList{list-style:none;margin:0;padding:0;display:grid;gap:12px;max-width:880px}
+.accountHead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center}
+.qrBox{display:grid;gap:10px;justify-items:start}
+.qrFrame{background:#fff;border:1px solid #e1e1d8;border-radius:12px;padding:16px;display:grid;gap:10px;justify-items:center}
+.qrFrame svg{display:block}
+.configForm{display:grid;gap:18px;max-width:640px}
+.configSection{border:1px solid #e1e1d8;border-radius:12px;padding:16px;margin:0;display:grid;gap:12px;background:#fff}
+.configSection legend{font-size:15px;font-weight:700;padding:0 6px;color:#171715}
+.configSection label{display:grid;gap:6px}
+.accountFacts{display:grid;gap:6px;margin:0;font-size:14px}
+.accountFacts>div{display:grid;grid-template-columns:120px 1fr;gap:10px}
+.accountFacts dt{color:#686963}
+.accountFacts dd{margin:0}
+.daysRow{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:6px}
+.dayToggle{display:inline-flex;gap:6px;align-items:center;font-size:13px;font-weight:400;min-height:32px}
+.dayToggle input{width:20px;height:20px;margin:0;accent-color:#171715}
+.dayToggle label{display:inline}
+.inboxNotice{margin:0 0 12px;padding:10px 12px;border:1px dashed #d4c25a;background:#fffbe0;border-radius:10px;font-size:13px;color:#4e4f49}
+.inboxToolbar{display:grid;gap:10px;margin-bottom:12px}
+.toolbarField{display:grid;gap:6px;font-size:13px;font-weight:700}
+.toolbarField select,.toolbarField input{font:inherit;font-weight:400;font-size:15px;border:1px solid #d7d7cf;border-radius:8px;padding:10px 12px;min-height:44px;background:#fff;color:#171715;width:100%;box-sizing:border-box}
+.toolbarField select:focus-visible,.toolbarField input:focus-visible{outline:3px solid #ffe436;outline-offset:1px;border-color:#171715}
+.convHead{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.convTime{font-size:12px;color:#686963;flex:none}
+.convMeta{display:flex;gap:8px;align-items:center;margin-top:4px}
+.ownerChip{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;border:1px solid #e1e1d8;border-radius:999px;padding:2px 8px;color:#4e4f49;background:#fbfaf6}
+.unreadBadge{min-width:22px;height:22px;border-radius:999px;background:#ffe436;color:#171715;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
+.detailTitle{font-size:17px;margin:10px 0}
+.backButton{margin-bottom:4px}
+@media (max-width:720px){
+  .inboxGrid:not(.inboxDetailOpen) .inboxDetailPane{display:none}
+  .inboxGrid.inboxDetailOpen .inboxListPane{display:none}
+  .inboxGrid.inboxDetailOpen{grid-template-columns:1fr}
+  .bubble{max-width:88%}
+}
+.configForm label{display:grid;gap:6px;font-size:13px;font-weight:700}
+.configForm select,.configForm input[type="time"]{font:inherit;font-weight:400;font-size:15px;border:1px solid #d7d7cf;border-radius:8px;padding:10px 12px;min-height:44px;background:#fff;color:#171715;width:100%;box-sizing:border-box}
+.configForm small{font-weight:400;color:#686963;font-size:12px}
+.configForm fieldset{margin:0}
+.configForm legend{font-size:15px;font-weight:700}
+.checkRow{display:flex;gap:10px;align-items:flex-start;font-size:14px;min-height:44px}
+.checkRow label{display:grid;gap:2px}
+.checkRow input{flex:none;width:24px;height:24px;margin:0;accent-color:#171715}
+.checkRow small{display:block}
+.hoursRow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.inboxGrid{display:grid;grid-template-columns:minmax(220px,320px) 1fr;gap:16px;align-items:start}
+@media (max-width:720px){.inboxGrid{grid-template-columns:1fr}}
+.convList{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.convList button{width:100%;text-align:left;background:#fff;border:1px solid #e1e1d8;border-radius:10px;padding:12px 14px;font:inherit;cursor:pointer;display:grid;gap:2px}
+.convList button[aria-current="true"]{border-color:#171715;background:#fbfaf6}
+.convList button:focus-visible{outline:3px solid #171715;outline-offset:2px}
+.convName{font-weight:700;font-size:14px}
+.convPreview{font-size:13px;color:#686963;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread{display:grid;gap:8px;background:#fff;border:1px solid #e1e1d8;border-radius:12px;padding:16px}
+.bubble{max-width:75%;border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45;display:grid;gap:2px}
+.bubble small{color:#686963;font-size:11px}
+.bubbleCustomer{justify-self:start;background:#f3f1e8}
+.bubbleTeam{justify-self:end;background:#fff8c9}
+.bubbleAgent{justify-self:end;background:#eaf6ef;border:1px dashed #b9dcc7}
+.composer{display:grid;gap:8px;margin-top:12px}
+.composer textarea{font:inherit;font-size:15px;border:1px solid #d7d7cf;border-radius:8px;padding:10px 12px;min-height:72px;background:#fff;color:#171715;width:100%;box-sizing:border-box}
+.composer textarea:focus-visible{outline:3px solid #ffe436;outline-offset:1px;border-color:#171715}
+.draftBox{border:1px dashed #b9dcc7;background:#eaf6ef;border-radius:10px;padding:12px 14px;display:grid;gap:6px;font-size:14px;margin-top:12px}
+.draftBox p{margin:0}
+.draftBox small{color:#686963}

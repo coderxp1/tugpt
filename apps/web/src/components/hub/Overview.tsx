@@ -1,19 +1,24 @@
 'use client';
 /**
- * The Dashboard Overview as a control center: what this organization can use
- * now (with the action that opens it), what needs setup, what is switched off
- * and by whom it is switched on, what is held for review, what could not be
- * checked, and, by name only, what is not part of TuGPT yet.
+ * The Dashboard business overview: what is happening in this organization —
+ * recent conversations, connected integrations, active agents, usage,
+ * recent activity and quick actions (the panels in OverviewPanels, passed
+ * in as `extras`), with the Workspace as the front door and anything waiting
+ * on a person raised at the top.
  *
- * Every row comes from describeFeatures (lib/hub/features.ts), which only
- * reports a state a real gate returned. This component adds no claims.
+ * This surface deliberately does NOT carry the feature-availability
+ * inventory. That readiness report lives in Settings as FeatureStatusPanel
+ * (/dashboard/settings#features), reached from the link at the foot of this
+ * page; this component renders no feature rows of its own. The `statuses`
+ * prop is used only for the Workspace front door (is the Workspace ready,
+ * and which of its ready sections can be linked), never as an inventory.
  */
 import Link from 'next/link';
 import { useTransition, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/i18n/provider';
 import type { ProductView } from '@/lib/hub/products';
-import { NOT_YET, sectionOf, stateLabel, type FeatureStatus, type OverviewSection } from '@/lib/hub/features';
+import { sectionOf, stateLabel, type FeatureStatus } from '@/lib/hub/features';
 import s from './control.module.css';
 import r from './reference.module.css';
 
@@ -21,46 +26,19 @@ export interface OverviewProps {
   readonly statuses: readonly FeatureStatus[];
   readonly products: readonly ProductView[];
   readonly hasOrganization: boolean;
-  /** Server-rendered panels (e.g. TuGPT capabilities, MCP activity) shown at the head of the sections. */
+  /** Server-rendered business panels (conversations, integrations, agents, usage, activity) shown as the body of the overview. */
   readonly extras?: ReactNode;
   readonly organizationName?: string | null;
   readonly firstName?: string | null;
 }
 
-const TONE: Record<OverviewSection, string> = { ready: s.ready, setup: s.setup, disabled: s.off, review: s.review, unknown: s.unknown, later: s.off };
-
 export function Overview({ statuses, products, hasOrganization, organizationName = null, firstName = null, extras = null }: OverviewProps) {
   const t = useT();
   const [pending, startTransition] = useTransition();
   const router = useRouter();
-  const by = (sec: OverviewSection) => statuses.filter((f) => sectionOf(f.state) === sec);
   const workspace = statuses.find((f) => f.key === 'chat');
   const workspaceReady = workspace ? sectionOf(workspace.state) === 'ready' : false;
   const waiting = products.filter((p) => p.state === 'attention' && p.href && (!p.featureAccess || p.featureAccess === 'enabled'));
-  // Not part of TuGPT yet: features with their own page (e.g. a provider TuGPT does not offer yet) get a row
-  // that explains why; everything else is listed by name only.
-  const laterRows = statuses.filter((f) => f.state === 'not_implemented' && f.href);
-  const laterNames = [...new Set(NOT_YET.map((k) => t(`notyet.${k}`)))];
-
-  const badge = (f: FeatureStatus) => <span className={`${s.badge} ${TONE[sectionOf(f.state)]}`}>{f.state === 'partial' ? t('cc.partly') : stateLabel(f.state, t)}</span>;
-
-  const head = (sec: Exclude<OverviewSection, 'later'> | 'later', count: number) => (
-    <div className={s.secHead}>
-      <h2 id={`cc-${sec}`}>{t(`cc.sec.${sec}`)} <span className={s.count}>{count}</span></h2>
-      <p>{t(`cc.sec.${sec}.lead`)}</p>
-    </div>
-  );
-
-  const ready = by('ready');
-  const setup = by('setup');
-  const rows: ['disabled' | 'review' | 'unknown', FeatureStatus[]][] = [['disabled', by('disabled')], ['review', by('review')], ['unknown', by('unknown')]];
-  const rowList = (list: readonly FeatureStatus[]) => <ul className={s.rows}>
-    {list.map((f) => <li key={f.key} className={s.row} data-feature={f.key} data-state={f.state}>
-      <div className={s.rowName}><h3>{f.name}</h3>{badge(f)}</div>
-      <div className={s.rowBody}><p>{f.detail}</p>{f.who && <p className={s.who}>{f.who}</p>}</div>
-      {f.href && <Link href={f.href} prefetch={false} className={s.rowLink}>{t('cc.learnMore')}<span className={r.sr}>: {f.name}</span></Link>}
-    </li>)}
-  </ul>;
 
   return <div className={s.cc}>
     <header className={s.head}>
@@ -86,7 +64,7 @@ export function Overview({ statuses, products, hasOrganization, organizationName
       <div className={s.frontActions}>
         {workspaceReady
           ? <Link href="/workspace" prefetch={false} className={s.cta}>{t('cc.openWorkspace')} <span aria-hidden="true">→</span></Link>
-          : badge(workspace)}
+          : <span className={`${s.badge} ${s.off}`}>{workspace.state === 'partial' ? t('cc.partly') : stateLabel(workspace.state, t)}</span>}
         {workspaceReady && <ul className={s.jump} aria-label={t('shell.nav.workspaceAria')}>
           {statuses.filter((f) => f.group === 'workspace' && f.key !== 'chat' && f.href && sectionOf(f.state) === 'ready').map((f) => <li key={f.key}><Link href={f.href!} prefetch={false}>{f.name}</Link></li>)}
         </ul>}
@@ -101,37 +79,12 @@ export function Overview({ statuses, products, hasOrganization, organizationName
 
     <div className={s.sections}>
       {extras}
-      <section aria-labelledby="cc-ready" data-section="ready">
-        {head('ready', ready.length)}
-        {ready.length === 0 ? <p className={s.empty}>{t('cc.readyEmpty')}</p> : <ul className={s.grid}>
-          {ready.map((f) => <li key={f.key} className={s.card} data-feature={f.key} data-state={f.state}>
-            <div className={s.cardTop}><h3>{f.name}</h3>{badge(f)}</div>
-            <p>{f.detail}</p>
-            {f.action && <Link href={f.action.href} prefetch={false} className={s.action}>{f.action.label} <span aria-hidden="true">→</span></Link>}
-          </li>)}
-        </ul>}
-      </section>
-
-      {setup.length > 0 && <section aria-labelledby="cc-setup" data-section="setup">
-        {head('setup', setup.length)}
-        <ul className={s.grid}>
-          {setup.map((f) => <li key={f.key} className={`${s.card} ${s.setupCard}`} data-feature={f.key} data-state={f.state}>
-            <div className={s.cardTop}><h3>{f.name}</h3>{badge(f)}</div>
-            <p>{f.detail}</p>
-            {f.action ? <Link href={f.action.href} prefetch={false} className={s.actionStrong}>{f.action.label} <span aria-hidden="true">→</span></Link> : f.who && <p className={s.who}>{f.who}</p>}
-          </li>)}
-        </ul>
-      </section>}
-
-      {rows.map(([sec, list]) => list.length > 0 && <section key={sec} aria-labelledby={`cc-${sec}`} data-section={sec}>
-        {head(sec, list.length)}
-        {rowList(list)}
-      </section>)}
-
-      <section aria-labelledby="cc-later" data-section="later">
-        {head('later', laterRows.length + laterNames.length)}
-        {laterRows.length > 0 && rowList(laterRows)}
-        <ul className={s.names}>{laterNames.map((name) => <li key={name}>{name}</li>)}</ul>
+      <section aria-labelledby="cc-feature-status" data-section="feature-status">
+        <div className={s.secHead}>
+          <h2 id="cc-feature-status">{t('cc.statusTitle')}</h2>
+          <p>{t('cc.statusLead')}</p>
+        </div>
+        <p><Link href="/dashboard/settings#features" prefetch={false} className={s.action}>{t('cc.statusPage')} <span aria-hidden="true">→</span></Link></p>
       </section>
     </div>
 

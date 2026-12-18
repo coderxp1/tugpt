@@ -7,9 +7,11 @@
 # reset_db.sh builds a lookalike of the database CI runs against. On
 # 2026-09-03 it reported green on six pull requests whose database-tests job
 # was red, because it differed from CI in two specific ways. Both were fixed.
-# A fix nobody tests is the same failure one level up, so both are asserted
-# here -- in both directions, against a copy of the script with the property
-# removed.
+# A third difference (schema-level privileges, section 6 below) was found
+# later: it made one suite file fail locally on every run while passing
+# against the hosted shape. A fix nobody tests is the same failure one
+# level up, so all three are asserted here -- in both directions, against
+# a copy of the script with the property removed.
 #
 # No database and no network: these assertions are about what the script asks
 # Postgres for, which is where both defects lived. The behaviour of the
@@ -119,7 +121,28 @@ STRIPPED_COLL="$WORK/no_coll.sh"
 grep -v 'ICU_LOCALE' "$SUT" > "$STRIPPED_COLL"
 assert_not_contains "negative control: stripped ICU locale remained" "$(cat "$STRIPPED_COLL")" 'ICU_LOCALE'
 
-# --- 6. run_all_tests.sh still points at this script ------------------------
+# --- 6. FIDELITY: schema-level privileges on public -------------------------
+#
+# A hosted project grants the API roles USAGE on schema public and nothing
+# more at schema level; service_role in particular does NOT hold CREATE, so
+# it cannot shadow objects there. reset_db.sh previously granted ALL on
+# public to service_role, which made the SSO reconciliation suite's
+# "no public object shadowing: service_role" assertion fail locally on
+# every run while passing 192/192 hosted -- a false alarm with a real cost:
+# a permanently red file trains everyone to ignore that file.
+
+assert_not_contains "reset_db.sh grants ALL on schema public to service_role" \
+  "$SRC" 'GRANT ALL ON SCHEMA public TO service_role'
+assert_contains "reset_db.sh no longer grants USAGE on public to the API roles" \
+  "$SRC" 'GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;'
+
+# Negative control: re-adding the grant to a copy must be caught above.
+READDED_SCHEMA="$WORK/schema_all.sh"
+printf '%s\nGRANT ALL ON SCHEMA public TO service_role;\n' "$SRC" > "$READDED_SCHEMA"
+assert_contains "negative control: re-added schema grant not detected" \
+  "$(cat "$READDED_SCHEMA")" 'GRANT ALL ON SCHEMA public TO service_role'
+
+# --- 7. run_all_tests.sh still points at this script ------------------------
 
 assert_contains "run_all_tests.sh no longer calls reset_db.sh" \
   "$(cat "$HERE/run_all_tests.sh")" 'reset_db.sh'

@@ -120,6 +120,8 @@ describe('MediaJobForm', () => {
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/v1/media/jobs');
     expect(init.method).toBe('POST');
+    // The route's origin/CSRF guard requires the mutation header.
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'x-tugpt-csrf': '1' });
     const body = JSON.parse(init.body as string);
     expect(body.kind).toBe('video');
     expect(body.prompt).toBe('Un atardecer sobre el lago');

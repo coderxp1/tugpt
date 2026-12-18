@@ -69,6 +69,18 @@ describe('Conversation tool messages', () => {
   });
 });
 
+describe('Conversation empty state', () => {
+  it('names the empty state instead of rendering a blank log', () => {
+    view([]);
+    expect(screen.getByRole('log').textContent).toContain('Todavía no hay mensajes en este chat');
+  });
+
+  it('does not show the empty state while an answer is live', () => {
+    view([], { text: 'Redactando', tools: [] });
+    expect(screen.getByRole('log').textContent).not.toContain('Todavía no hay mensajes en este chat');
+  });
+});
+
 describe('Conversation live tool rows', () => {
   it('renders running, completed and failed steps as ToolState pills', () => {
     view([], {

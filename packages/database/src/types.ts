@@ -1020,6 +1020,7 @@ interface DatabaseDefinition {
           p_name: string;
           p_slug: string;
           p_owner_id: string;
+          p_idempotency_key?: string;
         };
         Returns: string;
       };

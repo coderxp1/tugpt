@@ -33,6 +33,8 @@ import {
   appendServerMessage, asChatDb, ChatStoreError, countTurnAnswers, listCapabilities, listMessages, titleFrom, touchThread, type CapabilityRow, type Mention, type StoredMessage,
 } from '@/lib/chat/store';
 import { createUsageMeter } from '@/lib/chat/usage-meter';
+import { resolveVisionAttachments, userMessageWithImages } from '@/lib/chat/vision-attachments';
+import type { VisionImageInput } from '@tugpt/ai-providers';
 import { agentSystemPrompt, loadAgentForRun, retrieveForAgent, toCitations, type AgentTool } from './agents';
 import { attachAgentTools, partitionAgentTools } from './agent-tools';
 import type { SearchHit } from './contracts';
@@ -238,10 +240,22 @@ export async function runAgentTurn(o: AgentTurnOptions): Promise<Response> {
 
   const toolset = buildChatToolset(ctx.db, { organizationId: orgId, userId: ctx.userId, threadId }, attached, { registry });
   const base = systemPrompt({ organizationName: ctx.tenant.organizationName, now: new Date(), timeZone: validTimeZone(o.timeZone), attached: toolset.labels });
+  // Image attachments: offered as image input only when the turn's model
+  // declares vision (operator-declared, TUGPT_CHAT_VISION_MODELS) — the
+  // same gate as the plain chat route. Resolution failure degrades to a
+  // text-only turn; the call stays the turn's one metered call (USAGE-1).
+  let visionImages: readonly VisionImageInput[] = [];
+  if (model.vision) {
+    try {
+      visionImages = (await resolveVisionAttachments(wdb, {
+        organizationId: orgId, userId: ctx.userId, threadId,
+      })).images;
+    } catch { visionImages = []; }
+  }
   const wire: WireMessage[] = [
     { role: 'system', content: agentSystemPrompt(base, agent, hits) },
     ...modelHistory(history, HISTORY),
-    { role: 'user', content },
+    userMessageWithImages(content, visionImages),
   ];
 
   const encoder = new TextEncoder();

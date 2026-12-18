@@ -160,8 +160,8 @@ export function DraftActions({
 
   if (permissionDenied) {
     return (
-      <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4">
-        <p className="text-red-700">{t('drafts.actions.permissionDenied')}</p>
+      <div className="mb-6 rounded-card border border-danger-line bg-danger-wash p-4">
+        <p className="text-danger">{t('drafts.actions.permissionDenied')}</p>
       </div>
     );
   }
@@ -169,8 +169,8 @@ export function DraftActions({
   return (
     <div className="mb-6">
       {error && (
-        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3">
-          <p className="text-sm text-red-700">{error}</p>
+        <div className="mb-4 rounded-card border border-danger-line bg-danger-wash p-3">
+          <p className="text-sm text-danger">{error}</p>
         </div>
       )}
 
@@ -179,7 +179,7 @@ export function DraftActions({
           <textarea
             value={editBody}
             onChange={(e) => setEditBody(e.target.value)}
-            className="w-full rounded-lg border border-zinc-300 p-3 text-sm"
+            className="w-full rounded-input border border-line-input p-3 text-sm"
             rows={6}
             placeholder={t('drafts.actions.editPlaceholder')}
           />
@@ -187,7 +187,7 @@ export function DraftActions({
             <button
               onClick={handleEditSubmit}
               disabled={submitting}
-              className="rounded bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+              className="rounded-button bg-signal px-4 py-2 text-sm text-ink hover:bg-signal-hover disabled:opacity-50"
             >
               {submitting ? t('drafts.actions.saving') : t('drafts.actions.save')}
             </button>
@@ -198,7 +198,7 @@ export function DraftActions({
                 setError(null);
               }}
               disabled={submitting}
-              className="rounded border border-zinc-300 px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-100"
+              className="rounded-button border border-line-input px-4 py-2 text-sm text-secondary hover:bg-surface-hover"
             >
               {t('common.cancel')}
             </button>
@@ -209,7 +209,7 @@ export function DraftActions({
           <button
             onClick={handleApprove}
             disabled={submitting}
-            className="rounded bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700 disabled:opacity-50"
+            className="rounded-button bg-success px-4 py-2 text-sm text-surface disabled:opacity-50"
           >
             {submitting ? t('drafts.actions.processing') : t('drafts.actions.approve')}
           </button>
@@ -222,14 +222,14 @@ export function DraftActions({
               setEditing(true);
             }}
             disabled={submitting}
-            className="rounded bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded-button bg-signal px-4 py-2 text-sm text-ink hover:bg-signal-hover disabled:opacity-50"
           >
             {t('drafts.actions.edit')}
           </button>
           <button
             onClick={handleReject}
             disabled={submitting}
-            className="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
+            className="rounded-button bg-danger px-4 py-2 text-sm text-surface hover:bg-danger-hover disabled:opacity-50"
           >
             {submitting ? t('drafts.actions.processing') : t('drafts.actions.reject')}
           </button>

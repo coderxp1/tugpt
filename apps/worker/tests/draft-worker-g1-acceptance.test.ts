@@ -137,7 +137,11 @@ class G1FakeDb {
     this.ops.push(name);
     switch (name) {
       case 'is_feature_enabled':
-        return { data: true, error: null };
+        // Per-key, as production: the draft flag is on; the
+        // unified-accounting cutover flag (read by the Step 5 seam
+        // switch since migration 20261129000054) is not, so these
+        // jobs keep the legacy authority this suite exercises.
+        return { data: params.p_flag_key === 'ai_draft_generation', error: null };
 
       case 'reserve_draft_usage': {
         if (this.reservation === 'consumed') {

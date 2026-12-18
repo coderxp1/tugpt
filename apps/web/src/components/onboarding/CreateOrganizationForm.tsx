@@ -38,6 +38,13 @@ export function CreateOrganizationForm() {
   const [slugTouched, setSlugTouched] = useState(false);
   const [error, setError] = useState<FieldError | 'generic'>(null);
   const [busy, setBusy] = useState(false);
+  // One idempotency key per form instance, i.e. per onboarding attempt
+  // (G-6): every submit of this form — double-click, retry after a lost
+  // response, resubmit with an edited slug — reuses the key, and the API
+  // returns the organization this attempt created instead of creating a
+  // second one. A fresh mount (first run, or Settings' "create another
+  // organization") mints a fresh key and creates a new organization.
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
 
   function onName(value: string) {
     setName(value);
@@ -56,7 +63,7 @@ export function CreateOrganizationForm() {
       const res = await fetch('/api/v1/organizations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-tugpt-csrf': '1' },
-        body: JSON.stringify({ name: trimmed, slug }),
+        body: JSON.stringify({ name: trimmed, slug, idempotencyKey }),
       });
       const body = (await res.json().catch(() => null)) as { code?: string; organization?: { id?: string } } | null;
       if (!res.ok) {

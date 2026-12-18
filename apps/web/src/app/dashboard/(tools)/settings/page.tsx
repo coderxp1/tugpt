@@ -13,6 +13,7 @@ import { FeatureStatusPanel } from '@/components/hub/FeatureStatusPanel';
 import { loadMembers } from '@/lib/team/members.server';
 import { loadOrgFeatures } from '@/lib/hub/features.server';
 import { roleLabel } from '@/lib/team/roles';
+import { origins } from '@/lib/sso/core';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata(): Promise<Metadata> {
@@ -50,7 +51,7 @@ export default async function SettingsPage() {
               path to that canonical surface (the same tugpt.pro account
               handoff the sign-in flow uses). */}
           <div className={s.actions}>
-            <a className={s.secondary} href="https://tugpt.pro/login.html?dashboard=1" data-testid="settings-profile-manage">{t('settings.profile.manage')}</a>
+            <a className={s.secondary} href={`${origins().site}/login.html?dashboard=1`} data-testid="settings-profile-manage">{t('settings.profile.manage')}</a>
             <Link className={s.secondary} href="/auth/logout" prefetch={false}>{t('settings.signOut')}</Link>
           </div>
         </section>

@@ -55,6 +55,110 @@ export interface ComfyUIAdapterConfig {
   readonly fetchImpl?: typeof fetch;
 }
 
+/**
+ * Boot-check scoping (mismatch M6, IMAGE-STUDIO-ACCEPTANCE-PREP.md):
+ * the media worker serves the image lane and the video lane from one
+ * ComfyUI backend, but a deployment may enable only one of them. The
+ * boot check is therefore scoped per lane: each ENABLED lane's nodes
+ * and model options are required, and a lane whose required options
+ * are absent still refuses the boot (fail closed within the lane).
+ * Options of a lane that is not enabled are not required. Omitting
+ * `domains` preserves the historical behaviour exactly: both lanes
+ * are required, with the same node/model lists in the same order.
+ */
+export interface ComfyUIBootCheckOptions {
+  readonly domains?: readonly MediaDomain[];
+}
+
+interface RequiredModelCheck {
+  readonly lane: MediaDomain;
+  readonly node: string;
+  readonly param: string;
+  readonly expectedModel: string;
+}
+
+/** Every node the boot check has ever required, in its original order. */
+const ALL_REQUIRED_NODES = [
+  'UNETLoader',
+  'CheckpointLoaderSimple',
+  'CLIPLoader',
+  'CLIPTextEncode',
+  'VAELoader',
+  'VAEDecode',
+  'LoraLoaderModelOnly',
+  'ModelSamplingSD3',
+  'EmptyHunyuanLatentVideo',
+  'KSamplerAdvanced',
+  'CreateVideo',
+  'SaveVideo',
+] as const;
+
+/**
+ * The nodes each lane's workflow graph actually exercises, of the
+ * boot-checked set: the image graph runs CheckpointLoaderSimple plus
+ * the shared CLIPTextEncode/VAEDecode; the video graph runs the WAN
+ * loaders plus the same shared pair.
+ */
+const LANE_REQUIRED_NODES: Record<MediaDomain, ReadonlySet<string>> = {
+  image: new Set(['CheckpointLoaderSimple', 'CLIPTextEncode', 'VAEDecode']),
+  video: new Set([
+    'UNETLoader',
+    'CLIPLoader',
+    'CLIPTextEncode',
+    'VAELoader',
+    'VAEDecode',
+    'LoraLoaderModelOnly',
+    'ModelSamplingSD3',
+    'EmptyHunyuanLatentVideo',
+    'KSamplerAdvanced',
+    'CreateVideo',
+    'SaveVideo',
+  ]),
+};
+
+/** Every model/LoRA option the boot check has ever required, in its original order, tagged by lane. */
+const ALL_REQUIRED_MODEL_CHECKS: readonly RequiredModelCheck[] = [
+  { lane: 'image', node: 'CheckpointLoaderSimple', param: 'ckpt_name', expectedModel: 'flux1-schnell-fp8.safetensors' },
+  { lane: 'video', node: 'UNETLoader', param: 'unet_name', expectedModel: 'wan2.2_t2v_high_noise_14B_fp16.safetensors' },
+  { lane: 'video', node: 'UNETLoader', param: 'unet_name', expectedModel: 'wan2.2_t2v_low_noise_14B_fp16.safetensors' },
+  { lane: 'video', node: 'CLIPLoader', param: 'clip_name', expectedModel: 'umt5_xxl_fp16.safetensors' },
+  { lane: 'video', node: 'VAELoader', param: 'vae_name', expectedModel: 'wan_2.1_vae.safetensors' },
+  { lane: 'video', node: 'LoraLoaderModelOnly', param: 'lora_name', expectedModel: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors' },
+  { lane: 'video', node: 'LoraLoaderModelOnly', param: 'lora_name', expectedModel: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors' },
+];
+
+/**
+ * Resolve the lanes a boot check must verify. Undefined means both
+ * lanes (the historical default). An empty list or an unknown lane
+ * name is a configuration error, never a silently-passing check:
+ * a boot that verifies nothing must not boot.
+ */
+export function resolveBootCheckDomains(options?: ComfyUIBootCheckOptions): readonly MediaDomain[] {
+  const requested = options?.domains;
+  if (requested === undefined) return ['image', 'video'];
+  const domains: MediaDomain[] = [];
+  for (const domain of requested) {
+    if (domain !== 'image' && domain !== 'video') {
+      throw new ProviderError(
+        'comfyui',
+        'INVALID_CONFIGURATION',
+        undefined,
+        `Unknown media lane '${String(domain)}' in boot check scope: expected 'image' or 'video'`
+      );
+    }
+    if (!domains.includes(domain)) domains.push(domain);
+  }
+  if (domains.length === 0) {
+    throw new ProviderError(
+      'comfyui',
+      'INVALID_CONFIGURATION',
+      undefined,
+      'Boot check scope names no media lane: at least one of image/video must be enabled'
+    );
+  }
+  return domains;
+}
+
 export class ComfyUIAdapter {
   readonly providerName = 'comfyui';
   private readonly baseUrl: string;
@@ -66,30 +170,26 @@ export class ComfyUIAdapter {
   }
 
   /**
-   * Validate that ComfyUI server is online, required loader nodes are available,
-   * and required template models/LoRAs are present in node option allowlists.
+   * Validate that ComfyUI server is online, the loader nodes of every
+   * ENABLED lane are available, and the required template models/LoRAs
+   * of every enabled lane are present in node option allowlists.
+   * Scoped per lane (see ComfyUIBootCheckOptions): fail closed within
+   * each enabled lane; a disabled lane's options are not required.
+   * With no options, both lanes are required, exactly as before.
    */
-  async validateObjectInfo(signal?: AbortSignal): Promise<boolean> {
+  async validateObjectInfo(signal?: AbortSignal, options?: ComfyUIBootCheckOptions): Promise<boolean> {
+    // Resolve the scope first: an invalid scope is a configuration
+    // error and must surface even before the server is contacted.
+    const domains = resolveBootCheckDomains(options);
     try {
       const res = await this.customFetch(`${this.baseUrl}/object_info`, { signal });
       if (!res.ok) {
         throw ProviderError.fromHttpStatus(this.providerName, res.status, 'object_info check failed');
       }
       const data = (await res.json()) as Record<string, { input?: { required?: Record<string, [string[]]> } }>;
-      const requiredNodes = [
-        'UNETLoader',
-        'CheckpointLoaderSimple',
-        'CLIPLoader',
-        'CLIPTextEncode',
-        'VAELoader',
-        'VAEDecode',
-        'LoraLoaderModelOnly',
-        'ModelSamplingSD3',
-        'EmptyHunyuanLatentVideo',
-        'KSamplerAdvanced',
-        'CreateVideo',
-        'SaveVideo',
-      ];
+      const requiredNodes = ALL_REQUIRED_NODES.filter((node) =>
+        domains.some((domain) => LANE_REQUIRED_NODES[domain].has(node))
+      );
       for (const node of requiredNodes) {
         if (!data[node]) {
           throw new ProviderError(
@@ -101,16 +201,9 @@ export class ComfyUIAdapter {
         }
       }
 
-      // Check model allowlist options in object_info schemas
-      const requiredModelChecks: Array<{ node: string; param: string; expectedModel: string }> = [
-        { node: 'CheckpointLoaderSimple', param: 'ckpt_name', expectedModel: 'flux1-schnell-fp8.safetensors' },
-        { node: 'UNETLoader', param: 'unet_name', expectedModel: 'wan2.2_t2v_high_noise_14B_fp16.safetensors' },
-        { node: 'UNETLoader', param: 'unet_name', expectedModel: 'wan2.2_t2v_low_noise_14B_fp16.safetensors' },
-        { node: 'CLIPLoader', param: 'clip_name', expectedModel: 'umt5_xxl_fp16.safetensors' },
-        { node: 'VAELoader', param: 'vae_name', expectedModel: 'wan_2.1_vae.safetensors' },
-        { node: 'LoraLoaderModelOnly', param: 'lora_name', expectedModel: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors' },
-        { node: 'LoraLoaderModelOnly', param: 'lora_name', expectedModel: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors' },
-      ];
+      // Check model allowlist options in object_info schemas, scoped
+      // to the enabled lanes.
+      const requiredModelChecks = ALL_REQUIRED_MODEL_CHECKS.filter((check) => domains.includes(check.lane));
 
       for (const check of requiredModelChecks) {
         const nodeInfo = data[check.node];

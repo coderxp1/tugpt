@@ -89,15 +89,24 @@ const codes = (out: string) => [...out.matchAll(/VIOLATION ([A-Z_]+)/g)].map((m)
 
 afterAll(() => { for (const r of tmpRoots) rmSync(r, { recursive: true, force: true }); });
 
+// Per-test timeouts in this file are 30 s, set from measurement (app-battery
+// follow-up, 2026-12-17): every test builds a real git fixture and spawns the
+// integrity tool as a child process. Solo cost is 0.6-2.1 s per test; under
+// full-suite parallel load on the shared-CPU sandbox the same tests measure
+// up to 4.6 s, and under deliberate CPU saturation 5.5-10.3 s, which crosses
+// vitest's 5 s default and fails as a timeout with no assertion running.
+// 30 s is ~3x the worst measured loaded cost. Assertions unchanged; the same
+// measured-timeout pattern as migration-integrity-ci.test.ts.
+
 describe('migration-integrity tool: clean states pass', () => {
-  it('T0 a correct repository verifies with --base and --history (exit 0)', () => {
+  it('T0 a correct repository verifies with --base and --history (exit 0)', { timeout: 30_000 }, () => {
     const f = fixture();
     const r = tool(f.repo, ['verify', '--base', f.base, '--history'], f.anchor);
     expect(r.out).toContain('OK');
     expect(r.code).toBe(0);
   });
 
-  it('T1 a legitimate new migration recorded with the documented update script passes', () => {
+  it('T1 a legitimate new migration recorded with the documented update script passes', { timeout: 30_000 }, () => {
     const f = fixture();
     write(f.repo, join(MIG, '20260103000001_new.sql'), 'select 1;\n');
     const u = tool(f.repo, [], undefined, UPDATER);
@@ -108,7 +117,7 @@ describe('migration-integrity tool: clean states pass', () => {
     expect(tool(f.repo, ['verify', '--base', f.base, '--history'], f.anchor).code).toBe(0);
   });
 
-  it('T2 a PR may correct its OWN unmerged migration before merge', () => {
+  it('T2 a PR may correct its OWN unmerged migration before merge', { timeout: 30_000 }, () => {
     const f = fixture();
     const n = '20260103000001_new.sql';
     write(f.repo, join(MIG, n), 'select 1;\n');
@@ -123,7 +132,7 @@ describe('migration-integrity tool: clean states pass', () => {
 });
 
 describe('migration-integrity tool: deletions and orphans', () => {
-  it('T3 deleting a migration file but not its entry -> ORPHAN_ENTRY (offline check)', () => {
+  it('T3 deleting a migration file but not its entry -> ORPHAN_ENTRY (offline check)', { timeout: 30_000 }, () => {
     const f = fixture();
     unlinkSync(join(f.repo, MIG, M2));
     const r = tool(f.repo, ['verify']);
@@ -131,7 +140,7 @@ describe('migration-integrity tool: deletions and orphans', () => {
     expect(codes(r.out)).toEqual(['ORPHAN_ENTRY']);
   });
 
-  it('T4 deleting the file AND its entry slips past the manifest, but not past the base', () => {
+  it('T4 deleting the file AND its entry slips past the manifest, but not past the base', { timeout: 30_000 }, () => {
     const f = fixture();
     unlinkSync(join(f.repo, MIG, M2));
     const m = readManifest(f.repo); delete m[M2]; writeManifest(f.repo, m);
@@ -141,7 +150,7 @@ describe('migration-integrity tool: deletions and orphans', () => {
     expect(codes(r.out)).toEqual(expect.arrayContaining(['DELETED_MIGRATION', 'MANIFEST_ENTRY_REMOVED']));
   });
 
-  it('T5 a deletion pushed straight onto the base is caught by --history', () => {
+  it('T5 a deletion pushed straight onto the base is caught by --history', { timeout: 30_000 }, () => {
     const f = fixture();
     unlinkSync(join(f.repo, MIG, M2));
     const m = readManifest(f.repo); delete m[M2]; writeManifest(f.repo, m);
@@ -151,7 +160,7 @@ describe('migration-integrity tool: deletions and orphans', () => {
     expect(codes(r.out)).toEqual(expect.arrayContaining(['HISTORY_DELETED_MIGRATION', 'HISTORY_MANIFEST_ENTRY_REMOVED']));
   });
 
-  it('T6 an entry for a file that never existed -> ORPHAN_ENTRY', () => {
+  it('T6 an entry for a file that never existed -> ORPHAN_ENTRY', { timeout: 30_000 }, () => {
     const f = fixture();
     const m = readManifest(f.repo); m['20260101000009_ghost.sql'] = sha256('ghost'); writeManifest(f.repo, m);
     const r = tool(f.repo, ['verify']);
@@ -161,7 +170,7 @@ describe('migration-integrity tool: deletions and orphans', () => {
 });
 
 describe('migration-integrity tool: edit-and-rehash', () => {
-  it('T7 editing an applied migration and recomputing its checksum is caught vs the base', () => {
+  it('T7 editing an applied migration and recomputing its checksum is caught vs the base', { timeout: 30_000 }, () => {
     const f = fixture();
     write(f.repo, join(MIG, M2), 'create table app.t (id int primary key, x text);\n');
     const m = readManifest(f.repo); m[M2] = sha256(readFileSync(join(f.repo, MIG, M2), 'utf8')); writeManifest(f.repo, m);
@@ -171,7 +180,7 @@ describe('migration-integrity tool: edit-and-rehash', () => {
     expect(codes(r.out)).toEqual(expect.arrayContaining(['MODIFIED_MIGRATION', 'MANIFEST_ENTRY_CHANGED']));
   });
 
-  it('T8 the same bypass pushed straight onto the base is caught by --history', () => {
+  it('T8 the same bypass pushed straight onto the base is caught by --history', { timeout: 30_000 }, () => {
     const f = fixture();
     write(f.repo, join(MIG, M2), 'create table app.t (id bigint primary key);\n');
     const m = readManifest(f.repo); m[M2] = sha256(readFileSync(join(f.repo, MIG, M2), 'utf8')); writeManifest(f.repo, m);
@@ -182,7 +191,7 @@ describe('migration-integrity tool: edit-and-rehash', () => {
     expect(codes(r.out)).toEqual(expect.arrayContaining(['HISTORY_MODIFIED_MIGRATION', 'HISTORY_MANIFEST_ENTRY_CHANGED']));
   });
 
-  it('T9 a whitespace-only / line-ending edit is still an edit (raw bytes are hashed)', () => {
+  it('T9 a whitespace-only / line-ending edit is still an edit (raw bytes are hashed)', { timeout: 30_000 }, () => {
     const f = fixture();
     write(f.repo, join(MIG, M3), 'alter table app.t enable row level security;\r\n');
     const m = readManifest(f.repo); m[M3] = sha256(readFileSync(join(f.repo, MIG, M3), 'utf8')); writeManifest(f.repo, m);
@@ -191,7 +200,7 @@ describe('migration-integrity tool: edit-and-rehash', () => {
     expect(codes(r.out)).toContain('MODIFIED_MIGRATION');
   });
 
-  it('T10 update refuses to launder an edit or a deletion and leaves the manifest untouched', () => {
+  it('T10 update refuses to launder an edit or a deletion and leaves the manifest untouched', { timeout: 30_000 }, () => {
     const f = fixture();
     const before = readFileSync(join(f.repo, MANIFEST), 'utf8');
     write(f.repo, join(MIG, M2), '-- edited\n');
@@ -208,7 +217,7 @@ describe('migration-integrity tool: edit-and-rehash', () => {
 });
 
 describe('migration-integrity tool: ordering and shape', () => {
-  it('T11 a rename is a deletion of an applied migration', () => {
+  it('T11 a rename is a deletion of an applied migration', { timeout: 30_000 }, () => {
     const f = fixture();
     git(f.repo, 'mv', join(MIG, M2), join(MIG, '20260101000002_tables_renamed.sql'));
     const m = readManifest(f.repo); m['20260101000002_tables_renamed.sql'] = m[M2]; delete m[M2]; writeManifest(f.repo, m);
@@ -217,7 +226,7 @@ describe('migration-integrity tool: ordering and shape', () => {
     expect(codes(r.out)).toEqual(expect.arrayContaining(['DELETED_MIGRATION', 'MANIFEST_ENTRY_REMOVED', 'OUT_OF_ORDER']));
   });
 
-  it('T12 a new migration that sorts before the newest applied one -> OUT_OF_ORDER', () => {
+  it('T12 a new migration that sorts before the newest applied one -> OUT_OF_ORDER', { timeout: 30_000 }, () => {
     const f = fixture();
     write(f.repo, join(MIG, '20260101500000_late_branch.sql'), 'select 1;\n');
     tool(f.repo, ['update']);
@@ -226,7 +235,7 @@ describe('migration-integrity tool: ordering and shape', () => {
     expect(codes(r.out)).toEqual(['OUT_OF_ORDER']);
   });
 
-  it('T13 duplicate manifest keys (JSON.parse would silently keep the last) -> DUPLICATE_KEY', () => {
+  it('T13 duplicate manifest keys (JSON.parse would silently keep the last) -> DUPLICATE_KEY', { timeout: 30_000 }, () => {
     const f = fixture();
     const raw = readFileSync(join(f.repo, MANIFEST), 'utf8');
     write(f.repo, MANIFEST, raw.replace(`"${M1}": `, `"${M1}": "${'0'.repeat(64)}",\n  "${M1}": `));
@@ -235,7 +244,7 @@ describe('migration-integrity tool: ordering and shape', () => {
     expect(codes(r.out)).toContain('DUPLICATE_KEY');
   });
 
-  it('T14 an unsorted manifest -> NON_CANONICAL_MANIFEST; bad names and duplicate versions are rejected', () => {
+  it('T14 an unsorted manifest -> NON_CANONICAL_MANIFEST; bad names and duplicate versions are rejected', { timeout: 30_000 }, () => {
     const f = fixture();
     const m = readManifest(f.repo);
     write(f.repo, MANIFEST, `${JSON.stringify(Object.fromEntries(Object.entries(m).reverse()), null, 2)}\n`);
@@ -249,14 +258,14 @@ describe('migration-integrity tool: ordering and shape', () => {
 });
 
 describe('migration-integrity tool: fails closed (exit 2, never a pass)', () => {
-  it('T15 an unresolvable base', () => {
+  it('T15 an unresolvable base', { timeout: 30_000 }, () => {
     const f = fixture();
     const r = tool(f.repo, ['verify', '--base', 'no-such-ref'], f.anchor);
     expect(r.code).toBe(2);
     expect(r.out).toContain('CANNOT_VERIFY');
   });
 
-  it('T16 a shallow clone cannot verify history', () => {
+  it('T16 a shallow clone cannot verify history', { timeout: 30_000 }, () => {
     const f = fixture();
     const shallow = mkdtempSync(join(tmpdir(), 'mig-int-shallow-'));
     tmpRoots.push(shallow);
@@ -266,7 +275,7 @@ describe('migration-integrity tool: fails closed (exit 2, never a pass)', () => 
     expect(r.out).toContain('shallow clone');
   });
 
-  it('T17 an anchor that does not exist, or is not an ancestor', () => {
+  it('T17 an anchor that does not exist, or is not an ancestor', { timeout: 30_000 }, () => {
     const f = fixture();
     expect(tool(f.repo, ['verify', '--history'], 'f'.repeat(40)).code).toBe(2);
     git(f.repo, 'checkout', '-q', '--orphan', 'rewritten');
@@ -276,7 +285,7 @@ describe('migration-integrity tool: fails closed (exit 2, never a pass)', () => 
     expect(r.out).toContain('not an ancestor');
   });
 
-  it('T18 a base with no migrations is refused rather than treating everything as new', () => {
+  it('T18 a base with no migrations is refused rather than treating everything as new', { timeout: 30_000 }, () => {
     const f = fixture();
     git(f.repo, 'checkout', '-q', '--orphan', 'empty');
     git(f.repo, 'rm', '-rq', '--cached', '.');
@@ -291,7 +300,7 @@ describe('migration-integrity tool: fails closed (exit 2, never a pass)', () => 
 });
 
 describe('migration-integrity tool: bootstrap (first PR that brings the manifest to a branch)', () => {
-  it('T19 a pre-policy base without a manifest is accepted; its migrations are still byte-compared', () => {
+  it('T19 a pre-policy base without a manifest is accepted; its migrations are still byte-compared', { timeout: 30_000 }, () => {
     const f = fixture();
     const ok = tool(f.repo, ['verify', '--base', f.pre, '--history'], f.anchor);
     expect(ok.code).toBe(0);

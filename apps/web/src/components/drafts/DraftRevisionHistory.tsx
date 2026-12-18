@@ -45,10 +45,10 @@ export function DraftRevisionHistory({ draftId, currentVersion }: DraftRevisionH
   if (loading) {
     return (
       <div className="mb-6">
-        <h2 className="mb-2 text-lg font-semibold text-zinc-800">
+        <h2 className="font-display mb-2 text-lg font-semibold text-ink">
           {t('drafts.revisions.heading')}
         </h2>
-        <p className="text-sm text-zinc-500">{t('common.loading')}</p>
+        <p className="text-sm text-muted">{t('common.loading')}</p>
       </div>
     );
   }
@@ -56,10 +56,10 @@ export function DraftRevisionHistory({ draftId, currentVersion }: DraftRevisionH
   if (error) {
     return (
       <div className="mb-6">
-        <h2 className="mb-2 text-lg font-semibold text-zinc-800">
+        <h2 className="font-display mb-2 text-lg font-semibold text-ink">
           {t('drafts.revisions.heading')}
         </h2>
-        <p className="text-sm text-red-600">{error}</p>
+        <p className="text-sm text-danger">{error}</p>
       </div>
     );
   }
@@ -70,39 +70,39 @@ export function DraftRevisionHistory({ draftId, currentVersion }: DraftRevisionH
 
   return (
     <div className="mb-6">
-      <h2 className="mb-3 text-lg font-semibold text-zinc-800">
+      <h2 className="font-display mb-3 text-lg font-semibold text-ink">
         {t('drafts.revisions.heading')}
       </h2>
       <div className="space-y-2">
         {revisions.map((rev) => (
           <div
             key={rev.id}
-            className={`rounded-lg border p-3 ${
+            className={`rounded-card border p-3 ${
               rev.version === currentVersion
-                ? 'border-blue-300 bg-blue-50'
-                : 'border-zinc-200 bg-zinc-50'
+                ? 'border-ink bg-signal-wash'
+                : 'border-line-card bg-surface-tint'
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-zinc-700">
+              <span className="text-sm font-medium text-secondary">
                 {t('drafts.revisions.version', { version: rev.version })}
                 {rev.version === currentVersion && (
-                  <span className="ml-2 text-xs text-blue-600">
+                  <span className="ml-2 text-xs font-medium text-ink">
                     {t('drafts.revisions.current')}
                   </span>
                 )}
               </span>
-              <span className="text-xs text-zinc-400">
+              <span className="text-xs text-faint">
                 {rev.created_by_type === 'user'
                   ? t('drafts.revisions.byUser')
                   : t('drafts.revisions.byAi')}
               </span>
             </div>
-            <p className="mt-1 text-sm text-zinc-600">
+            <p className="mt-1 text-sm text-secondary">
               {rev.body.substring(0, 200)}
               {rev.body.length > 200 ? '...' : ''}
             </p>
-            <p className="mt-1 text-xs text-zinc-400">
+            <p className="mt-1 text-xs text-faint">
               {formatDateTime(rev.created_at, t.locale)}
             </p>
           </div>

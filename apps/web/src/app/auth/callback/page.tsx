@@ -1,2 +1,3 @@
 import {redirect} from 'next/navigation';
-export default function Callback(){redirect('https://tugpt.pro/login.html?dashboard=1');}
+import {origins} from '@/lib/sso/core';
+export default function Callback(){redirect(`${origins().site}/login.html?dashboard=1`);}

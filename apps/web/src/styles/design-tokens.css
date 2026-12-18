@@ -1,0 +1,173 @@
+/*
+ * TuGPT shared design tokens — the single source of truth for the whole
+ * platform (Dashboard, Workspace, marketplace, WhatsApp suite, CRM, custom
+ * agents, knowledge, settings, subscriptions, auth surfaces, desktop shell
+ * fallback). Direction (paul + ChatGPT review, 2026-12-16): the public
+ * landing page at tugpt.pro is the authoritative visual reference. Every
+ * surface uses these tokens; no surface introduces its own fonts, accent
+ * colors, gradients or themes. The landing page is never redesigned to fit
+ * the app.
+ *
+ * PROVENANCE. The landing page itself is a static site hosted outside this
+ * repository (IONOS; only its login patch lives here, under
+ * deployment/ionos/), so these values are extracted from the repository's
+ * own records of the public website's design:
+ *
+ *   [W]  src/components/hub/hub.module.css, header comment + .root block —
+ *        states verbatim that ink, signal yellow and pink "are the public
+ *        website's own tokens (--ink #0f0f0f, --yellow #fff100, --pink
+ *        #fa0cf7)", that "the website's mono uppercase labels and pill
+ *        buttons carry over as-is", and that the dark hub palette is
+ *        "derived rather than invented".
+ *   [R]  src/components/hub/reference.module.css — "Adapted from the
+ *        owner-supplied TuGPT-Dashboard-Preview.html. Assets are exact
+ *        SHA-256 matches." This is the brand's light expression and the
+ *        shell the Dashboard, Workspace, chat, connect, CRM, create and
+ *        knowledge surfaces were actually built in: ink #171715, yellow
+ *        #ffe436, pink #ffb7d2, paper #f5f4ee, Manrope display type,
+ *        Inter body type (as remediated: the preview's original Gravity
+ *        and Rooftop faces were not licensed for TuGPT and were replaced
+ *        by the font-remediation release, e2a31d9).
+ *   [C]  src/components/hub/control.module.css, src/components/connect/
+ *        connect.module.css, src/components/workspace/*.module.css —
+ *        component treatments (buttons, inputs, cards) as built.
+ *
+ * Where [W] and [R] carry the same token at different values (the website's
+ * dark cinematic expression vs its light product expression), both values
+ * are kept and named: the un-suffixed token is the light product value the
+ * app surfaces are built with; the `-signal` / `-deep` token is the
+ * website's dark value. Neither may be replaced by a new invention.
+ *
+ * Font loading: Manrope and Inter (SIL OFL 1.1) are the licensed
+ * self-hosted woff2 files in the repo at public/dashboard-assets/ (the
+ * same files [R] loads since the font-remediation release, e2a31d9,
+ * which replaced the unlicensed Gravity and Rooftop faces everywhere;
+ * this layer follows that decision and must never reintroduce them).
+ * 'Cofo', the website's mono label face named by [W], is NOT self-hosted
+ * anywhere in this repo; the mono token keeps [W]'s stack, which falls
+ * back to the system mono everywhere today. Recorded as a known gap in
+ * DESIGN-TOKEN-SYSTEM.md, not silently substituted.
+ */
+
+@font-face {
+  font-family: Manrope;
+  src: url('/dashboard-assets/Manrope-ExtraBold.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url('/dashboard-assets/Inter-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url('/dashboard-assets/Inter-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  /* ---- Core brand color ------------------------------------------- */
+  --tugpt-ink: #171715;            /* [R] --ink; sidebar, headings, body text */
+  --tugpt-ink-deep: #0f0f0f;       /* [W] the website's own --ink (dark) */
+  --tugpt-ink-raised: #121416;     /* [W] --ink-2, raised dark panel */
+  --tugpt-ink-soft: #1b1c19;       /* [R] hero panel on paper */
+  --tugpt-paper: #f5f4ee;          /* [R] --paper, light page background */
+  --tugpt-paper-hub: #f4f4ef;      /* [W] --paper as used on dark */
+  --tugpt-yellow: #ffe436;         /* [R] --yellow, primary action + accent */
+  --tugpt-yellow-signal: #fff100;  /* [W] the website's own --yellow (dark) */
+  --tugpt-yellow-hover: #ffed78;   /* [R][C] primary hover */
+  --tugpt-yellow-wash: #fff8c9;    /* [R][C] hover wash, attention band */
+  --tugpt-pink: #ffb7d2;           /* [R] --pink, avatar + soft accent */
+  --tugpt-pink-signal: #fa0cf7;    /* [W] the website's own --pink: "waiting on a person" only */
+
+  /* ---- Text + line neutrals (light surfaces) ----------------------- */
+  --tugpt-text: var(--tugpt-ink);
+  --tugpt-text-secondary: #4a4b45; /* [C] leads, dialog body copy */
+  --tugpt-text-muted: #686963;     /* [R] --muted */
+  --tugpt-text-faint: #5d5e57;     /* chat/threads secondary text */
+  --tugpt-text-on-dark: #f4f4ef;   /* [W][C] text on ink panels */
+  --tugpt-text-muted-on-dark: #8d8f8a; /* [W] --muted on dark */
+  --tugpt-line: #deded6;           /* [R] --line, page + card borders */
+  --tugpt-line-card: #e1e1d8;      /* [C] card borders (connect, create) */
+  --tugpt-line-input: #d7d7cf;     /* [C] input + secondary button borders */
+  --tugpt-surface: #ffffff;        /* [R][C] cards on paper */
+  --tugpt-surface-tint: #f3f1e8;   /* [R][C] chips, code, icon tiles */
+  --tugpt-surface-hover: #f6f6ef;  /* [R][C] row + ghost hover */
+
+  /* ---- State colors (as built in connect/workspace) ---------------- */
+  --tugpt-danger: #9b1c1c;         /* [C] danger button + error text */
+  --tugpt-danger-hover: #7f1515;   /* [C] */
+  --tugpt-danger-wash: #fff6f6;    /* [C] error banner background */
+  --tugpt-danger-line: #f0c4c4;    /* [C] error banner border */
+  --tugpt-success-text: #1f5137;   /* [C] ok banner text */
+  --tugpt-success-wash: #eaf6ef;   /* [C] ok banner background */
+  --tugpt-success-line: #b9dcc7;   /* [C] ok banner border */
+  --tugpt-warning-wash: #fffbe0;   /* [C] gap/notice background */
+  --tugpt-warning-line: #e3d782;   /* [R][C] attention band border */
+  --tugpt-warning-text: #5c4a00;   /* [C] gap label text */
+
+  /* ---- Focus -------------------------------------------------------- */
+  /* Canonical ring: ink on light surfaces, yellow on ink surfaces
+   * ([C] connect focus outline 3px solid #171715; [C] control front
+   * focus outline-color yellow on dark). The purple #8c4bce ring still
+   * present in reference.module.css and two workspace modules is a
+   * recorded deviation, NOT a token — see DESIGN-TOKEN-SYSTEM.md. */
+  --tugpt-focus-ring: #171715;
+  --tugpt-focus-ring-on-dark: var(--tugpt-yellow);
+
+  /* ---- Typography ---------------------------------------------------- */
+  --tugpt-font-display: 'Manrope', 'Helvetica Neue', Helvetica, Arial, sans-serif; /* [W][R], remediated */
+  --tugpt-font-body: 'Inter', Arial, sans-serif;                                 /* [R], remediated */
+  --tugpt-font-mono: 'Cofo', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; /* [W] */
+
+  --tugpt-type-wordmark: 29px;                       /* [R] brand, /1, ls -1.2px */
+  --tugpt-type-display-1: clamp(33px, 3.1vw, 47px);  /* [R] page h1, /1.03, ls -1.4px */
+  --tugpt-type-display-2: clamp(34px, 3.4vw, 50px);  /* [R] hero h2, /1.02, ls -1.4px */
+  --tugpt-type-display-3: 30px;                      /* [R][C] section h2, /1.05, ls -0.6px */
+  --tugpt-type-display-4: 26px;                      /* [C] section heads, /1.1, ls -0.5px */
+  --tugpt-type-display-5: 21px;                      /* [R] card/group heads, /1.1 */
+  --tugpt-type-body: 16px;                           /* [R] body, /1.45 */
+  --tugpt-type-lead: 15px;                           /* [C] lead paragraphs */
+  --tugpt-type-body-sm: 14px;                        /* [R][C] rows, buttons, inputs */
+  --tugpt-type-caption: 13px;                        /* [R][C] captions, footnotes */
+  --tugpt-type-micro: 12px;                          /* [R][C] microcopy */
+  --tugpt-type-eyebrow: 12px;                        /* [R] eyebrow: 700, uppercase, ls .11em */
+  --tugpt-type-label-mono: 11px;                     /* [W] mono labels: uppercase, ls .02–.06em */
+
+  /* ---- Spacing + layout ---------------------------------------------- */
+  --tugpt-space-1: 4px;
+  --tugpt-space-2: 8px;
+  --tugpt-space-3: 12px;
+  --tugpt-space-4: 16px;
+  --tugpt-space-5: 22px;
+  --tugpt-space-6: 30px;
+  --tugpt-space-7: 40px;
+  --tugpt-content-max: 1500px;     /* [R] .content */
+  --tugpt-content-max-narrow: 1240px; /* [C] control center */
+  --tugpt-content-pad-x: 40px;     /* [R] .content padding */
+  --tugpt-content-pad-top: 36px;   /* [R] */
+  --tugpt-content-pad-bottom: 68px;/* [R] */
+
+  /* ---- Radii ------------------------------------------------------------ */
+  --tugpt-radius-input: 9px;       /* [R] search/input */
+  --tugpt-radius-button: 8px;      /* [R][C] primary/secondary/danger */
+  --tugpt-radius-card: 12px;       /* [R][C] cards, banners, row groups */
+  --tugpt-radius-panel: 16px;      /* [R][C] hero + dark front-door panel */
+  --tugpt-radius-dialog: 16px;     /* [C] workspace dialog */
+  --tugpt-radius-pill: 100px;      /* [W][R] pill buttons + tags ("carry over as-is") */
+  --tugpt-radius-chip: 4px;        /* [C] inline code chips */
+
+  /* ---- Component treatments ---------------------------------------------- */
+  --tugpt-button-min-height: 44px;        /* [C] secondary/danger floor */
+  --tugpt-button-primary-min-height: 48px;/* [R] primary */
+  --tugpt-button-padding: 11px 16px;      /* [C] */
+  --tugpt-button-primary-padding: 13px 19px; /* [R] */
+  --tugpt-cta-padding: 0 22px;            /* [C] pill CTA */
+  --tugpt-input-min-height: 44px;         /* [R][C] */
+  --tugpt-input-padding: 0 13px;          /* [R] search */
+  --tugpt-card-padding: 16px;             /* [C] cards (16–22px range in [R][C]) */
+  --tugpt-dialog-shadow: 0 24px 64px rgba(23, 23, 21, 0.28), 0 0 0 1px rgba(23, 23, 21, 0.06); /* [C] workspace dialog */
+  --tugpt-card-shadow: 0 8px 30px rgba(0, 0, 0, 0.13); /* [R] floating cards (#0002) */
+}

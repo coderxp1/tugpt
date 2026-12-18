@@ -110,7 +110,7 @@ export function DraftInbox() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <p className="text-zinc-500">{t('drafts.inbox.loading')}</p>
+        <p className="text-muted">{t('drafts.inbox.loading')}</p>
       </div>
     );
   }
@@ -118,7 +118,7 @@ export function DraftInbox() {
   if (featureUnavailable) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-lg font-medium text-zinc-700">
+        <p className="text-lg font-medium text-secondary">
           {t('drafts.detail.featureUnavailable')}
         </p>
       </div>
@@ -128,10 +128,10 @@ export function DraftInbox() {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-red-600">{error}</p>
+        <p className="text-danger">{error}</p>
         <button
           onClick={retry}
-          className="mt-4 rounded bg-zinc-800 px-4 py-2 text-white hover:bg-zinc-700"
+          className="mt-4 rounded-button bg-ink px-4 py-2 text-on-dark hover:bg-ink-soft"
         >
           {t('common.retry')}
         </button>
@@ -141,7 +141,7 @@ export function DraftInbox() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <h1 className="mb-6 text-2xl font-bold text-zinc-900">{t('drafts.inbox.title')}</h1>
+      <h1 className="font-display mb-6 text-2xl font-bold text-ink">{t('drafts.inbox.title')}</h1>
 
       {/* Status filter */}
       <div className="mb-4 flex gap-2">
@@ -152,10 +152,10 @@ export function DraftInbox() {
               setStatusFilter(s);
               setPage(1);
             }}
-            className={`rounded px-3 py-1 text-sm font-medium ${
+            className={`rounded-button px-3 py-1 text-sm font-medium ${
               statusFilter === s
-                ? 'bg-zinc-800 text-white'
-                : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                ? 'bg-ink text-on-dark'
+                : 'bg-surface-tint text-secondary hover:bg-line-card'
             }`}
           >
             {t(`drafts.filter.${s}`)}
@@ -166,7 +166,7 @@ export function DraftInbox() {
       {/* Empty state */}
       {drafts.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20">
-          <p className="text-zinc-500">{t('drafts.inbox.empty')}</p>
+          <p className="text-muted">{t('drafts.inbox.empty')}</p>
         </div>
       ) : (
         <>
@@ -176,14 +176,14 @@ export function DraftInbox() {
               <Link
                 key={draft.id}
                 href={`/dashboard/drafts/${draft.id}`}
-                className="block rounded-lg border border-zinc-200 p-4 transition hover:border-zinc-300 hover:shadow-sm"
+                className="block rounded-card border border-line-card p-4 transition hover:border-line-input hover:shadow-sm"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex-1">
-                    <p className="text-sm text-zinc-600">
+                    <p className="text-sm text-secondary">
                       {draft.source_message_preview || t('drafts.inbox.noPreview')}
                     </p>
-                    <p className="mt-1 text-xs text-zinc-400">
+                    <p className="mt-1 text-xs text-faint">
                       {draft.current_revision_body_preview || ''}
                     </p>
                   </div>
@@ -192,7 +192,7 @@ export function DraftInbox() {
                     <StatusBadge status={draft.status} />
                   </div>
                 </div>
-                <div className="mt-2 flex items-center gap-3 text-xs text-zinc-400">
+                <div className="mt-2 flex items-center gap-3 text-xs text-faint">
                   <span>v{draft.version}</span>
                   {draft.provider && <span>{draft.provider}</span>}
                   <span>{formatDateTime(draft.created_at, t.locale)}</span>
@@ -207,11 +207,11 @@ export function DraftInbox() {
               <button
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
-                className="rounded px-3 py-1 text-sm disabled:opacity-50"
+                className="rounded-button px-3 py-1 text-sm disabled:opacity-50"
               >
                 {t('common.previous')}
               </button>
-              <span className="text-sm text-zinc-500">
+              <span className="text-sm text-muted">
                 {t('drafts.inbox.pagination', {
                   page,
                   pages: Math.ceil(total / limit),
@@ -220,7 +220,7 @@ export function DraftInbox() {
               <button
                 onClick={() => setPage((p) => p + 1)}
                 disabled={page * limit >= total}
-                className="rounded px-3 py-1 text-sm disabled:opacity-50"
+                className="rounded-button px-3 py-1 text-sm disabled:opacity-50"
               >
                 {t('common.next')}
               </button>
@@ -235,9 +235,9 @@ export function DraftInbox() {
 function StatusBadge({ status }: { status: DraftListItem['status'] }) {
   const t = useT();
   const styles: Record<DraftListItem['status'], string> = {
-    draft: 'bg-yellow-100 text-yellow-800',
-    approved: 'bg-green-100 text-green-800',
-    rejected: 'bg-red-100 text-red-800',
+    draft: 'bg-signal-wash text-warning',
+    approved: 'bg-success-wash text-success',
+    rejected: 'bg-danger-wash text-danger',
   };
   return (
     <span className={`rounded-full px-2 py-1 text-xs font-medium ${styles[status]}`}>

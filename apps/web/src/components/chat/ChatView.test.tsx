@@ -593,12 +593,20 @@ describe('Workspace composer', () => {
     for (const a of links) expect(a.getAttribute('href')).toBe('/workspace/images');
   });
 
-  it('shows the built-in agent and says custom agents are not available yet', () => {
+  it('shows the built-in agent and lists the custom agents the API returns for selection', async () => {
+    fetchMock.mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.endsWith('/capabilities')) return ok({ capabilities: [] });
+      if (u === '/api/v1/agents') return ok({ agents: [{ id: 'a1', name: 'Shipping helper', description: 'Approved shipping advice', instructions: '', modelKey: null, starters: [], collectionIds: [], visibility: 'organization', ownedByMe: true, canEdit: true, canDelete: true, version: 1, tools: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }] });
+      return ok({ threads: [thread] });
+    });
     renderChat({ models: two });
     fireEvent.click(screen.getByRole('button', { name: 'Agent: TuGPT Assistant' }));
     const panel = screen.getByRole('group', { name: 'Agents' });
     expect(panel.textContent).toContain('TuGPT Assistant');
-    expect(panel.textContent).toContain('Custom agents are not available yet.');
+    expect(panel.textContent).not.toContain('Custom agents are not available yet.');
+    const pick = await within(panel).findByRole('link', { name: /Shipping helper/ });
+    expect(pick.getAttribute('href')).toBe('/workspace?agent=a1');
     expect(within(panel).getByRole('link', { name: 'Browse agents' }).getAttribute('href')).toBe('/workspace/agents');
   });
 });

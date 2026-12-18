@@ -7,7 +7,13 @@ import s from '@/components/connect/connect.module.css';
 
 const TONE: Record<FeatureState, string> = { available: s.ok, partial: s.idle, setup_required: s.idle, disabled: s.off, under_review: s.off, not_implemented: s.off, unknown: s.off };
 
-/** What this organization can use now. Read from the real gates; nothing here can be toggled. */
+/**
+ * What this organization can use now — the full feature-availability
+ * inventory. It lives here in Settings, NOT on the Dashboard business
+ * overview (ChatGPT tenth-update review, 2026-12-16); the overview links
+ * here and this panel links back. Read from the real gates; nothing here
+ * can be toggled.
+ */
 export function FeatureStatusPanel({ features }: { features: readonly FeatureStatus[] }) {
   const t = useT();
   return (
@@ -25,6 +31,7 @@ export function FeatureStatusPanel({ features }: { features: readonly FeatureSta
           </tr>))}
         </tbody>
       </table></div>
+      <p><Link href="/dashboard" prefetch={false}>{t('feature.backToOverview')}</Link></p>
     </section>
   );
 }
