@@ -29,6 +29,25 @@ function renderComposer(uploads: UploadItem[]) {
 }
 afterEach(() => cleanup());
 
+describe('Composer attachment limits', () => {
+  it('states the size limits and kinds before a file is picked, when documents can be uploaded', () => {
+    const { container } = renderComposer([]);
+    expect(container.textContent).toContain('Text files up to 64 KB are added to your message');
+    expect(container.textContent).toContain('PDF, Word, Excel, PowerPoint and images up to 25 MB are saved with the chat');
+    expect(container.textContent).toContain('the assistant does not read them yet');
+  });
+
+  it('states the text-only limit when document upload is unavailable', () => {
+    const { container } = render(
+      <I18nProvider locale="en">
+        <Composer {...base} uploads={[]} uploadCap="unavailable" />
+      </I18nProvider>,
+    );
+    expect(container.textContent).toContain('Only text files up to 64 KB can be attached');
+    expect(container.textContent).not.toContain('25 MB');
+  });
+});
+
 describe('Composer attachment previews', () => {
   it('shows a thumbnail for an image upload that carries a local preview', () => {
     const { container } = renderComposer([upload({ previewUrl: 'blob:preview-1' })]);

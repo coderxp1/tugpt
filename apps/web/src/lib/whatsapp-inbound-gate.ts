@@ -22,6 +22,7 @@
  */
 
 import { defaultLogger } from '@tugpt/observability';
+import { sanitizeUpstreamDiagnostic } from './whatsapp-error-sanitization';
 
 export const WHATSAPP_INBOUND_FLAG_KEY = 'whatsapp_inbound';
 
@@ -32,9 +33,24 @@ export const WHATSAPP_INBOUND_FLAG_KEY = 'whatsapp_inbound';
  * database outage must not silently eat customer messages.
  */
 export class InboundGateUnavailableError extends Error {
-  constructor(message: string) {
+  /**
+   * Sanitized diagnostic for restricted internal logs ONLY
+   * (whatsapp-error-sanitization.ts). The `message` is a TuGPT-owned
+   * stable string; raw database error text is never interpolated
+   * into it. Non-enumerable so JSON.stringify cannot carry the
+   * diagnostic into a response.
+   */
+  declare readonly internalDiagnostic?: string;
+
+  constructor(message: string, internalDiagnostic?: string) {
     super(message);
     this.name = 'InboundGateUnavailableError';
+    if (internalDiagnostic !== undefined) {
+      Object.defineProperty(this, 'internalDiagnostic', {
+        value: internalDiagnostic,
+        enumerable: false,
+      });
+    }
   }
 }
 
@@ -57,8 +73,8 @@ interface ConnectionGate {
  *
  * Throws InboundGateUnavailableError when the database cannot answer.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function resolveInboundGate(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   adminClient: any,
   providerConnectionIdentifiers: string[],
   requestId: string | null
@@ -75,8 +91,16 @@ export async function resolveInboundGate(
       .maybeSingle();
 
     if (error) {
+      const diagnostic = sanitizeUpstreamDiagnostic(
+        error.message ?? error.code ?? 'unknown error'
+      );
+      defaultLogger.error('WhatsApp inbound gate unavailable', undefined, {
+        action: 'whatsapp_inbound_gate_unavailable',
+        diagnostic,
+      });
       throw new InboundGateUnavailableError(
-        `whatsapp_connections lookup failed for inbound gate: ${error.message ?? error.code ?? 'unknown error'}`
+        'WhatsApp inbound gate is temporarily unavailable',
+        diagnostic
       );
     }
     orgByConnection.set(identifier, data?.organization_id ?? null);
@@ -92,8 +116,16 @@ export async function resolveInboundGate(
       p_flag_key: WHATSAPP_INBOUND_FLAG_KEY,
     });
     if (error) {
+      const diagnostic = sanitizeUpstreamDiagnostic(
+        error.message ?? error.code ?? 'unknown error'
+      );
+      defaultLogger.error('WhatsApp inbound gate unavailable', undefined, {
+        action: 'whatsapp_inbound_gate_unavailable',
+        diagnostic,
+      });
       throw new InboundGateUnavailableError(
-        `is_feature_enabled failed for inbound gate: ${error.message ?? error.code ?? 'unknown error'}`
+        'WhatsApp inbound gate is temporarily unavailable',
+        diagnostic
       );
     }
     enabledByOrg.set(organizationId, data === true);

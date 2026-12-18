@@ -16,6 +16,7 @@ import type { CapabilityRow } from '@/lib/chat/store';
 import type { Member } from '@/lib/team/members.server';
 import type { CustomAgent } from '@/lib/workspace-data/agents';
 import type { UsageTotals } from '@/lib/analytics/usage-report';
+import type { InboxConversation } from '@/lib/conversations/types';
 import { sectionOf, type FeatureStatus } from './features';
 
 export interface OverviewOrg {
@@ -83,7 +84,25 @@ export function summarizePlanEntitlements(
   };
 }
 
+/** How many recent conversations the business overview shows. */
+export const RECENT_CONVERSATIONS_SHOWN = 5;
+
+/**
+ * The most recent inbox conversations, in the order the inbox service
+ * returned them (most recently active first), capped for the overview.
+ * The rows are the service's own masked rows: no message text and no raw
+ * contact identifier ever crosses into this summary.
+ */
+export function summarizeRecentConversations(
+  conversations: readonly InboxConversation[],
+  limit: number = RECENT_CONVERSATIONS_SHOWN,
+): readonly InboxConversation[] {
+  return conversations.slice(0, Math.max(0, limit));
+}
+
 export interface OverviewData {
+  /** Recent inbox conversations from ConversationInboxService; null when that read failed. */
+  readonly recentConversations: readonly InboxConversation[] | null;
   readonly org: OverviewOrg | null;
   readonly integrations: IntegrationsSummary | null;
   readonly agents: AgentsSummary | null;

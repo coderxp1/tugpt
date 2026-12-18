@@ -6,7 +6,7 @@ vi.mock('@/lib/workspace/agents', async (load) => ({ ...await load<object>(), ag
 import { AgentsView } from '../AgentsView';
 import { fakeApi } from './fake-api';
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const agent: CustomAgent = { id: 'a', name: 'Research', description: null, instructions: 'Research carefully', starters: ['Start'], collectionIds: [], modelKey: null, visibility: 'organization', ownedByMe: true, canEdit: true, canDelete: true, version: 1, tools: [], createdAt: '2026-01-01', updatedAt: '2026-01-01' };
+const agent: CustomAgent = { id: 'a', name: 'Research', description: null, instructions: 'Research carefully', starters: ['Start'], collectionIds: [], modelKey: null, visibility: 'organization', ownedByMe: true, canEdit: true, canDelete: true, version: 1, tools: [], disabled: false, createdAt: '2026-01-01', updatedAt: '2026-01-01' };
 function setup(role: string, value = agent) {
   const api = fakeApi({
     'GET /api/v1/agents': () => ({ body: { agents: [value] } }),
@@ -24,7 +24,7 @@ it.each(['owner', 'admin', 'manager', 'agent'])('owner resource is editable by w
   const dialog = screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.calls.some((c) => c.method === 'PATCH')).toBe(true));
-  expect(Object.keys(api.calls.find((c) => c.method === 'PATCH')!.body as object).sort()).toEqual(['collectionIds', 'description', 'instructions', 'modelKey', 'name', 'starters', 'visibility']);
+  expect(Object.keys(api.calls.find((c) => c.method === 'PATCH')!.body as object).sort()).toEqual(['collectionIds', 'description', 'instructions', 'modelKey', 'name', 'starters', 'tools', 'visibility']);
 });
 it.each(['viewer', 'member', 'unknown', ''])('%s cannot create or edit even if the resource permission is true', async (role) => {
   const api = setup(role); await screen.findByText('Research');
@@ -39,6 +39,20 @@ it.each(['owner', 'admin'])('%s can moderate deletion but cannot edit a nonowned
   fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
   fireEvent.click(screen.getByRole('button', { name: 'Delete agent' }));
   await waitFor(() => expect(api.calls.some((c) => c.method === 'DELETE')).toBe(true));
+});
+it('the owner can disable and re-enable an agent from the card menu, sending only the disabled flag', async () => {
+  const api = setup('owner');
+  fireEvent.click(await screen.findByRole('button', { name: 'Options for agent Research' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Disable' }));
+  await waitFor(() => expect(api.calls.some((c) => c.method === 'PATCH')).toBe(true));
+  expect(api.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ disabled: true });
+  expect(await screen.findByText('Disabled')).toBeTruthy();
+  expect([...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/workspace?agent=a')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Options for agent Research' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Enable' }));
+  await waitFor(() => expect(api.calls.filter((c) => c.method === 'PATCH')).toHaveLength(2));
+  expect(api.calls.filter((c) => c.method === 'PATCH')[1]!.body).toEqual({ disabled: false });
+  await waitFor(() => expect(screen.queryByText('Disabled')).toBeNull());
 });
 it('does not expose mutations when server denies both resource permissions', async () => {
   setup('owner', { ...agent, canEdit: false, canDelete: false }); await screen.findByText('Research');

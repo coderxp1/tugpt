@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_LIMITS, cleanAgent, createAgentsClient, validateAgent, type AgentInput } from './custom-agents';
 
-const base: AgentInput = { name: 'Shipping helper', description: null, instructions: 'Answer shipping questions.', modelKey: null, starters: [], collectionIds: [], visibility: 'private' };
+const base: AgentInput = { name: 'Shipping helper', description: null, instructions: 'Answer shipping questions.', modelKey: null, starters: [], collectionIds: [], visibility: 'private', tools: [] };
 
 describe('custom agents (contract C-1)', () => {
   it('validates name, instructions and starters like the server', () => {
@@ -31,13 +31,18 @@ describe('custom agents (contract C-1)', () => {
 
 const responseFields = {
   id: 'a1', ownedByMe: true, canEdit: true, canDelete: true, version: 7,
-  createdAt: '2026-01-01', updatedAt: '2026-02-01', tools: [{ capability: 'write', provider: 'test' }],
+  createdAt: '2026-01-01', updatedAt: '2026-02-01',
   organizationId: 'foreign-org', ownerUserId: 'other-user', unexpected: 'do not send',
 };
 
 describe('agent request field whitelist', () => {
-  it('cleans an edit-form copy without carrying resource, permission or tool fields', () => {
+  it('cleans an edit-form copy without carrying resource or permission fields', () => {
     expect(cleanAgent({ ...base, ...responseFields })).toEqual(base);
+  });
+
+  it('carries tool permissions as a real input, deduped by (capability, provider)', () => {
+    const tools = [{ capability: 'calendar.freebusy', provider: 'google' }, { capability: 'calendar.freebusy', provider: 'google' }, { capability: 'mail.read', provider: 'microsoft' }];
+    expect(cleanAgent({ ...base, tools })).toEqual({ ...base, tools: [{ capability: 'calendar.freebusy', provider: 'google' }, { capability: 'mail.read', provider: 'microsoft' }] });
   });
 
   it('whitelists both POST and PATCH at the HTTP boundary even for uncleaned resources', async () => {

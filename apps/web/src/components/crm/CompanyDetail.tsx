@@ -20,6 +20,7 @@ import { apiErrorText } from '@/lib/draft-api/error-text';
 import {
   contactLabel,
   formatMoney,
+  readSubList,
   sendJson,
   STAGE_KEYS,
   type CrmActivity,
@@ -27,10 +28,22 @@ import {
   type CrmContact,
   type CrmDeal,
   type DealStage,
+  type SubListResult,
 } from './api';
 import { ActivityTimeline } from './ActivityTimeline';
 import { ResearchPanel } from './ResearchPanel';
 import s from './crm.module.css';
+
+type CompanyLoadResult =
+  | { kind: 'not-found' }
+  | { kind: 'error'; message: string }
+  | {
+      kind: 'ok';
+      company: CrmCompany;
+      contacts: SubListResult<CrmContact>;
+      deals: SubListResult<CrmDeal>;
+      activities: SubListResult<CrmActivity>;
+    };
 
 export function CompanyDetail({ companyId }: { companyId: string }) {
   const t = useT();
@@ -40,6 +53,9 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [activities, setActivities] = useState<CrmActivity[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [contactsError, setContactsError] = useState(false);
+  const [dealsError, setDealsError] = useState(false);
+  const [activitiesError, setActivitiesError] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -48,7 +64,18 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
   const [email, setEmail] = useState('');
   const [notes, setNotes] = useState('');
 
-  const load = useCallback(async () => {
+  // The request itself is state-free: it fetches and reports the
+  // outcome as a value. Callers apply that value to state, which
+  // keeps the effect below free of synchronous setState — the load
+  // it runs applies results only from the fetch continuation, and
+  // drops them if the effect has been cleaned up in the meantime.
+  // Each sub-list arrives as a SubListResult: a not-ok response
+  // leaves the corresponding state untouched, exactly as before,
+  // and an ok response with an unparseable body does the same but
+  // also flags that section as failed, so the company itself —
+  // which loaded fine — stays on screen with the error shown inside
+  // the affected section rather than replacing the whole screen.
+  const requestCompany = useCallback(async (): Promise<CompanyLoadResult> => {
     try {
       const [companyRes, contactsRes, dealsRes, activitiesRes] = await Promise.all([
         fetch(`/api/v1/crm/companies/${companyId}`),
@@ -57,35 +84,71 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
         fetch(`/api/v1/crm/companies/${companyId}/activities`),
       ]);
       if (companyRes.status === 404) {
-        setNotFound(true);
-        return;
+        return { kind: 'not-found' };
       }
       const companyBody = await companyRes.json();
       if (!companyRes.ok) {
-        setLoadError(apiErrorText(t, companyBody) || t('crm.loadError'));
-        return;
+        return {
+          kind: 'error',
+          message: apiErrorText(t, companyBody) || t('crm.loadError'),
+        };
       }
-      setCompany(companyBody.company as CrmCompany);
-      if (contactsRes.ok) {
-        const all = (await contactsRes.json()).contacts as CrmContact[];
-        setContacts(all.filter((c) => c.company_id === companyId));
-      }
-      if (dealsRes.ok) {
-        const all = (await dealsRes.json()).deals as CrmDeal[];
-        setDeals(all.filter((d) => d.company_id === companyId));
-      }
-      if (activitiesRes.ok) {
-        setActivities((await activitiesRes.json()).activities as CrmActivity[]);
-      }
-      setLoadError(null);
+      const contacts = await readSubList(contactsRes, (body) =>
+        (body as { contacts: CrmContact[] }).contacts.filter((c) => c.company_id === companyId)
+      );
+      const deals = await readSubList(dealsRes, (body) =>
+        (body as { deals: CrmDeal[] }).deals.filter((d) => d.company_id === companyId)
+      );
+      const activities = await readSubList(
+        activitiesRes,
+        (body) => (body as { activities: CrmActivity[] }).activities
+      );
+      return {
+        kind: 'ok',
+        company: companyBody.company as CrmCompany,
+        contacts,
+        deals,
+        activities,
+      };
     } catch {
-      setLoadError(t('crm.loadError'));
+      return { kind: 'error', message: t('crm.loadError') };
     }
   }, [companyId, t]);
 
+  const applyCompanyLoad = (result: CompanyLoadResult) => {
+    if (result.kind === 'not-found') {
+      setNotFound(true);
+      return;
+    }
+    if (result.kind === 'error') {
+      setLoadError(result.message);
+      return;
+    }
+    setCompany(result.company);
+    if (result.contacts.status === 'loaded') setContacts(result.contacts.rows);
+    setContactsError(result.contacts.status === 'malformed');
+    if (result.deals.status === 'loaded') setDeals(result.deals.rows);
+    setDealsError(result.deals.status === 'malformed');
+    if (result.activities.status === 'loaded') setActivities(result.activities.rows);
+    setActivitiesError(result.activities.status === 'malformed');
+    setLoadError(null);
+  };
+
+  const load = useCallback(async () => {
+    applyCompanyLoad(await requestCompany());
+  }, [requestCompany]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    const run = async () => {
+      const result = await requestCompany();
+      if (!cancelled) applyCompanyLoad(result);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestCompany]);
 
   function startEdit() {
     if (!company) return;
@@ -188,8 +251,13 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
 
       <section className={s.panel}>
         <h2>{t('crm.company.contacts')}</h2>
+        {contactsError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
         {contacts.length === 0 ? (
-          <p>{t('crm.company.contactsEmpty')}</p>
+          contactsError ? null : <p>{t('crm.company.contactsEmpty')}</p>
         ) : (
           <ul className={s.list}>
             {contacts.map((contact) => (
@@ -213,8 +281,13 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
 
       <section className={s.panel}>
         <h2>{t('crm.company.deals')}</h2>
+        {dealsError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
         {deals.length === 0 ? (
-          <p>{t('crm.deals.empty')}</p>
+          dealsError ? null : <p>{t('crm.deals.empty')}</p>
         ) : (
           <ul className={s.list}>
             {deals.map((deal) => (
@@ -236,7 +309,14 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
 
       <section className={s.panel}>
         <h2>{t('crm.activities.title')}</h2>
-        <ActivityTimeline activities={activities} locale={locale} />
+        {activitiesError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
+        {activitiesError && activities.length === 0 ? null : (
+          <ActivityTimeline activities={activities} locale={locale} />
+        )}
       </section>
 
       <ResearchPanel />

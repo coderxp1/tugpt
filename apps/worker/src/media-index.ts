@@ -20,7 +20,7 @@
 import { createAdminSupabaseClient } from '@tugpt/database';
 import { ComfyUIAdapter } from '@tugpt/ai-providers';
 import { MediaWorker } from './media-worker.js';
-import { createScopedMediaClient, resolveMediaWorkerConfig } from './media-scoped-client.js';
+import { createScopedMediaClient, resolveMediaWorkerConfig, resolveMediaWorkerDomains } from './media-scoped-client.js';
 import {
   FalconsaiScreeningClassifier,
   FfmpegFrameExtractor,
@@ -37,8 +37,10 @@ const VISIBILITY_TIMEOUT_SECONDS = parseInt(process.env.MEDIA_WORKER_VISIBILITY_
 
 async function main(): Promise<void> {
   let config;
+  let domains: readonly ('image' | 'video')[];
   try {
     config = resolveMediaWorkerConfig(process.env);
+    domains = resolveMediaWorkerDomains(process.env);
   } catch (err) {
     console.error(JSON.stringify({
       error: 'Missing required environment variables',
@@ -62,15 +64,20 @@ async function main(): Promise<void> {
 
   const adapterFactory = () => new ComfyUIAdapter();
 
-  // Boot check: fail closed. ComfyUI must be reachable and the required
-  // nodes/models must be present in /object_info before the worker starts
-  // polling. A bad render backend must never silently accept jobs.
+  // Boot check: fail closed, scoped to the lanes this worker serves
+  // (MEDIA_WORKER_DOMAINS, default both). ComfyUI must be reachable
+  // and the required nodes/models OF THE ENABLED LANES must be present
+  // in /object_info before the worker starts polling: an image-only
+  // deployment is not refused over missing video-lane models (M6),
+  // and an enabled lane whose own options are absent still refuses
+  // the boot. A bad render backend must never silently accept jobs.
   const bootAdapter = adapterFactory();
   try {
-    await bootAdapter.validateObjectInfo();
+    await bootAdapter.validateObjectInfo(undefined, { domains });
     console.log(JSON.stringify({
       service: 'media-worker',
       status: 'boot-check-passed',
+      lanes: domains,
       comfyUrl: process.env.COMFYUI_BASE_URL || 'http://comfyui:8188',
     }));
   } catch (err: unknown) {

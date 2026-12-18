@@ -65,11 +65,19 @@ export const MOCK_QUEUE_MESSAGE = {
 // --- Mock Supabase client factory ---
 
 export interface MockRpcConfig {
-  // Map of RPC name → return value or error
-  [rpcName: string]: {
-    data?: unknown;
-    error?: { code: string; message: string } | null;
-  };
+  // Map of RPC name → return value or error. A value may also be a
+  // function of the call's params, for RPCs whose answer depends on
+  // them (is_feature_enabled is the standing example: it answers
+  // per flag key).
+  [rpcName: string]:
+    | {
+        data?: unknown;
+        error?: { code: string; message: string } | null;
+      }
+    | ((params: Record<string, unknown>) => {
+        data?: unknown;
+        error?: { code: string; message: string } | null;
+      });
 }
 
 export interface MockQueryConfig {
@@ -86,9 +94,29 @@ export function createMockClient(
   queryConfig: MockQueryConfig = {}
 ): SupabaseClient {
   const client = {
-    rpc: vi.fn().mockImplementation((name: string, _params: Record<string, unknown>) => {
+    rpc: vi.fn().mockImplementation((name: string, params: Record<string, unknown> = {}) => {
       const config = rpcConfig[name];
       if (config) {
+        if (typeof config === 'function') {
+          const result = config(params);
+          return Promise.resolve({
+            data: result.data ?? null,
+            error: result.error ?? null,
+          });
+        }
+        // is_feature_enabled answers per flag key in production, and
+        // a flag with no row for the organization reads false. A
+        // plain config describes the flag the test exercises --
+        // historically 'ai_draft_generation', the only flag the
+        // draft worker read. Any other key (notably
+        // 'draft_entitlement_cutover', read by the Step 5 authority
+        // seam switch since migration 20261129000054) reads as off,
+        // exactly as an organization that never opted in does in
+        // production, unless the test supplies a function config
+        // that decides per key.
+        if (name === 'is_feature_enabled' && params.p_flag_key !== 'ai_draft_generation') {
+          return Promise.resolve({ data: false, error: null });
+        }
         return Promise.resolve({
           data: config.data ?? null,
           error: config.error ?? null,
@@ -105,6 +133,18 @@ export function createMockClient(
           return queryBuilder;
         }),
         single: vi.fn().mockImplementation(() => {
+          if (config) {
+            return Promise.resolve({
+              data: config.data,
+              error: config.error ?? null,
+            });
+          }
+          return Promise.resolve({ data: null, error: null });
+        }),
+        // The Step 5 authority pre-check reads the job's legacy
+        // hold with maybeSingle; its semantics here are single's
+        // (the config's row, or no row).
+        maybeSingle: vi.fn().mockImplementation(() => {
           if (config) {
             return Promise.resolve({
               data: config.data,

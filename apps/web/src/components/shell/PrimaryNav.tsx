@@ -19,7 +19,7 @@ export function PrimaryNav() {
   const pathname = usePathname();
 
   return (
-    <nav aria-label={t('shell.primaryNavLabel')} className="border-b border-zinc-200 bg-white">
+    <nav aria-label={t('shell.primaryNavLabel')} className="border-b border-line-card bg-surface">
       <ul className="mx-auto flex max-w-4xl gap-1 px-4">
         {NAV_ITEMS.map((item) => {
           const active = isActive(pathname, item.href);
@@ -34,8 +34,8 @@ export function PrimaryNav() {
                 aria-current={active ? 'page' : undefined}
                 className={`inline-block border-b-2 px-3 py-3 text-sm font-medium transition ${
                   active
-                    ? 'border-zinc-800 text-zinc-900'
-                    : 'border-transparent text-zinc-500 hover:border-zinc-300 hover:text-zinc-800'
+                    ? 'border-ink text-ink'
+                    : 'border-transparent text-muted hover:border-line-input hover:text-ink'
                 }`}
               >
                 {t(item.labelKey)}

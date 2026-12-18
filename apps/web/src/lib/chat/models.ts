@@ -45,6 +45,17 @@ export interface ChatModel {
    * Default: no model is verified, so no integration tools are exposed.
    */
   readonly toolCalling: boolean;
+  /**
+   * True only when an operator listed this model key in
+   * TUGPT_CHAT_VISION_MODELS, declaring the model vision-capable. This is
+   * the same operator-declaration discipline as `toolCalling`, applied to
+   * image input: a model that does not declare vision support is never
+   * sent an image (see lib/chat/vision-attachments.ts). Default: no model
+   * declares vision, so image attachments are never offered to any model.
+   * The declaration is configuration, not a capability claim this code
+   * makes about any model; live verification awaits staging.
+   */
+  readonly vision: boolean;
   /** Prompts stay on TuGPT-operated infrastructure. */
   readonly private: boolean;
   /** Operator-declared customer tier (ROUTE-1); absent when none was declared. */
@@ -67,6 +78,8 @@ export interface PublicChatModel {
   readonly description: string;
   readonly private: boolean;
   readonly toolCalling: boolean;
+  /** Operator-declared image-input support (TUGPT_CHAT_VISION_MODELS); a boolean only, no provider detail (CONF-1). */
+  readonly vision: boolean;
   readonly available: boolean;
   /** Customer tier, present only when an operator declared one for this capability (ROUTE-1). */
   readonly experience?: ModelExperience;
@@ -103,6 +116,16 @@ export function parseEndpointUrl(raw: string | undefined): string | null {
 /** Comma-separated model keys (storage keys or capability ids) that passed tool-calling verification. Empty by default. */
 export function verifiedToolModels(env: Env = process.env): ReadonlySet<string> {
   return new Set((env.TUGPT_CHAT_VERIFIED_TOOL_MODELS ?? '').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean));
+}
+
+/**
+ * Comma-separated model keys (storage keys or capability ids) an operator
+ * declares vision-capable (TUGPT_CHAT_VISION_MODELS). Empty by default:
+ * no model is declared, so no model is ever sent an image. Same parsing
+ * and fail-closed posture as verifiedToolModels.
+ */
+export function visionModels(env: Env = process.env): ReadonlySet<string> {
+  return new Set((env.TUGPT_CHAT_VISION_MODELS ?? '').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean));
 }
 
 /**
@@ -159,6 +182,46 @@ export function resetToolGateWarning(): void {
 }
 
 /**
+ * The vision gate has the same silent-absence failure mode as the tool
+ * gate — a typo in TUGPT_CHAT_VISION_MODELS would leave image attachments
+ * silently unoffered — so it gets the same first-class diagnosis:
+ * 'unconfigured' (the fail-closed default), 'unmatched' (entries naming
+ * no configured model), 'matched'.
+ */
+export type VisionGateStatus =
+  | { readonly kind: 'unconfigured' }
+  | { readonly kind: 'unmatched'; readonly entries: readonly string[] }
+  | { readonly kind: 'matched' };
+
+export function visionGateStatus(env: Env, models: readonly ChatModel[]): VisionGateStatus {
+  const declared = visionModels(env);
+  if (declared.size === 0) return { kind: 'unconfigured' };
+  const known = new Set(models.flatMap((m) => [m.key.toLowerCase(), m.capabilityId.toLowerCase()]));
+  const unmatched = [...declared].filter((entry) => !known.has(entry));
+  return unmatched.length > 0 ? { kind: 'unmatched', entries: unmatched } : { kind: 'matched' };
+}
+
+let visionGateWarned = false;
+
+/** Test seam: re-arm the once-per-process vision gate warning. */
+export function resetVisionGateWarning(): void {
+  visionGateWarned = false;
+}
+
+/** Server log only, once per process — same reasoning as warnOnUnmatchedToolGate. */
+function warnOnUnmatchedVisionGate(env: Env, models: readonly ChatModel[]): void {
+  if (visionGateWarned) return;
+  const status = visionGateStatus(env, models);
+  if (status.kind !== 'unmatched') return;
+  visionGateWarned = true;
+  console.warn(
+    `[chat] TUGPT_CHAT_VISION_MODELS lists ${status.entries.map((e) => `'${e}'`).join(', ')} ` +
+      'but no configured model has that key or capability id; those entries declare vision for nothing ' +
+      'and image attachments stay unoffered. Check for typos.',
+  );
+}
+
+/**
  * Emit the unmatched-gate warning once per process (server log only —
  * entries are operator-supplied configuration, never customer data, and
  * nothing here reaches a browser, so CONF-1 is unaffected). Called from
@@ -179,6 +242,7 @@ function warnOnUnmatchedToolGate(env: Env, models: readonly ChatModel[]): void {
 export function configuredModels(env: Env = process.env): ChatModel[] {
   const models: ChatModel[] = [];
   const verified = verifiedToolModels(env);
+  const visionDeclared = visionModels(env);
   const tiers = modelTiers(env);
   const tierFor = (key: string, capabilityId: string): ModelExperience | undefined =>
     tiers.get(key.toLowerCase()) ?? tiers.get(capabilityId.toLowerCase());
@@ -192,6 +256,7 @@ export function configuredModels(env: Env = process.env): ChatModel[] {
       provider: 'private-gpu',
       upstreamModel: env.TUGPT_PRIVATE_LLM_MODEL || `${PRIVATE_MODEL_KEY}:latest`,
       toolCalling: verified.has(PRIVATE_MODEL_KEY) || verified.has(ASSISTANT_CAPABILITY_ID),
+      vision: visionDeclared.has(PRIVATE_MODEL_KEY) || visionDeclared.has(ASSISTANT_CAPABILITY_ID),
       private: true,
       ...(experience ? { experience } : {}),
     });
@@ -211,12 +276,14 @@ export function configuredModels(env: Env = process.env): ChatModel[] {
         provider: 'langdock',
         upstreamModel: m,
         toolCalling: verified.has(key) || verified.has(capabilityId),
+        vision: visionDeclared.has(key) || visionDeclared.has(capabilityId),
         private: false,
         ...(experience ? { experience } : {}),
       });
     });
   }
   warnOnUnmatchedToolGate(env, models);
+  warnOnUnmatchedVisionGate(env, models);
   return models;
 }
 
@@ -241,7 +308,7 @@ export function publicCapabilityId(stored: string | null | undefined): string | 
 export function publicModels(models: readonly ChatModel[]): PublicChatModel[] {
   return models.map((m) => ({
     key: m.capabilityId, capabilityId: m.capabilityId, label: m.label, description: m.description,
-    private: m.private, toolCalling: m.toolCalling, available: true,
+    private: m.private, toolCalling: m.toolCalling, vision: m.vision, available: true,
     // ROUTE-1: the operator-declared tier only. Provider names, upstream
     // model names and routing keys stay server-side (CONF-1) either way.
     ...(m.experience ? { experience: m.experience } : {}),

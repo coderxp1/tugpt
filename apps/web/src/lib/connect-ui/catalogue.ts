@@ -13,12 +13,13 @@ import type { MessageKey } from '@/i18n/types';
  * connectable when a real registry row and a live OAuth flow exist.
  */
 
-export type CatalogueCategory = 'google-workspace' | 'microsoft-365' | 'collaboration' | 'crm' | 'development';
+export type CatalogueCategory = 'google-workspace' | 'microsoft-365' | 'collaboration' | 'messaging' | 'crm' | 'development';
 
 export const CATEGORIES: readonly { id: CatalogueCategory; titleKey: MessageKey }[] = [
   { id: 'google-workspace', titleKey: 'connect.market.category.google-workspace' },
   { id: 'microsoft-365', titleKey: 'connect.market.category.microsoft-365' },
   { id: 'collaboration', titleKey: 'connect.market.category.collaboration' },
+  { id: 'messaging', titleKey: 'connect.market.category.messaging' },
   { id: 'crm', titleKey: 'connect.market.category.crm' },
   { id: 'development', titleKey: 'connect.market.category.development' },
 ];
@@ -120,6 +121,17 @@ export const COMING_SOON: readonly ComingSoonEntry[] = [
   soon('teams', 'Microsoft Teams', 'microsoft-365', 'Teams', '#6264A7'),
   soon('onedrive', 'OneDrive', 'microsoft-365', 'OneDrive', '#0364B8'),
   soon('sharepoint', 'SharePoint', 'microsoft-365', 'SharePoint', '#038387'),
+  // Messaging. WhatsApp Business is in development behind the OpenWA
+  // gateway (an unofficial gateway, never presented as an official Meta
+  // integration): it stays a coming-soon entry with no connect action
+  // until a real connection is verified live. Meta's brand assets are
+  // distributed only through its brand resource centre, so the entry
+  // keeps the wordmark fallback — but in TuGPT's own tile treatment
+  // (ink #171715 with the signal-yellow wordmark, the connect card
+  // `.logo` colours), not a third-party brand colour: paul's design
+  // direction is that the suite adds no colours or fonts beyond the
+  // TuGPT palette (see OPENWA-DESIGN-CONFORMANCE.md).
+  soon('whatsapp', 'WhatsApp Business', 'messaging', 'WhatsApp', '#171715', '#ffe436'),
   // Collaboration and knowledge
   soon('slack', 'Slack', 'collaboration', 'Slack', '#4A154B'),
   soon('notion', 'Notion', 'collaboration', 'Notion', '#111111'),

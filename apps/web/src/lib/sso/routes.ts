@@ -1,5 +1,5 @@
 import {readSmallJson,isRecord} from '@/lib/http/mutations';
-import {SsoError,verifyCanonical,opaque,digest,control,cookieValue,cookie,loadSession,origins,safeHeaders,TICKET_COOKIE,SESSION_COOKIE} from './core';
+import {SsoError,verifyCanonical,opaque,digest,control,cookieValue,cookie,loadSession,origins,selfBindingIssuer,safeHeaders,TICKET_COOKIE,SESSION_COOKIE} from './core';
 import {DESKTOP_COOKIE} from '@/lib/auth/desktop';
 function headers(request:Request,website=false){const h=new Headers(safeHeaders);if(website){h.set('Vary','Origin');if(request.headers.get('origin')===origins().site){h.set('Access-Control-Allow-Origin',origins().site);h.set('Access-Control-Allow-Credentials','true');h.set('Access-Control-Allow-Methods','POST, OPTIONS');h.set('Access-Control-Allow-Headers','content-type');}}return h;}
 function json(request:Request,status:number,value:unknown,website=false){const h=headers(request,website);h.set('Content-Type','application/json');return new Response(JSON.stringify(value),{status,headers:h});}
@@ -21,6 +21,19 @@ export async function handoff(request:Request){try{
  const id=await identity(request);
  if(!await control<boolean>('limit_request',{p_bucket:'handoff:'+id.subject+':'+id.auth_session,p_limit:10}))throw new SsoError(429,'rate_limited');
  const ticket=opaque();if(!await control<boolean>('issue_verified_ticket',{p_hash:digest(ticket),p_subject:id.subject,p_auth_session:id.auth_session,p_token_exp:id.exp,p_token_iat:id.iat,p_canonical_email:id.canonical_email??null}))throw new SsoError(401,'identity_invalid');
+ // Scoped self-binding (G-2): only in the non-production derivative
+ // (selfBindingIssuer is null under production configuration, where the
+ // manual binding policy stays in force and this call never happens).
+ // The binding is created from the identity verified above -- subject
+ // from verifyCanonical, issuer from server configuration -- never from
+ // request input. The RPC is atomic and idempotent, returns any
+ // pre-existing (e.g. operator-provisioned) binding unaltered, and
+ // grants no organization access by itself. A store failure throws out
+ // of control() and fails the handoff closed, like every other control
+ // call in this flow; the issued ticket is never transmitted in that
+ // case, so it cannot be consumed.
+ const bindingIssuer=selfBindingIssuer();
+ if(bindingIssuer)await control('ensure_self_binding',{p_subject:id.subject,p_issuer:bindingIssuer});
  const response=json(request,200,{ok:true,complete_url:origins().dashboard+'/auth/complete'},true);response.headers.append('Set-Cookie',cookie(TICKET_COOKIE,ticket,30));return response;
  }catch(e){return failure(request,e,true);}}
 export async function complete(request:Request){try{

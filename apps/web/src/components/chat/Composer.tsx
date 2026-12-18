@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useT } from '@/i18n/provider';
 import { Icon } from '@/components/workspace/icons';
-import { ACCEPT_ATTRIBUTE, MESSAGE_LIMIT, type TextAttachment } from '@/lib/workspace/attachments';
-import { UPLOAD_ACCEPT, formatBytes } from '@/lib/workspace/uploads';
+import { ACCEPT_ATTRIBUTE, MAX_FILE_BYTES, MESSAGE_LIMIT, type TextAttachment } from '@/lib/workspace/attachments';
+import { UPLOAD_ACCEPT, UPLOAD_MAX_BYTES, formatBytes } from '@/lib/workspace/uploads';
 import type { UploadItem } from './useChatSession';
 import { WORKSPACE_IMAGES } from '@/lib/workspace/routes';
 import { autoGrowHeight } from './autoGrow';
@@ -146,11 +146,12 @@ export function Composer({ inputRef, ...p }: ComposerProps) {
             : <button type="submit" className={s.send} disabled={!canSend} aria-label={t('workspace.composer.send')} title={t('workspace.composer.send')}><Icon name="arrowUp" /></button>}
         </div>
         {p.showPicker && <MentionPicker id={p.listId} matches={p.matches} activeIndex={p.pickerIndex} modelCanUseTools={p.model?.toolCalling ?? false} query={p.pickerQuery} total={p.pickerTotal} attachedCount={p.attached.length} onChoose={p.onChoose} />}
-        {dragging && <div className={s.dropHint} aria-hidden="true">{t('workspace.files.drop')}</div>}
+        {dragging && <div className={s.dropHint} aria-hidden="true">{t(docs ? 'workspace.upload.drop' : 'workspace.files.drop')}</div>}
       </div>
       {p.fileNotice && <p className={s.fileNotice} role="status">{p.fileNotice}</p>}
       {uploads.length > 0 && <p className={s.uploadNote} role="status">{uploading ? t('workspace.upload.waitToSend') : t('workspace.upload.notRead')}</p>}
       {p.overLimit && <p className={s.fileNotice} role="status">{t('workspace.composer.tooLong', { max: MESSAGE_LIMIT.toLocaleString() })}</p>}
+      <p className={s.attachLimits}>{t(docs ? 'workspace.composer.attachLimitsDocs' : 'workspace.composer.attachLimitsText', { textMax: formatBytes(MAX_FILE_BYTES, t.locale), docMax: formatBytes(UPLOAD_MAX_BYTES, t.locale) })}</p>
       <p className={s.hint}>{t('workspace.composer.hint')}</p>
     </form>
   );

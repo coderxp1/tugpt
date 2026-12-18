@@ -20,6 +20,7 @@ import { apiErrorText } from '@/lib/draft-api/error-text';
 import {
   contactLabel,
   formatMoney,
+  readSubList,
   sendJson,
   STAGE_KEYS,
   type DealStage,
@@ -27,10 +28,22 @@ import {
   type CrmCompany,
   type CrmContact,
   type CrmDeal,
+  type SubListResult,
 } from './api';
 import { ActivityTimeline } from './ActivityTimeline';
 import { ResearchPanel } from './ResearchPanel';
 import s from './crm.module.css';
+
+type ContactLoadResult =
+  | { kind: 'not-found' }
+  | { kind: 'error'; message: string }
+  | {
+      kind: 'ok';
+      contact: CrmContact;
+      companies: SubListResult<CrmCompany>;
+      activities: SubListResult<CrmActivity>;
+      deals: SubListResult<CrmDeal>;
+    };
 
 export function ContactDetail({ contactId }: { contactId: string }) {
   const t = useT();
@@ -40,6 +53,9 @@ export function ContactDetail({ contactId }: { contactId: string }) {
   const [activities, setActivities] = useState<CrmActivity[]>([]);
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [companiesError, setCompaniesError] = useState(false);
+  const [activitiesError, setActivitiesError] = useState(false);
+  const [dealsError, setDealsError] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -50,7 +66,18 @@ export function ContactDetail({ contactId }: { contactId: string }) {
   const [companyId, setCompanyId] = useState('');
   const [noteBody, setNoteBody] = useState('');
 
-  const load = useCallback(async () => {
+  // The request itself is state-free: it fetches and reports the
+  // outcome as a value. Callers apply that value to state, which
+  // keeps the effect below free of synchronous setState — the load
+  // it runs applies results only from the fetch continuation, and
+  // drops them if the effect has been cleaned up in the meantime.
+  // Each sub-list arrives as a SubListResult: a not-ok response
+  // leaves the corresponding state untouched, exactly as before,
+  // and an ok response with an unparseable body does the same but
+  // also flags that section as failed, so the contact itself —
+  // which loaded fine — stays on screen with the error shown inside
+  // the affected section rather than replacing the whole screen.
+  const requestContact = useCallback(async (): Promise<ContactLoadResult> => {
     try {
       const [contactRes, companiesRes, activitiesRes, dealsRes] = await Promise.all([
         fetch(`/api/v1/crm/contacts/${contactId}`),
@@ -59,29 +86,70 @@ export function ContactDetail({ contactId }: { contactId: string }) {
         fetch(`/api/v1/crm/deals?contactId=${contactId}`),
       ]);
       if (contactRes.status === 404) {
-        setNotFound(true);
-        return;
+        return { kind: 'not-found' };
       }
       const contactBody = await contactRes.json();
       if (!contactRes.ok) {
-        setLoadError(apiErrorText(t, contactBody) || t('crm.loadError'));
-        return;
+        return {
+          kind: 'error',
+          message: apiErrorText(t, contactBody) || t('crm.loadError'),
+        };
       }
-      setContact(contactBody.contact as CrmContact);
-      if (companiesRes.ok) setCompanies((await companiesRes.json()).companies as CrmCompany[]);
-      if (activitiesRes.ok) {
-        setActivities((await activitiesRes.json()).activities as CrmActivity[]);
-      }
-      if (dealsRes.ok) setDeals((await dealsRes.json()).deals as CrmDeal[]);
-      setLoadError(null);
+      const companies = await readSubList(
+        companiesRes,
+        (body) => (body as { companies: CrmCompany[] }).companies
+      );
+      const activities = await readSubList(
+        activitiesRes,
+        (body) => (body as { activities: CrmActivity[] }).activities
+      );
+      const deals = await readSubList(dealsRes, (body) => (body as { deals: CrmDeal[] }).deals);
+      return {
+        kind: 'ok',
+        contact: contactBody.contact as CrmContact,
+        companies,
+        activities,
+        deals,
+      };
     } catch {
-      setLoadError(t('crm.loadError'));
+      return { kind: 'error', message: t('crm.loadError') };
     }
   }, [contactId, t]);
 
+  const applyContactLoad = (result: ContactLoadResult) => {
+    if (result.kind === 'not-found') {
+      setNotFound(true);
+      return;
+    }
+    if (result.kind === 'error') {
+      setLoadError(result.message);
+      return;
+    }
+    setContact(result.contact);
+    if (result.companies.status === 'loaded') setCompanies(result.companies.rows);
+    setCompaniesError(result.companies.status === 'malformed');
+    if (result.activities.status === 'loaded') setActivities(result.activities.rows);
+    setActivitiesError(result.activities.status === 'malformed');
+    if (result.deals.status === 'loaded') setDeals(result.deals.rows);
+    setDealsError(result.deals.status === 'malformed');
+    setLoadError(null);
+  };
+
+  const load = useCallback(async () => {
+    applyContactLoad(await requestContact());
+  }, [requestContact]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    const run = async () => {
+      const result = await requestContact();
+      if (!cancelled) applyContactLoad(result);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestContact]);
 
   function startEdit() {
     if (!contact) return;
@@ -163,6 +231,11 @@ export function ContactDetail({ contactId }: { contactId: string }) {
             {actionError}
           </p>
         ) : null}
+        {companiesError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
         {editing ? (
           <>
             <label>
@@ -224,8 +297,13 @@ export function ContactDetail({ contactId }: { contactId: string }) {
 
       <section className={s.panel}>
         <h2>{t('crm.contact.deals')}</h2>
+        {dealsError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
         {deals.length === 0 ? (
-          <p>{t('crm.deals.empty')}</p>
+          dealsError ? null : <p>{t('crm.deals.empty')}</p>
         ) : (
           <ul className={s.list}>
             {deals.map((deal) => (
@@ -247,7 +325,14 @@ export function ContactDetail({ contactId }: { contactId: string }) {
 
       <section className={s.panel}>
         <h2>{t('crm.activities.title')}</h2>
-        <ActivityTimeline activities={activities} locale={locale} />
+        {activitiesError ? (
+          <p className={s.alert} role="alert">
+            {t('crm.loadError')}
+          </p>
+        ) : null}
+        {activitiesError && activities.length === 0 ? null : (
+          <ActivityTimeline activities={activities} locale={locale} />
+        )}
         <label>
           {t('crm.activities.addNote')}
           <textarea

@@ -57,7 +57,12 @@ describe('knowledge worker', () => {
     expect(a.p_embeddings).toBeNull();
   });
 
-  it('indexes XLSX and a real PDF (pdfjs) end to end', async () => {
+  // 15 s timeout, set from measurement (app-battery follow-up, 2026-12-17):
+  // real XLSX + pdfjs parsing costs ~1.0 s solo, up to ~3.8 s under
+  // full-suite parallel load and ~5.0 s under deliberate CPU saturation on
+  // the shared-CPU sandbox, which intermittently crosses vitest's 5 s
+  // default. 15 s is ~3x the worst measured cost. Assertions unchanged.
+  it('indexes XLSX and a real PDF (pdfjs) end to end', { timeout: 15_000 }, async () => {
     const xlsx = makeXlsx([['Budget', '<row r="1"><c r="A1" t="inlineStr"><is><t>Q3 travel budget</t></is></c><c r="B1"><v>4200</v></c></row>']]);
     const db1 = fakeDb();
     expect((await processDocumentJob({ db: db1, store: await storeWith(xlsx, XLSX_MEDIA_TYPE), log }, job(xlsx, XLSX_MEDIA_TYPE))).kind).toBe('ready');

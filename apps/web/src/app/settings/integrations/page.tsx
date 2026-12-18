@@ -20,12 +20,12 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const t = createTranslator(await getRequestLocale());
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-10">
-      <h1 className="text-2xl font-semibold text-zinc-900">{t('integrations.title')}</h1>
-      <section className="flex flex-col gap-4 rounded border border-zinc-200 p-6">
-        <h2 className="text-lg font-medium text-zinc-800">{t('hub.state.held')}</h2>
-        <p className="text-zinc-600">{t('integrations.reconciliationHold')}</p>
+      <h1 className="font-display text-2xl font-semibold text-ink">{t('integrations.title')}</h1>
+      <section className="flex flex-col gap-4 rounded-card border border-line-card p-6">
+        <h2 className="font-display text-lg font-medium text-ink">{t('hub.state.held')}</h2>
+        <p className="text-secondary">{t('integrations.reconciliationHold')}</p>
         <p>
-          <Link href="/dashboard/connect" className="font-medium text-zinc-900 underline">
+          <Link href="/dashboard/connect" className="font-medium text-ink underline">
             {t('chat.openConnect')}
           </Link>
         </p>

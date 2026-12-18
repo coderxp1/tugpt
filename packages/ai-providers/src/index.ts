@@ -33,6 +33,12 @@
  * only implementation and it is inert until the per-org `voice_transcription`
  * flag is on (migration 20260903000004), which ships false everywhere.
  *
+ * IMAGE UNDERSTANDING is likewise a separate capability contract — see
+ * `vision.ts`. `langdock-vision` is the only implementation, and it is inert
+ * until a deployment declares at least one vision-capable model
+ * (`LANGDOCK_VISION_MODELS`); the declaration defaults to empty, so no model
+ * is sent an image on an unconfigured deployment.
+ *
  * The legacy `AIProviderFactory` singleton (`factory.ts`) was deleted on
  * 2026-08-18: it was unreferenced dead code, and it was the last remaining
  * reader of the `MODEL` environment variable. Model selection now lives in
@@ -46,8 +52,13 @@ export * from './errors';
 export * from './gladia';
 export * from './langdock';
 export * from './langdock-rotation';
+export * from './langdock-vision';
 export * from './logicc';
 export * from './mastra';
 export * from './openai';
 export * from './tool-calling';
 export * from './transcription';
+export * from './vision';
+export * from './vision-capability-registry';
+export * from './vision-probe';
+export * from './vision-image-safety';

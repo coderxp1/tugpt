@@ -168,6 +168,12 @@ const ROUTES: RouteExpectation[] = [
     why: 'Media job detail with private result preview. The proxy is the only gate on the page shell.',
   },
   {
+    path: '/dashboard/whatsapp',
+    kind: 'page',
+    type: 'protected',
+    why: 'WhatsApp Business Suite. The page resolves the session and the organization-scoped suite state (accounts, inbox, automation settings) server-side, so it must never be served without a session; the proxy is the only gate on the page shell.',
+  },
+  {
     path: '/invite',
     kind: 'page',
     type: 'protected',

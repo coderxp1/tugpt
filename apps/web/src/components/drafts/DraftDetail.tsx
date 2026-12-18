@@ -100,7 +100,7 @@ export function DraftDetail({ draftId }: { draftId: string }) {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <p className="text-zinc-500">{t('drafts.detail.loading')}</p>
+        <p className="text-muted">{t('drafts.detail.loading')}</p>
       </div>
     );
   }
@@ -108,7 +108,7 @@ export function DraftDetail({ draftId }: { draftId: string }) {
   if (featureUnavailable) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-lg font-medium text-zinc-700">
+        <p className="text-lg font-medium text-secondary">
           {t('drafts.detail.featureUnavailable')}
         </p>
       </div>
@@ -118,10 +118,10 @@ export function DraftDetail({ draftId }: { draftId: string }) {
   if (notFound) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-zinc-600">{t('drafts.detail.notFound')}</p>
+        <p className="text-secondary">{t('drafts.detail.notFound')}</p>
         <Link
           href="/dashboard/drafts"
-          className="mt-4 text-sm font-medium text-blue-600 hover:underline"
+          className="mt-4 text-sm font-medium text-ink hover:underline"
         >
           {t('drafts.detail.backToInbox')}
         </Link>
@@ -132,10 +132,10 @@ export function DraftDetail({ draftId }: { draftId: string }) {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-red-600">{error}</p>
+        <p className="text-danger">{error}</p>
         <button
           onClick={() => setReloadKey((k) => k + 1)}
-          className="mt-4 rounded bg-zinc-800 px-4 py-2 text-white hover:bg-zinc-700"
+          className="mt-4 rounded-button bg-ink px-4 py-2 text-on-dark hover:bg-ink-soft"
         >
           {t('common.retry')}
         </button>
@@ -149,18 +149,18 @@ export function DraftDetail({ draftId }: { draftId: string }) {
     <div className="mx-auto max-w-4xl px-4 py-8">
       <Link
         href="/dashboard/drafts"
-        className="mb-4 inline-block text-sm text-blue-600 hover:underline"
+        className="mb-4 inline-block text-sm text-ink hover:underline"
       >
         &larr; {t('drafts.detail.backToInbox')}
       </Link>
 
       {/* Stale version conflict */}
       {staleVersion && (
-        <div className="mb-4 rounded-lg border border-orange-300 bg-orange-50 p-4">
-          <p className="text-orange-800">{t('drafts.detail.stale')}</p>
+        <div className="mb-4 rounded-card border border-warning-line bg-warning-wash p-4">
+          <p className="text-warning">{t('drafts.detail.stale')}</p>
           <button
             onClick={() => setReloadKey((k) => k + 1)}
-            className="mt-2 rounded bg-orange-600 px-4 py-2 text-sm text-white hover:bg-orange-700"
+            className="mt-2 rounded-button bg-ink px-4 py-2 text-sm text-on-dark hover:bg-ink-soft"
           >
             {t('common.reload')}
           </button>
@@ -169,12 +169,12 @@ export function DraftDetail({ draftId }: { draftId: string }) {
 
       {/* Draft header */}
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-zinc-900">{t('drafts.detail.title')}</h1>
+        <h1 className="font-display text-2xl font-bold text-ink">{t('drafts.detail.title')}</h1>
         <StatusBadge status={draft.status} />
       </div>
 
       {/* Draft metadata */}
-      <div className="mb-6 grid grid-cols-2 gap-4 text-sm text-zinc-600">
+      <div className="mb-6 grid grid-cols-2 gap-4 text-sm text-secondary">
         <div>{t('drafts.detail.version', { version: draft.version })}</div>
         {draft.provider && <div>{t('drafts.detail.provider', { provider: draft.provider })}</div>}
         {draft.model && <div>{t('drafts.detail.model', { model: draft.model })}</div>}
@@ -190,10 +190,10 @@ export function DraftDetail({ draftId }: { draftId: string }) {
 
       {/* Draft body */}
       <div className="mb-6">
-        <h2 className="mb-2 text-lg font-semibold text-zinc-800">
+        <h2 className="font-display mb-2 text-lg font-semibold text-ink">
           {t('drafts.detail.contentHeading')}
         </h2>
-        <pre className="whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-800">
+        <pre className="whitespace-pre-wrap rounded-card border border-line-card bg-surface-tint p-4 text-sm text-ink">
           {draft.current_revision_body || t('drafts.detail.noContent')}
         </pre>
       </div>
@@ -201,14 +201,14 @@ export function DraftDetail({ draftId }: { draftId: string }) {
       {/* Source message context */}
       {draft.source_message && (
         <div className="mb-6">
-          <h2 className="mb-2 text-lg font-semibold text-zinc-800">
+          <h2 className="font-display mb-2 text-lg font-semibold text-ink">
             {t('drafts.detail.sourceHeading')}
           </h2>
-          <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-            <p className="text-sm text-zinc-700">
+          <div className="rounded-card border border-line-card bg-surface-tint p-4">
+            <p className="text-sm text-secondary">
               {draft.source_message.body || t('drafts.detail.noSourceBody')}
             </p>
-            <div className="mt-2 flex gap-4 text-xs text-zinc-400">
+            <div className="mt-2 flex gap-4 text-xs text-faint">
               <span>
                 {t('drafts.detail.direction', {
                   direction: t(`drafts.direction.${draft.source_message.direction}`),
@@ -268,9 +268,9 @@ export function DraftDetail({ draftId }: { draftId: string }) {
 function StatusBadge({ status }: { status: DraftDetailType['status'] }) {
   const t = useT();
   const styles: Record<DraftDetailType['status'], string> = {
-    draft: 'bg-yellow-100 text-yellow-800',
-    approved: 'bg-green-100 text-green-800',
-    rejected: 'bg-red-100 text-red-800',
+    draft: 'bg-signal-wash text-warning',
+    approved: 'bg-success-wash text-success',
+    rejected: 'bg-danger-wash text-danger',
   };
   return (
     <span className={`rounded-full px-3 py-1 text-sm font-medium ${styles[status]}`}>

@@ -38,6 +38,8 @@ supabase/tests/database/dead_letter.test.sql
 supabase/tests/database/deadline_exceeded_outcome.test.sql
 supabase/tests/database/delivery_receipts.test.sql
 supabase/tests/database/draft_attribution_and_audit.test.sql
+supabase/tests/database/draft_cutover_bridge.test.sql
+supabase/tests/database/draft_claim_store_composition.test.sql
 supabase/tests/database/draft_model_execution_attempts.test.sql
 supabase/tests/database/draft_quota_period_lifecycle.test.sql
 supabase/tests/database/entitlement_reservations.test.sql
@@ -70,6 +72,7 @@ supabase/tests/database/media_worker_rpcs.test.sql
 supabase/tests/database/microsoft365_capabilities.test.sql
 supabase/tests/database/multi_currency.test.sql
 supabase/tests/database/oauth_state_nonces.test.sql
+supabase/tests/database/onboarding_idempotency.test.sql
 supabase/tests/database/org_usage_summary.test.sql
 supabase/tests/database/organizations_locale.test.sql
 supabase/tests/database/organizations_time_zone.test.sql
@@ -106,6 +109,7 @@ supabase/tests/database/sso_reconciliation_core.test.sql
 supabase/tests/database/sso_reconciliation_privileges.test.sql
 supabase/tests/database/sso_reconciliation_support.test.sql
 supabase/tests/database/sso_reconciliation_tenants.test.sql
+supabase/tests/database/sso_self_binding.test.sql
 supabase/tests/database/table_privilege_hygiene.test.sql
 supabase/tests/database/transcript_ingest.test.sql
 supabase/tests/database/transcription_submission_uncertain.test.sql
@@ -114,8 +118,11 @@ supabase/tests/database/usage_accounting.test.sql
 supabase/tests/database/usage_unavailable_quantities.test.sql
 supabase/tests/database/voice_transcription.test.sql
 supabase/tests/database/webhook_ingestion.test.sql
+supabase/tests/database/whatsapp_connection_provider.test.sql
 supabase/tests/database/whatsapp_inbound_flag.test.sql
+supabase/tests/database/whatsapp_outbound_deliveries.test.sql
 supabase/tests/database/worker_processing.test.sql
+supabase/tests/database/workspace_agent_disable.test.sql
 supabase/tests/database/workspace_agent_instructions_confidential.test.sql
 supabase/tests/database/workspace_agent_owner_edit.test.sql
 supabase/tests/database/workspace_agent_save.test.sql

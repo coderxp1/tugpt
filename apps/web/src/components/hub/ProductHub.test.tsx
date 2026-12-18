@@ -26,14 +26,14 @@ function renderHub(f: FeatureFacts = KIT, opts: { org?: string | null; name?: st
     products={resolveProducts(signals)} features={featureMap(statuses)} statuses={statuses} />);
 }
 const section = (c: HTMLElement, id: string) => c.querySelector(`[data-section="${id}"]`) as HTMLElement | null;
-const feats = (el: HTMLElement | null) => [...(el?.querySelectorAll('[data-feature]') ?? [])].map((n) => n.getAttribute('data-feature'));
 afterEach(() => { cleanup(); vi.clearAllMocks(); lang.locale = 'en'; });
 
-describe('Dashboard control center', () => {
+describe('Dashboard business overview', () => {
   it('greets the person, names the organization and offers a re-check', () => {
     renderHub();
     expect(screen.getByRole('heading', { level: 1, name: 'Hello, Anna' })).toBeTruthy();
     expect(screen.getByTestId('cc-org').textContent).toBe('Hartmann Logistik GmbH');
+    expect(screen.getByText(/Your business at a glance/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     expect(refresh).toHaveBeenCalledTimes(1);
   });
@@ -53,52 +53,30 @@ describe('Dashboard control center', () => {
     expect(ws.textContent).toMatch(/Not enabled/);
   });
 
-  it('sorts every feature into exactly one honest section', () => {
+  it('renders no feature-availability inventory sections on the business overview', () => {
     const { container } = renderHub();
-    expect(feats(section(container, 'ready'))).toEqual(['chat', 'library', 'approvals', 'team', 'analytics']);
-    expect(feats(section(container, 'setup'))).toEqual(['mcp']);
-    expect(feats(section(container, 'disabled'))).toEqual(['images', 'inbox', 'drafts', 'knowledge']);
-    expect(feats(section(container, 'review'))).toEqual(['custom_agents', 'mcp_chat', 'media']);
-    expect(section(container, 'unknown')).toBeNull();
-    expect(feats(section(container, 'later'))).toEqual(['google', 'microsoft']);
+    for (const id of ['ready', 'setup', 'disabled', 'review', 'unknown', 'later']) expect(section(container, id), id).toBeNull();
+    expect(container.querySelectorAll('[data-feature]')).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/CRM integration|Workflow automation|Developer API/);
   });
 
-  it('gives ready and setup features a real action and the setup journey goes to Apps & tools', () => {
+  it('links to the feature-availability inventory in Settings, where it now lives', () => {
     const { container } = renderHub();
-    const ready = section(container, 'ready')!;
-    expect(within(ready).getByRole('link', { name: /Open Workspace/ }).getAttribute('href')).toBe('/workspace');
-    expect(within(ready).getByRole('link', { name: /Invite people/ }).getAttribute('href')).toBe('/dashboard/settings#team');
-    expect(within(section(container, 'setup')!).getByRole('link', { name: /Add a server/ }).getAttribute('href')).toBe('/dashboard/connect#mcp-title');
-    // Switched-off, held and not-yet features have no "open" or setup action, only an explanation.
-    for (const id of ['disabled', 'review', 'later']) for (const a of within(section(container, id)!).queryAllByRole('link')) expect(a.textContent, id).toMatch(/^See details/);
+    const strip = section(container, 'feature-status');
+    expect(strip).not.toBeNull();
+    expect(within(strip!).getByRole('link', { name: /See every status in Settings/ }).getAttribute('href')).toBe('/dashboard/settings#features');
+    expect(strip!.textContent).toMatch(/lives in Settings/);
   });
 
-  it('says who can enable a feature, and gives members no setup button', () => {
-    const { container } = renderHub({ ...KIT, canManage: false, microsoft: 'ready' });
-    const setup = section(container, 'setup')!;
-    expect(feats(setup)).toEqual(['microsoft', 'mcp']);
-    expect(within(setup).queryAllByRole('link')).toHaveLength(0);
-    expect(setup.textContent).toMatch(/owner or administrator/i);
-    expect(section(container, 'disabled')!.textContent).toMatch(/Ask an owner or admin/);
+  it('shows no setup actions for features a member cannot enable, because the inventory moved to Settings', () => {
+    renderHub({ ...KIT, canManage: false, microsoft: 'ready' });
+    expect(screen.queryByRole('link', { name: /Add a server/ })).toBeNull();
   });
 
-  it('shows "Couldn\'t check" for unreadable gates and never "Ready"', () => {
-    const { container } = renderHub({ ...KIT, draftsEnabled: null, mcpActive: null, libraryDb: 'unknown' });
-    expect(feats(section(container, 'unknown'))).toEqual(['library', 'mcp', 'inbox', 'drafts', 'knowledge']);
-    expect(feats(section(container, 'ready'))).not.toContain('library');
-  });
-
-  it('covers all fourteen official Blueprint areas, each with a real status or a not-yet name', () => {
-    const { container } = renderHub();
-    const shown = new Set(feats(container));
-    const names = within(section(container, 'later')!).getAllByRole('listitem').map((li) => li.textContent);
-    const area: Record<string, string> = {
-      'Core Workspace': 'chat', 'Messaging Center': 'inbox', 'MCP Layer': 'mcp', 'Custom AI Agents': 'custom_agents', 'Knowledge & Integrations': 'knowledge', 'Administration & Governance': 'team',
-      'CRM Hub': 'CRM integration', 'Research & Search': 'Web research with sources', 'Workflow Automation': 'Workflow automation', 'Developer Platform': 'Developer API',
-      'Privacy & Deployment': 'Choice of hosting region', 'Live Voice': 'Voice assistants', 'Video Generation': 'Video generation', 'WhatsApp': 'WhatsApp',
-    };
-    expect(Object.keys(area)).toHaveLength(14);
-    for (const [a, v] of Object.entries(area)) expect(shown.has(v) || names.some((n) => n?.startsWith(v)), a).toBe(true);
+  it('never presents an unreadable Workspace gate as ready', () => {
+    renderHub({ ...KIT, hasChatModel: false, libraryDb: 'unknown' });
+    const ws = screen.getByTestId('cc-workspace');
+    expect(within(ws).queryByRole('link', { name: /Open Workspace/ })).toBeNull();
   });
 
   it('makes no promotional or internal claims', () => {
@@ -110,7 +88,7 @@ describe('Dashboard control center', () => {
   it('renders in Spanish', () => {
     const { container } = renderHub(KIT, { locale: 'es' });
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Hola, Anna');
-    expect(section(container, 'ready')!.textContent).toMatch(/Listo para usar/);
+    expect(section(container, 'feature-status')!.textContent).toMatch(/Estado de las funciones/);
     expect(screen.getByTestId('cc-workspace').textContent).toMatch(/Abrir el Workspace/);
   });
 

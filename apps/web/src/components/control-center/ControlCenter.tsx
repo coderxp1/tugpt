@@ -100,8 +100,8 @@ async function runLab(
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-      <h2 className="mb-3 text-lg font-semibold text-zinc-100">{title}</h2>
+    <section className="rounded-card border border-ink-soft bg-ink-raised p-4">
+      <h2 className="mb-3 font-display text-lg font-semibold text-on-dark">{title}</h2>
       {children}
     </section>
   );
@@ -109,9 +109,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function CatalogTable({ entries }: { entries: CatalogEntry[] }) {
   return (
-    <table className="w-full text-left text-sm text-zinc-300">
+    <table className="w-full text-left text-sm text-on-dark">
       <thead>
-        <tr className="border-b border-zinc-800 text-zinc-400">
+        <tr className="border-b border-ink-soft text-muted-on-dark">
           <th className="py-2 pr-3">Feature</th>
           <th className="py-2 pr-3">Status</th>
           <th className="py-2">Reality today</th>
@@ -119,8 +119,8 @@ function CatalogTable({ entries }: { entries: CatalogEntry[] }) {
       </thead>
       <tbody>
         {entries.map((e) => (
-          <tr key={e.id} className="border-b border-zinc-800/60 align-top">
-            <td className="py-2 pr-3 font-medium text-zinc-100">{e.name}</td>
+          <tr key={e.id} className="border-b border-ink-soft align-top">
+            <td className="py-2 pr-3 font-medium text-on-dark">{e.name}</td>
             <td className="py-2 pr-3 whitespace-nowrap">{FEATURE_STATUS_LABEL[e.status]}</td>
             <td className="py-2">{e.reality}</td>
           </tr>
@@ -182,16 +182,16 @@ export function ControlCenter() {
   }
 
   return (
-    <div lang="en" className="min-h-screen bg-zinc-950">
-    <main className="mx-auto w-full min-w-0 max-w-5xl break-words px-4 py-6 text-zinc-200">
-      <form action="/control-center?logout=1" method="post" className="float-right"><button className="rounded border border-zinc-600 px-3 py-2 text-sm" type="submit">Lock workspace</button></form>
-          <h1 className="text-2xl font-bold text-zinc-50">TuGPT Product Control Center</h1>
-      <p className="mt-1 text-sm text-zinc-400">
+    <div lang="en" className="min-h-screen bg-ink-deep">
+    <main className="mx-auto w-full min-w-0 max-w-5xl break-words px-4 py-6 text-on-dark">
+      <form action="/control-center?logout=1" method="post" className="float-right"><button className="rounded-button border border-ink-soft px-3 py-2 text-sm hover:bg-ink-soft" type="submit">Lock workspace</button></form>
+          <h1 className="font-display text-2xl font-bold text-on-dark">TuGPT Product Control Center</h1>
+      <p className="mt-1 text-sm text-muted-on-dark">
         {health ? (
           <>
             <code>{buildLabel(health)}</code> · env <code>{health.runtime?.nodeEnv ?? '?'}</code>{' '}
             · WhatsApp kill switch:{' '}
-            <strong className={health.whatsappKillSwitch === 'OFF' ? 'text-red-400' : 'text-green-400'}>
+            <strong className={health.whatsappKillSwitch === 'OFF' ? 'text-danger-line' : 'text-success-line'}>
               {health.whatsappKillSwitch}
             </strong>
             .{' '}
@@ -210,7 +210,7 @@ export function ControlCenter() {
             type="button"
             onClick={() => { setTab(t.id); setResult(null); setRunError(null); }}
             className={`rounded-full px-3 py-1 text-sm ${
-              tab === t.id ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-zinc-200'
+              tab === t.id ? 'bg-signal text-ink' : 'bg-ink-soft text-muted-on-dark hover:text-on-dark'
             }`}
           >
             {t.label}
@@ -220,13 +220,13 @@ export function ControlCenter() {
 
       {tab !== 'tests' && <div aria-live="polite" className="mt-3 text-sm">
         {running && <p>Running...</p>}
-        {runError && <p role="alert" className="text-red-400">{runError}</p>}
+        {runError && <p role="alert" className="text-danger-line">{runError}</p>}
         {result && <p>Result: {result.test} — mode: {result.mode}</p>}
       </div>}
       <div className="mt-5 space-y-4">
         {tab === 'overview' && (
           <Section title="System health">
-            {healthError && <p className="text-red-400">{healthError}</p>}
+            {healthError && <p className="text-danger-line">{healthError}</p>}
             {!health && !healthError && <p>Loading real state…</p>}
             {health && (
               <div className="space-y-3 text-sm">
@@ -234,7 +234,7 @@ export function ControlCenter() {
                   <p>
                     Access: <strong>{ACCESS_MODE_LABEL[health.access.mode]}</strong>
                     {health.access.weakToken && (
-                      <span className="text-amber-400">
+                      <span className="text-warning-line">
                         {' '}
                         — CONTROL_CENTER_TOKEN is set but shorter than 24 characters, so it is
                         ignored.
@@ -254,7 +254,7 @@ export function ControlCenter() {
                   default; tenant flag rows are not queried).
                 </p>
                 <div>
-                  <p className="font-medium text-zinc-100">Connected services (presence only, never values)</p>
+                  <p className="font-medium text-on-dark">Connected services (presence only, never values)</p>
                   <ul className="mt-1 list-disc pl-5">
                     {Object.entries(health.envPresence).map(([k, v]) => (
                       <li key={k}>
@@ -300,7 +300,7 @@ export function ControlCenter() {
         {tab === 'catalog' && (
           <Section title="Feature catalog — what is real, what is not">
             <div className="overflow-x-auto"><CatalogTable entries={FEATURE_CATALOG} /></div>
-            <p className="mt-3 text-sm text-zinc-400">
+            <p className="mt-3 text-sm text-muted-on-dark">
               Evidence, PRs, and next actions for each entry live in the inventory document
               delivered with this dashboard. Nothing marked “in the UI” is a mock: those pages
               and routes exist in this application.
@@ -310,28 +310,28 @@ export function ControlCenter() {
 
         {tab === 'tests' && (
           <Section title="Test center — run real product code over fixtures">
-            <p className="mb-3 text-sm text-zinc-400">
+            <p className="mb-3 text-sm text-muted-on-dark">
               Each button runs production code in-process. Mode labels tell you exactly what
               ran: <em>real-in-process</em> (production function, fixture input),
               <em>simulated-provider</em> (production service, mocked external calendar), or{' '}
               <em>blocked</em> (needs a live integration that does not exist here).
             </p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={running} onClick={() => execute('faq-retrieval', { question: faqQuestion })} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+              <button type="button" disabled={running} onClick={() => execute('faq-retrieval', { question: faqQuestion })} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
                 FAQ retrieval
               </button>
-              <button type="button" disabled={running} onClick={() => execute('grounded-prompt', { question: faqQuestion })} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+              <button type="button" disabled={running} onClick={() => execute('grounded-prompt', { question: faqQuestion })} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
                 Grounded prompt block
               </button>
-              <input value={faqQuestion} onChange={(e) => setFaqQuestion(e.target.value)} aria-label="FAQ test question" className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm" />
+              <input value={faqQuestion} onChange={(e) => setFaqQuestion(e.target.value)} aria-label="FAQ test question" className="rounded-input border border-ink-soft bg-ink px-2 py-1 text-sm" />
             </div>
             {running && <p className="mt-3 text-sm">Running…</p>}
-            {runError && <p className="mt-3 text-sm text-red-400">{runError}</p>}
+            {runError && <p className="mt-3 text-sm text-danger-line">{runError}</p>}
             {result && (
               <div className="mt-4">
                 <p className="text-sm font-medium">Result: {result.test} — mode: {result.mode}</p>
-                <p className="mt-1 text-sm text-zinc-400">{result.summary}</p>
-                <pre className="mt-2 overflow-auto rounded bg-zinc-950 p-3 text-xs text-zinc-300">
+                <p className="mt-1 text-sm text-muted-on-dark">{result.summary}</p>
+                <pre className="mt-2 overflow-auto rounded-button bg-ink-deep p-3 font-mono text-xs text-on-dark">
                   {JSON.stringify(result.output, null, 2)}
                 </pre>
               </div>
@@ -342,29 +342,29 @@ export function ControlCenter() {
         {tab === 'whatsapp' && (
           <Section title="WhatsApp lab — synthetic payloads only, nothing is sent">
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={running} onClick={() => execute('whatsapp-inbound', {})} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+              <button type="button" disabled={running} onClick={() => execute('whatsapp-inbound', {})} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
                 Parse inbound payload
               </button>
-              <select value={receiptState} onChange={(e) => setReceiptState(e.target.value)} aria-label="Prior delivery state" className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm">
+              <select value={receiptState} onChange={(e) => setReceiptState(e.target.value)} aria-label="Prior delivery state" className="rounded-input border border-ink-soft bg-ink px-2 py-1 text-sm">
                 <option value="queued">queued</option>
                 <option value="sending">sending</option>
                 <option value="sent">sent</option>
               </select>
-              <select value={receiptKind} onChange={(e) => setReceiptKind(e.target.value)} aria-label="Receipt kind" className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm">
+              <select value={receiptKind} onChange={(e) => setReceiptKind(e.target.value)} aria-label="Receipt kind" className="rounded-input border border-ink-soft bg-ink px-2 py-1 text-sm">
                 <option value="delivered">delivered</option>
                 <option value="read">read</option>
               </select>
-              <button type="button" disabled={running} onClick={() => execute('delivery-receipts', { currentStatus: receiptState, receipt: receiptKind })} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+              <button type="button" disabled={running} onClick={() => execute('delivery-receipts', { currentStatus: receiptState, receipt: receiptKind })} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
                 Apply receipt
               </button>
             </div>
-            <p className="mt-3 text-sm text-zinc-400">
+            <p className="mt-3 text-sm text-muted-on-dark">
               Inbound parsing uses the production webhook normalizer. Receipt transitions
               illustrate the display mapping; monotonic enforcement lives in the receipt RPC
               and is proven by pgTAP, and live callbacks require a live Meta connection.
             </p>
             {result && (
-              <pre className="mt-3 overflow-auto rounded bg-zinc-950 p-3 text-xs text-zinc-300">
+              <pre className="mt-3 overflow-auto rounded-button bg-ink-deep p-3 font-mono text-xs text-on-dark">
                 {JSON.stringify(result.output, null, 2)}
               </pre>
             )}
@@ -374,19 +374,19 @@ export function ControlCenter() {
         {tab === 'appointments' && (
           <Section title="Appointments lab — real service, simulated calendar">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <input value={apptStart} onChange={(e) => setApptStart(e.target.value)} aria-label="Window start" className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1" />
-              <input value={apptEnd} onChange={(e) => setApptEnd(e.target.value)} aria-label="Window end" className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1" />
-              <button type="button" disabled={running} onClick={() => execute('appointments', { windowStart: apptStart, windowEnd: apptEnd, durationMinutes: 30 })} className="rounded bg-zinc-100 px-3 py-1 text-zinc-900 disabled:opacity-50">
+              <input value={apptStart} onChange={(e) => setApptStart(e.target.value)} aria-label="Window start" className="rounded-input border border-ink-soft bg-ink px-2 py-1" />
+              <input value={apptEnd} onChange={(e) => setApptEnd(e.target.value)} aria-label="Window end" className="rounded-input border border-ink-soft bg-ink px-2 py-1" />
+              <button type="button" disabled={running} onClick={() => execute('appointments', { windowStart: apptStart, windowEnd: apptEnd, durationMinutes: 30 })} className="rounded-button bg-signal px-3 py-1 text-ink hover:bg-signal-hover disabled:opacity-50">
                 Find slots + store request
               </button>
             </div>
-            <p className="mt-3 text-sm text-zinc-400">
+            <p className="mt-3 text-sm text-muted-on-dark">
               Google free/busy is NOT involved: this lab always uses a simulated provider. The lab runs the
               production AvailabilityService and store against the package&apos;s mock calendar
               provider. The database CHECK refusing CONFIRMED writes is proven by pgTAP.
             </p>
             {result && (
-              <pre className="mt-3 overflow-auto rounded bg-zinc-950 p-3 text-xs text-zinc-300">
+              <pre className="mt-3 overflow-auto rounded-button bg-ink-deep p-3 font-mono text-xs text-on-dark">
                 {JSON.stringify(result.output, null, 2)}
               </pre>
             )}
@@ -396,14 +396,14 @@ export function ControlCenter() {
         {tab === 'voice-media' && (
           <Section title="Voice & media — what is blocked and why">
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={running} onClick={() => execute('voice-transcription', {})} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+              <button type="button" disabled={running} onClick={() => execute('voice-transcription', {})} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
                 Check transcription pipeline
               </button>
-              <button type="button" disabled={running} onClick={() => execute('media-generation', {})} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+              <button type="button" disabled={running} onClick={() => execute('media-generation', {})} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
                 Check media generation
               </button>
             </div>
-            <p className="mt-3 text-sm text-zinc-400">
+            <p className="mt-3 text-sm text-muted-on-dark">
               Both return an honest blocked result: transcription needs a vault-provisioned
               Gladia key and a database; media needs a connected GPU worker and the
               media_generation flag. The media job pages at /dashboard/media exist and show
@@ -416,10 +416,10 @@ export function ControlCenter() {
 
         {tab === 'usage' && (
           <Section title="Usage — reliable data only">
-            <button type="button" disabled={running} onClick={() => execute('usage', {})} className="rounded bg-zinc-100 px-3 py-1 text-sm text-zinc-900 disabled:opacity-50">
+            <button type="button" disabled={running} onClick={() => execute('usage', {})} className="rounded-button bg-signal px-3 py-1 text-sm text-ink hover:bg-signal-hover disabled:opacity-50">
               Load usage totals
             </button>
-            <p className="mt-3 text-sm text-zinc-400">
+            <p className="mt-3 text-sm text-muted-on-dark">
               Real usage totals come from the org_usage_summary RPC and need a database
               session. In this environment that returns blocked, not zeros — zeros would be
               invented data. When Supabase is configured, /dashboard/analytics shows the
@@ -431,7 +431,7 @@ export function ControlCenter() {
 
         {tab === 'logs' && (
           <Section title="Logs & failures — this session's lab runs">
-            <p className="mb-3 text-sm text-zinc-400">
+            <p className="mb-3 text-sm text-muted-on-dark">
               These are real records of labs executed through this page in this browser
               session — not production logs. Production worker logs live with the deployed
               workers and are not reachable from here; lab failures below carry their error
@@ -440,8 +440,8 @@ export function ControlCenter() {
             {runs.length === 0 && <p className="text-sm">No lab runs yet in this session.</p>}
             <ul className="space-y-2 text-sm">
               {runs.map((r, i) => (
-                <li key={i} className="rounded border border-zinc-800 p-2">
-                  <span className="text-zinc-500">{r.at}</span> — <strong>{r.test}</strong>{' '}
+                <li key={i} className="rounded-button border border-ink-soft p-2">
+                  <span className="text-muted-on-dark">{r.at}</span> — <strong>{r.test}</strong>{' '}
                   [{r.mode}] — {r.summary}
                 </li>
               ))}

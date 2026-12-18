@@ -21,15 +21,17 @@ import { loadOrgEntitlements } from '@/lib/billing/entitlements';
 import { resolveUsageWindow } from '@/lib/analytics/window';
 import type { UsageReport, UsageScope } from '@/lib/analytics/usage-report';
 import type { SessionContext } from '@/lib/tenant/server';
+import { ConversationInboxService } from '@/lib/conversations/service';
 import {
   summarizeAgents, summarizeIntegrations, summarizeMembers, summarizePlanEntitlements,
+  summarizeRecentConversations, RECENT_CONVERSATIONS_SHOWN,
   type OverviewData, type OverviewOrg,
 } from './overview-summary';
 
 type OverviewFacts = Omit<OverviewData, 'entitlements'>;
 
 const UNAVAILABLE: OverviewFacts = {
-  org: null, integrations: null, agents: null, agentsHeld: false,
+  recentConversations: null, org: null, integrations: null, agents: null, agentsHeld: false,
   members: null, usage: null, usageScope: 'self', plan: null,
 };
 
@@ -50,6 +52,13 @@ export async function loadOverviewData(session: SessionContext): Promise<Overvie
   } catch {
     return { ...UNAVAILABLE, usageScope };
   }
+
+  const conversationsPromise = (async () => {
+    try {
+      const page = await new ConversationInboxService(db).listConversations(organizationId, { limit: RECENT_CONVERSATIONS_SHOWN });
+      return summarizeRecentConversations(page.conversations);
+    } catch { return null; }
+  })();
 
   const orgPromise = (async (): Promise<OverviewOrg | null> => {
     try {
@@ -105,8 +114,8 @@ export async function loadOverviewData(session: SessionContext): Promise<Overvie
     return rows === null ? null : summarizePlanEntitlements(rows);
   })();
 
-  const [org, integrations, agents, members, usage, plan] = await Promise.all([
-    orgPromise, integrationsPromise, agentsPromise, membersPromise, usagePromise, planPromise,
+  const [recentConversations, org, integrations, agents, members, usage, plan] = await Promise.all([
+    conversationsPromise, orgPromise, integrationsPromise, agentsPromise, membersPromise, usagePromise, planPromise,
   ]);
-  return { org, integrations, agents, agentsHeld: !agentsApiAvailable, members, usage, usageScope, plan };
+  return { recentConversations, org, integrations, agents, agentsHeld: !agentsApiAvailable, members, usage, usageScope, plan };
 }

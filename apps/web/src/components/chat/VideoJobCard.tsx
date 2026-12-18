@@ -69,7 +69,7 @@ export function VideoJobCard({ jobId }: { jobId: string }) {
     try {
       const res = await fetch(`/api/v1/media/jobs/${job.id}/cancel`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-tugpt-csrf': '1' },
         body: '{}',
       });
       if (!res.ok) {

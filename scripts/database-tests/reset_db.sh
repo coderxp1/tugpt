@@ -5,9 +5,9 @@
 # CI runs `supabase db start` against a real Supabase image; this script hand-
 # builds a lookalike. Where the two differ, CI is right.
 #
-# Two of those differences hid real defects for six pull requests and are
-# corrected below -- see "FIDELITY" comments. Both are asserted by
-# reset_db.test.sh so they cannot be silently dropped again.
+# Three of those differences hid real defects and are corrected below --
+# see "FIDELITY" comments. All three are asserted by reset_db.test.sh so
+# they cannot be silently dropped again.
 set -e
 DB_NAME="tugpt_test"
 PSQL="sudo -u postgres psql"
@@ -15,7 +15,7 @@ PSQL="sudo -u postgres psql"
 echo "=== Dropping database $DB_NAME ==="
 $PSQL -c "DROP DATABASE IF EXISTS $DB_NAME;" 2>/dev/null || true
 
-# FIDELITY 1 of 2: COLLATION.
+# FIDELITY 1 of 3: COLLATION.
 #
 # A real Supabase database uses glibc en_US.UTF-8, which ignores punctuation at
 # the primary level: 'gpt-5.1' sorts BEFORE 'gpt-5-mini' there and AFTER it
@@ -58,11 +58,26 @@ BEGIN
 END
 $$;
 
+-- FIDELITY 3 of 3: SCHEMA-LEVEL PRIVILEGES ON public.
+--
+-- A hosted Supabase project grants the API roles USAGE on schema public --
+-- and nothing more at schema level. service_role's reach comes from the
+-- default privileges below (FIDELITY 2), from explicit grants in
+-- migrations, and from its BYPASSRLS role attribute; it does NOT hold
+-- CREATE on public, so it cannot create (or shadow) objects there.
+--
+-- This script previously granted ALL privileges on schema public to
+-- service_role, which includes CREATE. Under that grant the SSO
+-- reconciliation suite's assertion "no public object shadowing:
+-- service_role" failed locally on every run while passing 192/192 against
+-- the hosted grant shape -- a permanent local false alarm that trained
+-- everyone to ignore the file.
+-- The grant is removed; line above (USAGE for all three roles) is the
+-- hosted shape.
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON SCHEMA public TO service_role;
 GRANT ALL ON SCHEMA pgmq TO service_role;
 
--- FIDELITY 2 of 2: DEFAULT PRIVILEGES.
+-- FIDELITY 2 of 3: DEFAULT PRIVILEGES.
 --
 -- Supabase initialises a project with these, so every table a migration
 -- creates starts with ALL granted to these roles. A migration that only GRANTs

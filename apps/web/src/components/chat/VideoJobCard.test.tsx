@@ -224,6 +224,8 @@ describe('VideoJobCard', () => {
     const cancelCall = calls.find(([url]) => url.endsWith('/cancel'));
     expect(cancelCall).toBeTruthy();
     expect(cancelCall![1]?.method).toBe('POST');
+    // The route's origin/CSRF guard requires the mutation header.
+    expect(cancelCall![1]?.headers).toEqual({ 'Content-Type': 'application/json', 'x-tugpt-csrf': '1' });
     // Recovery: the card settles on the job RECORD (terminal cancelled),
     // not on the POST response — and a cancelled job never asks for a
     // result URL, so it can never be delivered from this card.

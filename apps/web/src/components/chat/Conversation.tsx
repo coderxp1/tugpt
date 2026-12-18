@@ -92,6 +92,7 @@ export function Conversation({ messages, approvals, live, busy, canApprove, logR
   const placed = new Set(messages.map((m) => m.id));
   return (
     <div ref={logRef} className={s.log} role="log" aria-live="polite" aria-relevant="additions" aria-busy={busy}>
+      {messages.length === 0 && approvals.length === 0 && !live && !busy && <p className={s.muted} role="status">{t('workspace.chat.emptyThread')}</p>}
       {messages.map((m) => <Fragment key={m.id}>{m.role === 'tool'
         ? <ToolMessage m={m} capabilities={capabilities} />
         : <article className={m.role === 'user' ? s.user : s.assistant} aria-label={m.role === 'user' ? t('chat.you') : 'TuGPT'}>

@@ -74,6 +74,109 @@ describe('ComfyUIAdapter', () => {
     });
   });
 
+  describe('validateObjectInfo lane scoping (M6)', () => {
+    const cloneFixture = () => JSON.parse(JSON.stringify(objectInfoFixture)) as Record<string, never>;
+
+    /** object_info carrying ONLY the image lane's nodes and options. */
+    const imageOnlyInfo = () => {
+      const full = cloneFixture();
+      return {
+        CheckpointLoaderSimple: full.CheckpointLoaderSimple,
+        CLIPTextEncode: full.CLIPTextEncode,
+        VAEDecode: full.VAEDecode,
+      };
+    };
+
+    const respondWith = (info: unknown) =>
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(info), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      );
+
+    it('image lane boots its check with only image-lane options present (all video nodes/models absent)', async () => {
+      respondWith(imageOnlyInfo());
+      await expect(adapter.validateObjectInfo(undefined, { domains: ['image'] })).resolves.toBe(true);
+    });
+
+    it('image lane still refuses when its OWN model option is absent (fail closed within the lane)', async () => {
+      const info = imageOnlyInfo();
+      (info.CheckpointLoaderSimple as { input: { required: { ckpt_name: [string[]] } } })
+        .input.required.ckpt_name[0] = ['some-other-checkpoint.safetensors'];
+      respondWith(info);
+      try {
+        await adapter.validateObjectInfo(undefined, { domains: ['image'] });
+        expect.fail('Should have thrown ProviderError for missing image-lane model');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ProviderError);
+        expect((err as ProviderError).category).toBe('INVALID_CONFIGURATION');
+        expect((err as ProviderError).providerDetail).toContain("flux1-schnell-fp8.safetensors' missing");
+      }
+    });
+
+    it('image lane still refuses when one of its own nodes is absent', async () => {
+      const info = imageOnlyInfo() as Record<string, unknown>;
+      delete info.VAEDecode;
+      respondWith(info);
+      await expect(adapter.validateObjectInfo(undefined, { domains: ['image'] })).rejects.toThrow(ProviderError);
+    });
+
+    it('video lane enabled with missing options still refuses (video-only scope)', async () => {
+      const info = cloneFixture();
+      (info.LoraLoaderModelOnly as { input: { required: { lora_name: [string[]] } } })
+        .input.required.lora_name[0] = ['wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors'];
+      respondWith(info);
+      try {
+        await adapter.validateObjectInfo(undefined, { domains: ['video'] });
+        expect.fail('Should have thrown ProviderError for missing video-lane LoRA');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ProviderError);
+        expect((err as ProviderError).providerDetail).toContain(
+          "wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors' missing"
+        );
+      }
+    });
+
+    it('video lane enabled alongside image still refuses on a missing video option (both-lanes scope)', async () => {
+      const info = cloneFixture();
+      (info.CLIPLoader as { input: { required: { clip_name: [string[]] } } })
+        .input.required.clip_name[0] = ['umt5_xxl_fp8_e4m3fn_scaled.safetensors'];
+      respondWith(info);
+      await expect(
+        adapter.validateObjectInfo(undefined, { domains: ['image', 'video'] })
+      ).rejects.toThrow(ProviderError);
+    });
+
+    it('video lane boots its check without the image lane node present', async () => {
+      const info = cloneFixture();
+      delete (info as Record<string, unknown>).CheckpointLoaderSimple;
+      respondWith(info);
+      await expect(adapter.validateObjectInfo(undefined, { domains: ['video'] })).resolves.toBe(true);
+    });
+
+    it('all-lanes behaviour is unchanged: the default scope still refuses an image-only backend', async () => {
+      respondWith(imageOnlyInfo());
+      await expect(adapter.validateObjectInfo()).rejects.toThrow(ProviderError);
+    });
+
+    it('all-lanes behaviour is unchanged: the default scope passes the full fixture', async () => {
+      respondWith(cloneFixture());
+      await expect(adapter.validateObjectInfo()).resolves.toBe(true);
+    });
+
+    it('an empty lane scope is a configuration error and never reaches the server', async () => {
+      await expect(adapter.validateObjectInfo(undefined, { domains: [] })).rejects.toMatchObject({
+        category: 'INVALID_CONFIGURATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('an unknown lane name is a configuration error and never reaches the server', async () => {
+      await expect(
+        adapter.validateObjectInfo(undefined, { domains: ['audio'] as never })
+      ).rejects.toMatchObject({ category: 'INVALID_CONFIGURATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
 
   describe('submitPrompt', () => {
     it('validates prompt length bounds (>1000 chars throws 400)', async () => {

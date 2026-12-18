@@ -178,7 +178,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
 
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold text-zinc-900">{t('inbox.title')}</h1>
+      <h1 className="font-display mb-4 text-2xl font-semibold text-ink">{t('inbox.title')}</h1>
 
       {/*
         Two chip rows, each a labelled group. Without the labels a screen
@@ -195,8 +195,8 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
             aria-pressed={filter === value}
             className={`rounded-full border px-3 py-1 text-sm transition ${
               filter === value
-                ? 'border-zinc-800 bg-zinc-800 text-white'
-                : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'
+                ? 'border-ink bg-ink text-on-dark'
+                : 'border-line-input text-secondary hover:bg-surface-hover'
             }`}
           >
             {t(`inbox.filter.${value}`)}
@@ -213,8 +213,8 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
             aria-pressed={assignment === value}
             className={`rounded-full border px-3 py-1 text-sm transition ${
               assignment === value
-                ? 'border-sky-700 bg-sky-700 text-white'
-                : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'
+                ? 'border-ink bg-ink text-on-dark'
+                : 'border-line-input text-secondary hover:bg-surface-hover'
             }`}
           >
             {value === 'all' ? t('inbox.assignment.all') : t(`inbox.filter.${value}`)}
@@ -222,15 +222,15 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
         ))}
       </div>
 
-      {loading && <p className="text-sm text-zinc-500">{t('inbox.loading')}</p>}
+      {loading && <p className="text-sm text-muted">{t('inbox.loading')}</p>}
 
       {!loading && error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4">
-          <p className="text-sm text-red-700">{error}</p>
+        <div className="rounded-card border border-danger-line bg-danger-wash p-4">
+          <p className="text-sm text-danger">{error}</p>
           <button
             type="button"
             onClick={retry}
-            className="mt-2 rounded border border-red-300 px-3 py-1 text-sm font-medium text-red-700 transition hover:bg-red-100"
+            className="mt-2 rounded-button border border-danger-line px-3 py-1 text-sm font-medium text-danger transition hover:bg-danger-wash"
           >
             {t('inbox.retry')}
           </button>
@@ -249,7 +249,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
       {assignError && (
         <p
           role="alert"
-          className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700"
+          className="mb-4 rounded-card border border-danger-line bg-danger-wash px-4 py-2 text-sm text-danger"
         >
           {assignError}
         </p>
@@ -258,30 +258,30 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
       {!loading && !error && page && (
         <>
           {page.conversations.length === 0 ? (
-            <p className="rounded-lg border border-zinc-200 bg-white px-4 py-6 text-sm text-zinc-500">
+            <p className="rounded-card border border-line-card bg-surface px-4 py-6 text-sm text-muted">
               {filter === 'all' ? t('inbox.empty') : t('inbox.emptyFiltered')}
             </p>
           ) : (
-            <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
+            <ul className="divide-y divide-line rounded-card border border-line-card bg-surface">
               {page.conversations.map((c) => {
                 const row = (
                   <span className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                     <span className="flex flex-wrap items-center gap-3">
-                      <span className="font-medium text-zinc-800">
+                      <span className="font-medium text-ink">
                         {c.contact_display ?? t('inbox.unknownContact')}
                       </span>
-                      <span className="text-xs text-zinc-500">
+                      <span className="text-xs text-muted">
                         {t(`drafts.conversation.${c.status}`)}
                       </span>
                       {/* Marked in words, not colour alone — the one thing on
                           this screen a reviewer is scanning for. */}
                       {c.awaiting_draft_id && (
-                        <span className="rounded bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-900">
+                        <span className="rounded-chip bg-warning-line px-2 py-0.5 text-xs font-medium text-warning">
                           {t('inbox.awaitingReview')}
                         </span>
                       )}
                     </span>
-                    <span className="text-xs text-zinc-500">
+                    <span className="text-xs text-muted">
                       {t('inbox.lastActivity', { at: formatDateTime(c.activity_at, t.locale) })}
                     </span>
                   </span>
@@ -307,7 +307,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
                     {c.awaiting_draft_id ? (
                       <Link
                         href={`/dashboard/drafts/${c.awaiting_draft_id}`}
-                        className="block flex-1 transition hover:bg-zinc-50"
+                        className="block flex-1 transition hover:bg-surface-tint"
                       >
                         {row}
                       </Link>
@@ -316,7 +316,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
                     )}
 
                     <span className="flex shrink-0 items-center gap-2">
-                      <span className="text-xs text-zinc-500">{assigneeLabel}</span>
+                      <span className="text-xs text-muted">{assigneeLabel}</span>
                       {/*
                         One control, two meanings: claim what nobody has, release
                         what is yours. A conversation somebody else has claimed
@@ -335,7 +335,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
                               c.assigned_to ? c.assigned_to.id : null
                             )
                           }
-                          className="rounded border border-zinc-300 px-2 py-1 text-xs text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50"
+                          className="rounded-button border border-line-input px-2 py-1 text-xs text-secondary transition hover:bg-surface-hover disabled:opacity-50"
                         >
                           {pending === c.id
                             ? t('inbox.claiming')
@@ -356,7 +356,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
               <button
                 type="button"
                 onClick={goStart}
-                className="rounded border border-zinc-300 px-3 py-1 text-sm text-zinc-700 transition hover:bg-zinc-100"
+                className="rounded-button border border-line-input px-3 py-1 text-sm text-secondary transition hover:bg-surface-hover"
               >
                 {t('inbox.start')}
               </button>
@@ -365,7 +365,7 @@ export function ConversationInbox({ viewerId }: { viewerId: string | null }) {
               <button
                 type="button"
                 onClick={goNext}
-                className="rounded border border-zinc-300 px-3 py-1 text-sm text-zinc-700 transition hover:bg-zinc-100"
+                className="rounded-button border border-line-input px-3 py-1 text-sm text-secondary transition hover:bg-surface-hover"
               >
                 {t('inbox.next')}
               </button>

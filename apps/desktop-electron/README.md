@@ -148,6 +148,17 @@ either of these routes, with no code change required:
    Expect the SmartScreen first-run warning until a signing
    certificate exists (purchase not authorized).
 
+   For the staging flavor specifically,
+   `pnpm dist:win:staging:installer` (in this package) runs
+   `scripts/dist-win-staging-installer.mjs`, the NSIS counterpart of
+   the staging portable script: same staging config and commit-stamped
+   build identity, producing `TuGPT-Setup-Staging-0.2.0-win-x64.exe`.
+   It checks for the generated `assets/icon.png` first and names the
+   remediation (`python3 scripts/make-icon.py`) when it is missing.
+   Both installer commands are prepared and script-checked; neither
+   has been run yet, because both routes above are where they must
+   execute.
+
 ### macOS preparation
 
 The builder config now declares dmg and zip targets for both `x64`

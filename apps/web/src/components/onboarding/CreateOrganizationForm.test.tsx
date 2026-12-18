@@ -51,7 +51,10 @@ describe('CreateOrganizationForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create organization' }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/workspace'));
     expect(fetcher.mock.calls[0][0]).toBe('/api/v1/organizations');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ name: 'Acme Corp', slug: 'acme-corp' });
+    const sent = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(sent.name).toBe('Acme Corp');
+    expect(sent.slug).toBe('acme-corp');
+    expect(sent.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     expect(fetcher.mock.calls[0][1].headers).toMatchObject({ 'x-tugpt-csrf': '1' });
     expect(fetcher.mock.calls[1][0]).toBe('/api/v1/organizations/active');
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ organizationId: 'org-9' });
@@ -111,5 +114,52 @@ describe('CreateOrganizationForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear organización' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/No se pudo crear la organización/);
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('reuses the same idempotency key when a submit is retried on the same form', async () => {
+    // First submit fails (e.g. the response was lost); the person edits the
+    // slug and submits again from the SAME form instance. Both requests are
+    // one onboarding attempt and must carry the same key, so the API returns
+    // the organization the attempt created instead of a second one (G-6).
+    fetcher
+      .mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'Failed to create organization' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, organization: { id: 'org-9', name: 'Acme Corp', slug: 'acme-corp-2' } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+    renderForm();
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Acme Corp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create organization' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/could not be created/i);
+    fireEvent.change(screen.getByTestId('onboarding-slug'), { target: { value: 'acme-corp-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create organization' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/workspace'));
+    const creates = fetcher.mock.calls.filter(([url]) => url === '/api/v1/organizations');
+    expect(creates).toHaveLength(2);
+    const firstKey = JSON.parse(creates[0][1].body).idempotencyKey;
+    const secondKey = JSON.parse(creates[1][1].body).idempotencyKey;
+    expect(firstKey).toBeTruthy();
+    expect(secondKey).toBe(firstKey);
+  });
+
+  it('mints a fresh idempotency key for a new form instance, so a deliberate second organization stays possible', async () => {
+    const keys: string[] = [];
+    fetcher.mockImplementation(async (url: string, init?: { body?: string }) => {
+      if (url === '/api/v1/organizations') {
+        keys.push(JSON.parse(init?.body ?? '{}').idempotencyKey);
+        return { ok: true, json: async () => ({ success: true, organization: { id: 'org-9', name: 'Acme Corp', slug: 'acme-corp' } }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    const first = renderForm();
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Acme Corp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create organization' }));
+    await waitFor(() => expect(keys).toHaveLength(1));
+    first.unmount();
+    renderForm();
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Acme Corp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create organization' }));
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBeTruthy();
+    expect(keys[1]).not.toBe(keys[0]);
   });
 });

@@ -5,8 +5,19 @@
  */
 import type { ModelEndpoint } from './models';
 
+/**
+ * One part of a multimodal user message (OpenAI-compatible content parts).
+ * An image part's URL is a data URI built server-side from bytes TuGPT
+ * already holds under the caller's authorization — never a storage URL a
+ * provider would have to fetch (see lib/chat/vision-attachments.ts).
+ */
+export type WireContentPart =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image_url'; readonly image_url: { readonly url: string } };
+
 export type WireMessage =
-  | { readonly role: 'system' | 'user'; readonly content: string }
+  | { readonly role: 'system'; readonly content: string }
+  | { readonly role: 'user'; readonly content: string | readonly WireContentPart[] }
   | { readonly role: 'assistant'; readonly content: string | null; readonly tool_calls?: readonly WireToolCall[] }
   | { readonly role: 'tool'; readonly tool_call_id: string; readonly content: string };
 

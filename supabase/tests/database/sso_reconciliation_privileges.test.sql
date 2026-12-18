@@ -62,6 +62,11 @@ SELECT is(has_function_privilege('authenticated','sso.cleanup_expired()','EXECUT
 SELECT is(has_function_privilege('service_role','sso.cleanup_expired()','EXECUTE'),false,'service_role: sso.cleanup_expired() effective execute');
 SELECT is(has_function_privilege('sso_control','sso.cleanup_expired()','EXECUTE'),false,'sso_control: sso.cleanup_expired() effective execute');
 SELECT is((SELECT pg_get_userbyid(proowner)::text FROM pg_proc WHERE oid='sso.cleanup_expired()'::regprocedure),'postgres','reviewed definer owner: sso.cleanup_expired()');
+SELECT is(has_function_privilege('anon','sso.ensure_self_binding(uuid,text)','EXECUTE'),false,'anon: sso.ensure_self_binding(uuid,text) effective execute');
+SELECT is(has_function_privilege('authenticated','sso.ensure_self_binding(uuid,text)','EXECUTE'),false,'authenticated: sso.ensure_self_binding(uuid,text) effective execute');
+SELECT is(has_function_privilege('service_role','sso.ensure_self_binding(uuid,text)','EXECUTE'),false,'service_role: sso.ensure_self_binding(uuid,text) effective execute');
+SELECT is(has_function_privilege('sso_control','sso.ensure_self_binding(uuid,text)','EXECUTE'),true,'sso_control: sso.ensure_self_binding(uuid,text) effective execute');
+SELECT is((SELECT pg_get_userbyid(proowner)::text FROM pg_proc WHERE oid='sso.ensure_self_binding(uuid,text)'::regprocedure),'postgres','reviewed definer owner: sso.ensure_self_binding(uuid,text)');
 SELECT ok((SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='sso.identity_bindings'::regclass),'forced RLS: identity_bindings');
 SELECT ok(NOT has_table_privilege('anon','sso.identity_bindings','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: anon identity_bindings');
 SELECT ok(NOT has_table_privilege('authenticated','sso.identity_bindings','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: authenticated identity_bindings');
@@ -92,10 +97,13 @@ SELECT ok(NOT has_table_privilege('sso_control','sso.rate_limits','SELECT,INSERT
 -- desktop_auth_take_pending, desktop_auth_issue_code, desktop_auth_take_code,
 -- desktop_auth_create_session, desktop_auth_cleanup_expired. Census updated
 -- 18 -> 19 by migration 20261129000044 (desktop auth atomic redeem), whose
--- function desktop_auth_redeem_code is reviewed explicitly below. The census
+-- function desktop_auth_redeem_code is reviewed explicitly below. Census
+-- updated 19 -> 20 by migration 20261129000056 (scoped identity
+-- self-binding, G-2), whose function ensure_self_binding is reviewed
+-- explicitly above. The census
 -- is the review registry: any further SSO function must arrive with its own
 -- review block and a census update in the same change.
-SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sso'),19,'no unreviewed SSO overloads');
+SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sso'),20,'no unreviewed SSO overloads');
 SELECT ok((SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='sso.desktop_pending'::regclass),'forced RLS: desktop_pending');
 SELECT ok(NOT has_table_privilege('anon','sso.desktop_pending','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: anon desktop_pending');
 SELECT ok(NOT has_table_privilege('authenticated','sso.desktop_pending','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),'no direct table rights: authenticated desktop_pending');
@@ -177,7 +185,20 @@ CREATE ROLE pgtap_force_rls_probe NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCR
 -- grant does not include it, so SET ROLE to the probe must be opted in
 -- explicitly. (The platform roles used elsewhere in this suite hold
 -- platform-granted memberships that already include SET.)
-GRANT pgtap_force_rls_probe TO postgres WITH SET TRUE;
+-- The WITH SET form is PostgreSQL 16 syntax; on PG 15 and earlier the
+-- membership options do not exist and a plain GRANT inherently confers the
+-- same SET ROLE capability, so the grant is issued in the form the running
+-- server accepts. Both forms produce the identical probe semantics the
+-- assertions below depend on, and neither adds nor removes an assertion.
+DO $probe_grant$
+BEGIN
+  IF current_setting('server_version_num')::integer >= 160000 THEN
+    EXECUTE 'GRANT pgtap_force_rls_probe TO postgres WITH SET TRUE';
+  ELSE
+    EXECUTE 'GRANT pgtap_force_rls_probe TO postgres';
+  END IF;
+END
+$probe_grant$;
 -- Mirror the platform roles (anon et al. hold USAGE on extensions there):
 -- pgTAP must stay resolvable while the probe is impersonated, or every
 -- assertion below errors instead of testing. This grants nothing in the

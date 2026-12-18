@@ -89,7 +89,7 @@ export function MediaJobForm() {
 
       const res = await fetch('/api/v1/media/jobs', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-tugpt-csrf': '1' },
         body: JSON.stringify(payload),
       });
 
@@ -110,7 +110,7 @@ export function MediaJobForm() {
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8">
-      <h1 className="mb-6 text-2xl font-bold text-zinc-900">{t('media.form.title')}</h1>
+      <h1 className="font-display mb-6 text-2xl font-bold text-ink">{t('media.form.title')}</h1>
 
       {/* noValidate: the min/max/step attributes are hints, not the validation.
           Native constraint validation would block submission with the
@@ -120,7 +120,7 @@ export function MediaJobForm() {
       <form onSubmit={submit} noValidate className="space-y-6">
         {/* Kind toggle */}
         <div>
-          <span className="mb-2 block text-sm font-medium text-zinc-700">
+          <span className="mb-2 block text-sm font-medium text-secondary">
             {t('media.form.kindLabel')}
           </span>
           <div className="flex gap-2">
@@ -130,10 +130,10 @@ export function MediaJobForm() {
                 type="button"
                 onClick={() => setKind(k)}
                 aria-pressed={kind === k}
-                className={`rounded px-4 py-2 text-sm font-medium ${
+                className={`rounded-button px-4 py-2 text-sm font-medium ${
                   kind === k
-                    ? 'bg-zinc-800 text-white'
-                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    ? 'bg-ink text-on-dark'
+                    : 'bg-surface-tint text-secondary hover:bg-line-card'
                 }`}
               >
                 {t(`media.kind.${k}`)}
@@ -144,7 +144,7 @@ export function MediaJobForm() {
 
         {/* Prompt */}
         <div>
-          <label htmlFor="media-prompt" className="mb-2 block text-sm font-medium text-zinc-700">
+          <label htmlFor="media-prompt" className="mb-2 block text-sm font-medium text-secondary">
             {t('media.form.promptLabel')}
           </label>
           <textarea
@@ -154,9 +154,9 @@ export function MediaJobForm() {
             rows={4}
             maxLength={PROMPT_MAX_LENGTH + 50}
             placeholder={t('media.form.promptPlaceholder')}
-            className="w-full rounded-lg border border-zinc-300 p-3 text-sm focus:border-zinc-500 focus:outline-none"
+            className="w-full rounded-input border border-line-input p-3 text-sm focus-visible:border-ink focus-visible:outline-3 focus-visible:outline-signal focus-visible:outline-offset-1"
           />
-          <p className="mt-1 text-right text-xs text-zinc-400">
+          <p className="mt-1 text-right text-xs text-faint">
             {t('media.form.promptCounter', { count: promptCount, max: PROMPT_MAX_LENGTH })}
           </p>
         </div>
@@ -165,7 +165,7 @@ export function MediaJobForm() {
         <div>
           <label
             htmlFor="media-negative-prompt"
-            className="mb-2 block text-sm font-medium text-zinc-700"
+            className="mb-2 block text-sm font-medium text-secondary"
           >
             {t('media.form.negativePromptLabel')}
           </label>
@@ -175,21 +175,21 @@ export function MediaJobForm() {
             onChange={(e) => setNegativePrompt(e.target.value)}
             rows={2}
             placeholder={t('media.form.negativePromptPlaceholder')}
-            className="w-full rounded-lg border border-zinc-300 p-3 text-sm focus:border-zinc-500 focus:outline-none"
+            className="w-full rounded-input border border-line-input p-3 text-sm focus-visible:border-ink focus-visible:outline-3 focus-visible:outline-signal focus-visible:outline-offset-1"
           />
         </div>
 
         {/* Image params */}
         {kind === 'image' && (
           <div>
-            <label htmlFor="media-image-size" className="mb-2 block text-sm font-medium text-zinc-700">
+            <label htmlFor="media-image-size" className="mb-2 block text-sm font-medium text-secondary">
               {t('media.form.imageSizeLabel')}
             </label>
             <select
               id="media-image-size"
               value={imageSize}
               onChange={(e) => setImageSize(e.target.value)}
-              className="rounded-lg border border-zinc-300 p-2 text-sm focus:border-zinc-500 focus:outline-none"
+              className="rounded-input border border-line-input p-2 text-sm focus-visible:border-ink focus-visible:outline-3 focus-visible:outline-signal focus-visible:outline-offset-1"
             >
               {IMAGE_SIZES.map(({ width, height }) => (
                 <option key={`${width}x${height}`} value={`${width}x${height}`}>
@@ -204,7 +204,7 @@ export function MediaJobForm() {
         {kind === 'video' && (
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="media-frames" className="mb-2 block text-sm font-medium text-zinc-700">
+              <label htmlFor="media-frames" className="mb-2 block text-sm font-medium text-secondary">
                 {t('media.form.framesLabel')}
               </label>
               <input
@@ -215,12 +215,12 @@ export function MediaJobForm() {
                 step={4}
                 value={frames}
                 onChange={(e) => setFrames(e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 p-2 text-sm focus:border-zinc-500 focus:outline-none"
+                className="w-full rounded-input border border-line-input p-2 text-sm focus-visible:border-ink focus-visible:outline-3 focus-visible:outline-signal focus-visible:outline-offset-1"
               />
-              <p className="mt-1 text-xs text-zinc-400">{t('media.form.framesHint')}</p>
+              <p className="mt-1 text-xs text-faint">{t('media.form.framesHint')}</p>
             </div>
             <div>
-              <label htmlFor="media-fps" className="mb-2 block text-sm font-medium text-zinc-700">
+              <label htmlFor="media-fps" className="mb-2 block text-sm font-medium text-secondary">
                 {t('media.form.fpsLabel')}
               </label>
               <input
@@ -230,25 +230,25 @@ export function MediaJobForm() {
                 max={30}
                 value={fps}
                 onChange={(e) => setFps(e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 p-2 text-sm focus:border-zinc-500 focus:outline-none"
+                className="w-full rounded-input border border-line-input p-2 text-sm focus-visible:border-ink focus-visible:outline-3 focus-visible:outline-signal focus-visible:outline-offset-1"
               />
-              <p className="mt-1 text-xs text-zinc-400">{t('media.form.fpsHint')}</p>
+              <p className="mt-1 text-xs text-faint">{t('media.form.fpsHint')}</p>
             </div>
           </div>
         )}
 
-        {fieldError && <p className="text-sm text-red-600">{fieldError}</p>}
-        {apiError && <p className="text-sm text-red-600">{apiError}</p>}
+        {fieldError && <p className="text-sm text-danger">{fieldError}</p>}
+        {apiError && <p className="text-sm text-danger">{apiError}</p>}
 
         <div className="flex items-center gap-4">
           <button
             type="submit"
             disabled={submitting}
-            className="rounded bg-zinc-800 px-6 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50"
+            className="rounded-button bg-ink px-6 py-2 text-sm font-medium text-on-dark hover:bg-ink-soft disabled:opacity-50"
           >
             {submitting ? t('media.form.submitting') : t('media.form.submit')}
           </button>
-          <Link href="/dashboard/media" className="text-sm text-zinc-600 hover:text-zinc-800">
+          <Link href="/dashboard/media" className="text-sm text-secondary hover:text-ink">
             {t('media.form.backToList')}
           </Link>
         </div>

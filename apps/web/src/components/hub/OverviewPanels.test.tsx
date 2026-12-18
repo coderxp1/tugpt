@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, within } from '@testing-library/react';
 import { createTranslator } from '@/i18n';
 import type { OverviewData } from '@/lib/hub/overview-summary';
 import { OverviewPanelsView } from './OverviewPanels';
@@ -12,6 +12,10 @@ const en = createTranslator('en');
 const panel = (name: string) => document.querySelector(`[data-panel="${name}"]`) as HTMLElement;
 
 const POPULATED: OverviewData = {
+  recentConversations: [
+    { id: 'c1', contact_display: '+593 ••• ••• 123', status: 'needs_human', activity_at: '2026-12-10T09:30:00Z', awaiting_draft_id: 'd1', assigned_to: null },
+    { id: 'c2', contact_display: '+593 ••• ••• 456', status: 'open', activity_at: '2026-12-09T15:00:00Z', awaiting_draft_id: null, assigned_to: { id: 'u2', display: 'Ben Kraus' } },
+  ],
   org: { name: 'Nordwind Spedition', slug: 'nordwind', locale: 'en', timeZone: 'Europe/Berlin', createdAt: '2026-09-14T10:00:00Z', yourRole: 'owner' },
   integrations: {
     connected: [{ providerKey: 'google', providerName: 'Google', capabilities: 2 }],
@@ -44,6 +48,7 @@ const POPULATED: OverviewData = {
 
 const EMPTY: OverviewData = {
   ...POPULATED,
+  recentConversations: [],
   integrations: { connected: [], connectedCount: 0, connectableCount: 1, providerCount: 1 },
   agents: { total: 0, names: [] },
   members: { total: 1, roles: [{ role: 'owner', count: 1 }], previewNames: ['Anna Berger'], moreCount: 0 },
@@ -52,7 +57,7 @@ const EMPTY: OverviewData = {
 };
 
 const UNAVAILABLE: OverviewData = {
-  org: null, integrations: null, agents: null, agentsHeld: false, members: null,
+  recentConversations: null, org: null, integrations: null, agents: null, agentsHeld: false, members: null,
   usage: null, usageScope: 'self',
   entitlements: { ready: 0, setup: 0, disabled: 0, review: 0, unknown: 3 },
   plan: null,
@@ -106,19 +111,22 @@ describe('OverviewPanelsView — populated from real reads', () => {
     expect(panel('usage').textContent).not.toMatch(/\$|€|EUR|USD/);
   });
 
-  it('summarizes entitlements from the feature gates and states the plan position honestly', () => {
+  it('states the plan position honestly, without feature-availability counts', () => {
     render(<OverviewPanelsView data={POPULATED} t={en} locale="en" />);
-    const access = within(panel('access'));
-    expect(access.getByText('9')).toBeTruthy();
-    expect(access.getByText('No plan or billing information is available for your organization yet.')).toBeTruthy();
+    const plan = within(panel('plan'));
+    expect(plan.getByText('No plan or billing information is available for your organization yet.')).toBeTruthy();
     // Billing itself is stated as unavailable — no plan names, prices or checkout.
-    expect(access.getByText('Billing is not available yet. There are no charges and no checkout.')).toBeTruthy();
-    expect(panel('access').textContent).not.toMatch(/\$|€|EUR|USD|Subscribe now|Buy now/);
+    expect(plan.getByText('Billing is not available yet. There are no charges and no checkout.')).toBeTruthy();
+    expect(panel('plan').textContent).not.toMatch(/\$|€|EUR|USD|Subscribe now|Buy now/);
+    // The readiness inventory (ready / needs setup / switched off counts) is not on the overview.
+    expect(document.querySelector('[data-panel="access"]')).toBeNull();
+    expect(plan.queryByText('Available')).toBeNull();
+    expect(plan.queryByText('Need setup')).toBeNull();
   });
 
   it('renders the resolved plan entitlements when a plan is assigned', () => {
     render(<OverviewPanelsView data={PLAN_ASSIGNED} t={en} locale="en" />);
-    const access = within(panel('access'));
+    const access = within(panel('plan'));
     expect(access.getByText('Team seats')).toBeTruthy();
     expect(access.getByText('4 / 5')).toBeTruthy();
     expect(access.getByText('2 / Unlimited')).toBeTruthy();
@@ -128,15 +136,28 @@ describe('OverviewPanelsView — populated from real reads', () => {
 
   it('says the plan details could not be loaded when the read failed', () => {
     render(<OverviewPanelsView data={UNAVAILABLE} t={en} locale="en" />);
-    expect(within(panel('access')).getByText('The plan details could not be loaded.')).toBeTruthy();
+    expect(within(panel('plan')).getByText('The plan details could not be loaded.')).toBeTruthy();
   });
 
-  it('links security & administration to real settings surfaces', () => {
+  it('offers quick actions that link to real surfaces', () => {
     render(<OverviewPanelsView data={POPULATED} t={en} locale="en" />);
-    const hrefs = within(panel('admin')).getAllByRole('link').map((a) => a.getAttribute('href'));
+    const hrefs = within(panel('actions')).getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('/workspace');
+    expect(hrefs).toContain('/dashboard/inbox');
+    expect(hrefs).toContain('/dashboard/drafts');
     expect(hrefs).toContain('/dashboard/settings');
     expect(hrefs).toContain('/dashboard/connect');
     expect(hrefs).toContain('/dashboard/analytics');
+  });
+
+  it('shows recent conversations from the inbox read, masked, with their real state', () => {
+    render(<OverviewPanelsView data={POPULATED} t={en} locale="en" />);
+    const conv = within(panel('conversations'));
+    expect(conv.getByText('+593 ••• ••• 123')).toBeTruthy();
+    expect(conv.getByText('Needs a person')).toBeTruthy();
+    expect(conv.getByText('Draft awaiting review')).toBeTruthy();
+    expect(conv.getByText('Assigned to Ben Kraus')).toBeTruthy();
+    expect(conv.getAllByRole('link', { name: /Open the inbox/ })[0]!.getAttribute('href')).toBe('/dashboard/inbox');
   });
 });
 
@@ -145,6 +166,7 @@ describe('OverviewPanelsView — honest empty states', () => {
     render(<OverviewPanelsView data={EMPTY} t={en} locale="en" />);
     expect(within(panel('integrations')).getByText(/No integrations are connected yet/)).toBeTruthy();
     expect(within(panel('agents')).getByText(/No custom agents yet/)).toBeTruthy();
+    expect(within(panel('conversations')).getByText(/No conversations yet/)).toBeTruthy();
     expect(within(panel('usage')).getByText('No usage was recorded in the last 30 days.')).toBeTruthy();
     // A real zero is not dressed up as figures.
     expect(panel('usage').textContent).not.toContain('Requests');
@@ -164,7 +186,8 @@ describe('OverviewPanelsView — failed reads say so', () => {
     expect(within(panel('agents')).getByText(/could not be loaded/)).toBeTruthy();
     expect(within(panel('team')).getByText(/could not be loaded/)).toBeTruthy();
     expect(within(panel('usage')).getByText(/could not be loaded/)).toBeTruthy();
-    for (const name of ['org', 'integrations', 'agents', 'team', 'usage']) {
+    expect(within(panel('conversations')).getByText(/could not be loaded/)).toBeTruthy();
+    for (const name of ['conversations', 'org', 'integrations', 'agents', 'team', 'usage']) {
       expect(panel(name).querySelectorAll('[role="alert"]').length, name).toBe(1);
     }
   });

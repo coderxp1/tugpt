@@ -12,6 +12,7 @@ import { installDownloadHandler } from "./downloads";
 import { installApplicationMenu } from "./menu";
 import { APP_ID, APP_NAME, buildAboutMetadata } from "../shared/branding";
 import { decideNavigation } from "../shared/navigation";
+import { retryDelayMs } from "../shared/loadRecovery";
 import { isPermissionAllowed } from "../shared/permissions";
 import { DESKTOP_PROTOCOL, findDeepLink } from "../shared/auth";
 
@@ -186,23 +187,49 @@ function createWindow(config: DesktopConfig): BrowserWindow {
 
   attachNavigationGuard(win, config);
 
+  // Load recovery (policy in shared/loadRecovery.ts): consecutive
+  // failures drive an exponential-backoff retry, and the fallback page
+  // is told the error code and attempt count so it can show the state
+  // that matches the failure. The failure count — and any pending
+  // retry — resets only when a navigation actually COMMITS
+  // (did-navigate to a non-file URL). did-finish-load cannot be used
+  // for this: Chromium fires it for the failed load's error page (with
+  // the failed URL current) and for the fallback page itself, so
+  // resetting there cancels the very retry the fallback is announcing.
+  // That was the pre-existing behaviour's defect — its fixed 5-second
+  // retry was cleared by the error page's did-finish-load moments
+  // after being scheduled, so automatic recovery never fired and the
+  // user was left on a static page (verified by event tracing and by
+  // a runtime probe against the built shell).
+  let consecutiveLoadFailures = 0;
   let retryTimer: NodeJS.Timeout | null = null;
-  win.webContents.on("did-fail-load", (_event, errorCode, _desc, validatedURL, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3 /* ERR_ABORTED */) return;
-    if (validatedURL.startsWith("file:")) return;
-    void win.loadFile(FALLBACK_PAGE, {
-      query: { target: config.appUrl, error: String(errorCode) },
-    });
-    // Bounded auto-retry: the staging web app may still be starting.
-    retryTimer = setTimeout(() => {
-      if (!win.isDestroyed()) void win.loadURL(config.appUrl);
-    }, 5000);
-  });
-  win.webContents.on("did-finish-load", () => {
+  const clearRetryTimer = (): void => {
     if (retryTimer) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+  };
+  win.webContents.on("did-fail-load", (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 /* ERR_ABORTED */) return;
+    if (validatedURL.startsWith("file:")) return;
+    consecutiveLoadFailures += 1;
+    const attempt = consecutiveLoadFailures;
+    void win.loadFile(FALLBACK_PAGE, {
+      query: { target: config.appUrl, error: String(errorCode), attempt: String(attempt) },
+    });
+    clearRetryTimer();
+    const delay = retryDelayMs(attempt);
+    if (delay !== null) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (!win.isDestroyed()) void win.loadURL(config.appUrl);
+      }, delay);
+    }
+  });
+  win.webContents.on("did-navigate", (_event, url) => {
+    if (url.startsWith("file:")) return;
+    consecutiveLoadFailures = 0;
+    clearRetryTimer();
   });
 
   void win.loadURL(config.appUrl);

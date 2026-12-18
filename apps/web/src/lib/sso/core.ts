@@ -15,6 +15,26 @@ export function canonicalConfig(env:Readonly<Record<string,string|undefined>>=pr
  if(env.TUGPT_AUTH_ENVIRONMENT!=='nonproduction'||!ref||!/^[a-z]{20}$/.test(ref)||ref==='rbiumegrwtavmljxbknp'||canonical!==`https://${ref}.supabase.co`)throw new SsoError(503,'configuration_unavailable');
  return {canonical,issuer:canonical+'/auth/v1'};
 }
+/**
+ * Scoped identity self-binding (G-2, ChatGPT reply #16 rulings 2-3;
+ * development/staging verification only). In the non-production
+ * derivative, a first successful handoff creates the caller's identity
+ * binding from the verified identity (see sso.ensure_self_binding,
+ * migration 20261129000056). The gate is the exact environment signal
+ * canonicalConfig enforces: this returns the configured canonical
+ * issuer when, and only when, the deployment is the non-production
+ * derivative (nonproduction flag + a non-production project ref + the
+ * exact canonical URL for that ref). Under production configuration --
+ * production flag, the production ref, or any missing/mismatched value
+ * -- it returns null and the handoff performs no self-binding, leaving
+ * the manual operator binding policy byte-for-byte in force. The
+ * issuer is derived here from server configuration, never from the
+ * presented token or any request input; verifyCanonical has already
+ * bound the token to this issuer before this value is used.
+ */
+export function selfBindingIssuer(env:Readonly<Record<string,string|undefined>>=process.env):string|null {
+ try{return canonicalConfig(env).issuer;}catch{return null;}
+}
 let remote:{issuer:string;keys:JWTVerifyGetKey}|undefined;
 function canonicalKeys(issuer:string):JWTVerifyGetKey {
  if(!remote||remote.issuer!==issuer)remote={issuer,keys:createRemoteJWKSet(new URL(issuer+'/.well-known/jwks.json'),{timeoutDuration:4000,cooldownDuration:5000,cacheMaxAge:300000})};
@@ -66,6 +86,24 @@ export async function loadSession(header:string|null):Promise<AppSession|null>{
  if(!row||Date.parse(row.expires_at)<=Date.now()||!UUID.test(row.subject)||!UUID.test(row.auth_session))return null;
  return {...row,hash};
 }
-export function origins(){return {site:'https://tugpt.pro',dashboard:'https://dashboard.tugpt.pro'};}
+/**
+ * The two origins the handoff binds to. Production values are the defaults;
+ * a non-production deployment (staging) overrides them with
+ * TUGPT_SITE_ORIGIN / TUGPT_DASHBOARD_ORIGIN so the same code can serve the
+ * staging hostname, where the site and dashboard share one origin. An
+ * override must be a bare https origin — no path, query, fragment or
+ * credentials — or configuration fails closed, exactly like
+ * canonicalConfig above. Callers compare request Host/Origin against these
+ * values, so a malformed override must never silently weaken the check.
+ */
+export function origins(env:Readonly<Record<string,string|undefined>>=process.env){
+ const site=env.TUGPT_SITE_ORIGIN??'https://tugpt.pro';
+ const dashboard=env.TUGPT_DASHBOARD_ORIGIN??'https://dashboard.tugpt.pro';
+ for(const value of [site,dashboard]){
+  let url:URL;try{url=new URL(value);}catch{throw new SsoError(503,'configuration_unavailable');}
+  if(url.protocol!=='https:'||url.origin!==value||url.username||url.password)throw new SsoError(503,'configuration_unavailable');
+ }
+ return {site,dashboard};
+}
 export const safeHeaders={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 export function cookie(name:string,value:string,age:number){return `${name}=${value}; Path=/; Max-Age=${Math.max(0,Math.floor(age))}; Secure; HttpOnly; SameSite=Lax`;}

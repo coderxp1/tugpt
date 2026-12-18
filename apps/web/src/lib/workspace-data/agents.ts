@@ -51,15 +51,19 @@ export interface CustomAgent {
   readonly canDelete: boolean;
   readonly version: number;
   readonly tools: readonly AgentTool[];
+  /** Disabled agents stay visible to their managers (so they can be re-enabled) but cannot be selected or run. */
+  readonly disabled: boolean;
 }
 export interface AgentInput {
   name?: string; description?: string | null; instructions?: string; modelKey?: string | null;
   visibility?: FileVisibility; tools?: AgentTool[]; starters?: string[]; collectionIds?: string[];
+  /** Update-only: true disables the agent, false re-enables it. Ignored on create (agents start enabled). */
+  disabled?: boolean;
 }
 
 /** C-1 limits (same numbers as AGENT_LIMITS in Agent 3's client). */
 export const AGENT_LIMITS = { name: 80, description: 280, instructions: 8000, starters: 4, starter: 200, collections: 10 } as const;
-export const AGENT_INPUT_FIELDS = ['name', 'description', 'instructions', 'modelKey', 'capabilityId', 'starters', 'collectionIds', 'visibility', 'tools'] as const;
+export const AGENT_INPUT_FIELDS = ['name', 'description', 'instructions', 'modelKey', 'capabilityId', 'starters', 'collectionIds', 'visibility', 'tools', 'disabled'] as const;
 /**
  * Read-only response fields. The builder edits a copy of the agent it got and
  * sends the whole object back, so PATCH accepts these and ignores them (id
@@ -69,7 +73,7 @@ export const AGENT_ECHO_FIELDS = ['id', 'ownedByMe', 'canEdit', 'canDelete', 've
 export const AGENT_PATCH_FIELDS: readonly string[] = [...AGENT_INPUT_FIELDS, ...AGENT_ECHO_FIELDS];
 const KEY = /^[a-z0-9][a-z0-9._:-]{0,79}$/;
 /** No `instructions`: authenticated has no column SELECT on it (20261120200001, F-1). Editors get it via editorInstructions. */
-const AGENT_COLS = 'id,owner_user_id,name,description,model_key,visibility,tools,conversation_starters,version,created_at,updated_at';
+const AGENT_COLS = 'id,owner_user_id,name,description,model_key,visibility,tools,conversation_starters,version,created_at,updated_at,disabled_at';
 const bad = (code: 'INVALID_REQUEST' | 'INVALID_MODEL' | 'INVALID_COLLECTION' | 'LIMIT_EXCEEDED' = 'INVALID_REQUEST') => new WorkspaceError(400, code);
 
 /** C-1 / agents_update USING: only a known non-viewer owner may mutate. */
@@ -104,6 +108,7 @@ export function toAgent(row: unknown, userId: string, role: string, collectionId
     modelKey: publicCapabilityId(optStr(r.model_key)), capabilityId: publicCapabilityId(optStr(r.model_key)), starters: Array.isArray(r.conversation_starters) ? r.conversation_starters.map(str) : [],
     collectionIds: [...collectionIds], visibility, ownedByMe: owner === userId, createdAt: str(r.created_at), updatedAt: str(r.updated_at),
     canEdit, canDelete: canDeleteAgent(owner, visibility, userId, role), version: num(r.version), tools: toTools(r.tools),
+    disabled: r.disabled_at !== null && r.disabled_at !== undefined,
   };
 }
 
@@ -169,6 +174,10 @@ export function parseAgentInput(body: Record<string, unknown>, mode: 'create' | 
     out.visibility = body.visibility;
   }
   if ('tools' in body) out.tools = parseTools(body.tools);
+  if ('disabled' in body) {
+    if (typeof body.disabled !== 'boolean') throw bad();
+    out.disabled = body.disabled;
+  }
   if ('starters' in body) out.starters = parseStarters(body.starters);
   if ('collectionIds' in body) out.collectionIds = parseCollectionIds(body.collectionIds);
   if (mode === 'update' && Object.keys(out).length === 0) throw bad();
@@ -197,6 +206,7 @@ function toValues(input: AgentInput): Record<string, unknown> {
   if (input.modelKey !== undefined) v.model_key = input.modelKey;
   if (input.visibility !== undefined) v.visibility = input.visibility;
   if (input.tools !== undefined) v.tools = input.tools;
+  if (input.disabled !== undefined) v.disabled = input.disabled;
   if (input.starters !== undefined) v.conversation_starters = input.starters;
   return v;
 }
@@ -278,7 +288,10 @@ export async function getAgent(db: WorkspaceDb, tenant: TenantContext, userId: s
 
 /** Members create private agents; organization agents need owner/admin (RLS: 403 FORBIDDEN). */
 export async function createAgent(db: WorkspaceDb, tenant: TenantContext, userId: string, input: AgentInput): Promise<CustomAgent> {
-  const stored = { ...input, modelKey: resolveModel(input.modelKey, null) };
+  // Agents always start enabled; `disabled` is an update-only field.
+  const rest: AgentInput = { ...input };
+  delete rest.disabled;
+  const stored = { ...rest, modelKey: resolveModel(input.modelKey, null) };
   return getAgent(db, tenant, userId, await save(db, tenant.organizationId, null, stored));
 }
 
@@ -356,12 +369,18 @@ export async function unlinkAgentCollection(db: WorkspaceDb, tenant: TenantConte
 }
 
 // ---------------------------------------------------------------- run support
-export interface AgentForThread { id: string; name: string; modelKey: string | null; tools: AgentTool[]; version: number }
+export interface AgentForThread { id: string; name: string; modelKey: string | null; tools: AgentTool[]; version: number; disabled: boolean }
 
-/** Readable agent (caller's RLS) without instructions: enough to start a thread. 404 when unreadable. */
+/**
+ * Readable agent (caller's RLS) without instructions: enough to start a thread. 404 when unreadable.
+ * A disabled agent is refused with the same 404: it cannot be selected, and the refusal must not
+ * distinguish "disabled" from "not yours" (the database enforces the same rule via can_run_agent
+ * in the chat_threads insert policy and in custom_agent_run_instructions).
+ */
 export async function loadAgentForThread(db: WorkspaceDb, organizationId: string, id: string): Promise<AgentForThread> {
   const r = await readAgentRow(db, organizationId, id);
-  return { id: str(r.id), name: str(r.name), modelKey: optStr(r.model_key), tools: toTools(r.tools), version: num(r.version) };
+  if (r.disabled_at !== null && r.disabled_at !== undefined) throw new WorkspaceError(404, 'NOT_FOUND');
+  return { id: str(r.id), name: str(r.name), modelKey: optStr(r.model_key), tools: toTools(r.tools), version: num(r.version), disabled: false };
 }
 
 /**

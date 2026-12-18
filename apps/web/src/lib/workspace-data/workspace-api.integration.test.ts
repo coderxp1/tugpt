@@ -1157,6 +1157,32 @@ describe.skipIf(!URL_ || !SECRET_FILE)('workspace API against real PostgREST + R
         expect(o[2].citations.map((c: { collectionId: string }) => c.collectionId)).toEqual([ownerOnlyCol]);
       });
 
+      it('a disabled agent cannot be selected or run by anyone until it is re-enabled', async () => {
+        as(U.ownerA);
+        const off = await call('agent', 'PATCH', { params: { agentId: orgAgent }, body: { disabled: true } });
+        expect(off.status).toBe(200);
+        expect(off.json.agent).toMatchObject({ disabled: true });
+        // It stays readable for management, flagged disabled.
+        expect((await call('agent', 'GET', { params: { agentId: orgAgent } })).json.agent).toMatchObject({ disabled: true });
+        // Selection (thread creation bound to the agent) refuses it for member and owner alike.
+        as(U.memberA);
+        expect((await call('threads', 'POST', { body: { modelKey: 'tugpt-scout', agentId: orgAgent } })).status).toBe(404);
+        as(U.ownerA);
+        expect((await call('threads', 'POST', { body: { modelKey: 'tugpt-scout', agentId: orgAgent } })).status).toBe(404);
+        // Execution refuses it with the same refusal as an unreadable agent, for everyone.
+        expect((await run(orgAgent, { content: 'hi' })).status).toBe(404);
+        as(U.memberA);
+        expect((await run(orgAgent, { content: 'hi' })).status).toBe(404);
+        // Re-enabling restores the run.
+        as(U.ownerA);
+        const on = await call('agent', 'PATCH', { params: { agentId: orgAgent }, body: { disabled: false } });
+        expect(on.json.agent).toMatchObject({ disabled: false });
+        as(U.memberA);
+        const back = await run(orgAgent, { content: 'policies again' });
+        expect(back.status).toBe(200);
+        expect(events(back.text).at(-1)!.type).toBe('done');
+      });
+
       describe('Q-9 saved threads: agent identity and citations survive a reload', () => {
         const CITATION_KEYS = ['collectionId', 'documentId', 'fileId', 'n', 'ordinal', 'snippet', 'title'];
         const getThread = (threadId: string) => call('thread', 'GET', { params: { threadId } });

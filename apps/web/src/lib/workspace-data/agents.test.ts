@@ -67,7 +67,7 @@ describe('agent input parsing (C-1)', () => {
   it('accepts the whole agent echoed back by the builder on PATCH, but not on create, and the id must match', () => {
     const echoed = { ...toAgent(row(ME, 'private'), ME, 'agent', [COL]), name: 'Renamed' };
     expect(parseAgentInput(echoed as unknown as Record<string, unknown>, 'update', AID)).toEqual({
-      name: 'Renamed', description: null, instructions: 'secret sauce', modelKey: null, visibility: 'private', tools: [], starters: ['Hi'], collectionIds: [COL],
+      name: 'Renamed', description: null, instructions: 'secret sauce', modelKey: null, visibility: 'private', tools: [], starters: ['Hi'], collectionIds: [COL], disabled: false,
     });
     expect(code(() => parseAgentInput({ ...echoed, id: 'b0000000-0000-4000-8000-000000000999' } as unknown as Record<string, unknown>, 'update', AID))).toBe('400:INVALID_REQUEST');
     expect(code(() => parseAgentInput({ name: 'a', instructions: 'x', ownedByMe: true }, 'create'))).toBe('400:INVALID_REQUEST');

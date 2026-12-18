@@ -119,7 +119,11 @@ describe('PPTX extraction (Q-13)', () => {
 });
 
 describe('PDF extraction (pdf.js)', () => {
-  it('extracts text from a real multi-page PDF', async () => {
+  // 30 s timeout, set from measurement (app-battery follow-up, 2026-12-17):
+  // real pdfjs parsing costs ~0.7 s solo, timed out at vitest's 5 s default
+  // when the package suites ran in parallel on the shared-CPU sandbox, and
+  // measured 12.4 s under deliberate CPU saturation. Assertions unchanged.
+  it('extracts text from a real multi-page PDF', { timeout: 30_000 }, async () => {
     const pdf = makePdf([['Quarterly report (draft)', 'Revenue grew in EMEA'], ['Second page: action items']]);
     const r = await extractDocument(pdf, 'application/pdf', { pdf: pdfExtractor });
     expect(r.kind).toBe('text');

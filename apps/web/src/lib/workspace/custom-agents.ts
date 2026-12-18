@@ -1,8 +1,9 @@
 /**
  * Custom agents: the typed client for contract C-1 (docs/workspace/api-contracts.md).
  *
- * The builder uses the C-1 field names (starters and inline collectionIds). Its UI
- * write gate remains disabled until the real API and execution flow are verified.
+ * The builder uses the C-1 field names (starters, inline collectionIds and
+ * tools). The server validates again and RLS decides who may write; the UI
+ * gate (lib/workspace/agents.ts) is only an operator kill switch.
  * JSON errors are `{ error: CODE }`; same-origin cookies and `x-tugpt-csrf: 1`
  * protect mutations. Never serialize response-only fields back to the server.
  */
@@ -12,13 +13,14 @@ export type AgentVisibility = 'private' | 'organization';
 
 /** Exact backend response type; do not maintain a competing resource shape. */
 export type { CustomAgent } from '@/lib/workspace-data/contracts';
-import type { CustomAgent } from '@/lib/workspace-data/contracts';
+import type { CustomAgent, AgentTool } from '@/lib/workspace-data/contracts';
 
-export type AgentInput = Pick<CustomAgent, 'name' | 'description' | 'instructions' | 'modelKey' | 'starters' | 'collectionIds' | 'visibility'>;
+export type AgentInput = Pick<CustomAgent, 'name' | 'description' | 'instructions' | 'modelKey' | 'starters' | 'collectionIds' | 'visibility'> & { tools: AgentTool[]; /** Update-only: disable or re-enable the agent. Create ignores it (agents start enabled). */ disabled?: boolean };
+export type { AgentTool };
 
 export const AGENT_LIMITS = { name: 80, description: 280, instructions: 8000, starters: 4, starter: 200, collections: 10 } as const;
 
-const INPUT_FIELDS = ['name', 'description', 'instructions', 'modelKey', 'starters', 'collectionIds', 'visibility'] as const;
+const INPUT_FIELDS = ['name', 'description', 'instructions', 'modelKey', 'starters', 'collectionIds', 'visibility', 'tools', 'disabled'] as const;
 
 /** Whitelist at the transport boundary too; TypeScript does not strip runtime properties. */
 function agentPatch(input: Partial<AgentInput>): Partial<AgentInput> {
@@ -80,8 +82,16 @@ export function validateAgent(input: AgentInput): 'name' | 'instructions' | 'sta
   return null;
 }
 
-/** Trims and drops empty starters; what is actually sent. */
+/** Trims and drops empty starters; what is actually sent. Tools are deduped by (capability, provider) and capped at the server's limit. */
 export function cleanAgent(input: AgentInput): AgentInput {
+  const seen = new Set<string>();
+  const tools = (input.tools ?? []).filter((t) => {
+    if (!t || typeof t.capability !== 'string' || typeof t.provider !== 'string') return false;
+    const k = `${t.capability}\u0000${t.provider}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).slice(0, 50).map((t) => ({ capability: t.capability, provider: t.provider }));
   return {
     name: input.name.trim(),
     description: input.description?.trim() ? input.description.trim() : null,
@@ -90,5 +100,6 @@ export function cleanAgent(input: AgentInput): AgentInput {
     visibility: input.visibility,
     starters: input.starters.map((x) => x.trim()).filter(Boolean).slice(0, AGENT_LIMITS.starters),
     collectionIds: [...new Set(input.collectionIds)].slice(0, AGENT_LIMITS.collections),
+    tools,
   };
 }

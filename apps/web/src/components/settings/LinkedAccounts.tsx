@@ -97,43 +97,43 @@ export function LinkedAccounts({
 
   return (
     <section className="mx-auto max-w-3xl px-4 py-6">
-      <h1 className="text-xl font-bold text-zinc-900">{t('accounts.title')}</h1>
-      <p className="mt-1 text-sm text-zinc-600">{t('accounts.subtitle')}</p>
+      <h1 className="font-display text-xl font-bold text-ink">{t('accounts.title')}</h1>
+      <p className="mt-1 text-sm text-secondary">{t('accounts.subtitle')}</p>
 
-      <dl className="mt-6 rounded-lg border border-zinc-200 bg-white p-4">
-        <dt className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+      <dl className="mt-6 rounded-card border border-line-card bg-surface p-4">
+        <dt className="text-xs font-medium uppercase tracking-wide text-muted">
           {t('accounts.canonicalId')}
         </dt>
-        <dd className="mt-1 break-all font-mono text-sm text-zinc-800">{canonicalUserId}</dd>
+        <dd className="mt-1 break-all font-mono text-sm text-ink">{canonicalUserId}</dd>
         {email ? (
-          <dd className="mt-1 text-sm text-zinc-600">{email}</dd>
+          <dd className="mt-1 text-sm text-secondary">{email}</dd>
         ) : null}
-        <p className="mt-2 text-xs text-zinc-500">{t('accounts.canonicalHint')}</p>
+        <p className="mt-2 text-xs text-muted">{t('accounts.canonicalHint')}</p>
       </dl>
 
-      <h2 className="mt-8 text-base font-semibold text-zinc-900">
+      <h2 className="font-display mt-8 text-base font-semibold text-ink">
         {t('accounts.linkedHeading')}
       </h2>
 
       {identities.length === 0 ? (
-        <p className="mt-2 text-sm text-zinc-600">{t('accounts.noneLinked')}</p>
+        <p className="mt-2 text-sm text-secondary">{t('accounts.noneLinked')}</p>
       ) : (
-        <ul className="mt-3 divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-white">
+        <ul className="mt-3 divide-y divide-line rounded-card border border-line-card bg-surface">
           {identities.map((identity) => (
             <li key={identity.id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3">
               <div className="min-w-0">
-                <p className="text-sm font-medium text-zinc-900">
+                <p className="text-sm font-medium text-ink">
                   {t(identity.labelKey)}
-                  <span className="ml-2 rounded bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                  <span className="ml-2 rounded-chip bg-success-wash px-2 py-0.5 text-xs font-medium text-success">
                     {t('accounts.linked')}
                   </span>
                 </p>
                 {identity.email ? (
-                  <p className="truncate text-sm text-zinc-600">{identity.email}</p>
+                  <p className="truncate text-sm text-secondary">{identity.email}</p>
                 ) : null}
               </div>
               {identity.lastSignInAt ? (
-                <p className="text-xs text-zinc-500">
+                <p className="text-xs text-muted">
                   {t('accounts.lastSignIn', {
                     at: formatDateTime(identity.lastSignInAt, locale),
                   })}
@@ -145,17 +145,17 @@ export function LinkedAccounts({
       )}
 
       {error ? (
-        <p role="alert" className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <p role="alert" className="mt-4 rounded-card border border-danger-line bg-danger-wash p-3 text-sm text-danger">
           {error}
         </p>
       ) : null}
 
       {missing.length > 0 ? (
         <div className="mt-6">
-          <h2 className="text-base font-semibold text-zinc-900">
+          <h2 className="font-display text-base font-semibold text-ink">
             {t('accounts.linkHeading')}
           </h2>
-          <p className="mt-1 text-sm text-zinc-600">{t('accounts.linkHint')}</p>
+          <p className="mt-1 text-sm text-secondary">{t('accounts.linkHint')}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {missing.map((provider) => (
               <button
@@ -163,7 +163,7 @@ export function LinkedAccounts({
                 type="button"
                 disabled={linking !== null}
                 onClick={() => void link(provider)}
-                className="rounded border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100 disabled:opacity-50"
+                className="rounded-button border border-line-input bg-surface px-4 py-2 text-sm font-medium text-ink transition hover:bg-surface-hover disabled:opacity-50"
               >
                 {linking === provider
                   ? t('accounts.linking')
@@ -174,7 +174,7 @@ export function LinkedAccounts({
         </div>
       ) : null}
 
-      <p className="mt-8 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+      <p className="mt-8 rounded-card border border-warning-line bg-warning-wash p-3 text-xs text-warning">
         {t('accounts.noAutoMerge')}
       </p>
     </section>

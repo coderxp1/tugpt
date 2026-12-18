@@ -34,6 +34,32 @@
  * Test files only. Product copy is not a fixture — `auth.login.emailPlaceholder`
  * shows the reviewer what an address looks like, and that is a design decision
  * about the dictionaries, not a data-hygiene rule.
+ *
+ * WHATSAPP JIDS ARE NOT ADDRESSES (exception added 2026-12-17, Batch 17 fix pass)
+ *
+ * The extractor below is deliberately dumb: anything shaped like
+ * `local@domain.tld` matches. WhatsApp identifiers match that shape without
+ * being email addresses. A JID — `34600111222@c.us` for an individual chat,
+ * `120363012345678901@g.us` for a group, the `@s.whatsapp.net` and `@lid`
+ * forms, and message ids built on them (`true_34611223344@c.us`) — is a
+ * protocol identifier in WhatsApp's own namespace. It cannot receive mail,
+ * it cannot be registered by a stranger as a mail domain, and the hazard
+ * this file exists to prevent (a fixture address copied into a real mail
+ * flow) cannot occur with one.
+ *
+ * The OpenWA/WhatsApp suites cannot use reserved stand-ins instead: the
+ * code under test branches on the exact JID domain (individual vs group)
+ * and parses the numeric local part as the phone or group id. Rewriting
+ * the fixtures to `@example.com` would stop exercising the parsing paths
+ * the suites exist to cover, so the guard — not the fixtures — carries
+ * the correction. The exception is as narrow as that reasoning allows:
+ * the domain must be exactly one of the four WhatsApp server domains
+ * (no subdomains, no suffix tricks) and the local part must be a JID
+ * local part (digits, hyphens and underscores, containing at least one
+ * digit — never a human-chosen name). T8 pins both halves, and T9 pins
+ * that a real-domain email address is still an offender under the exact
+ * predicate T7 applies, so the exception cannot quietly widen into a
+ * hole.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -71,6 +97,44 @@ export function isReservedEmailDomain(domain: string): boolean {
   const d = domain.toLowerCase();
   if (RESERVED_DOMAINS.some((r) => d === r || d.endsWith(`.${r}`))) return true;
   return RESERVED_TLDS.some((t) => d === t || d.endsWith(`.${t}`));
+}
+
+/**
+ * WhatsApp server domains. A JID's domain is always exactly one of these:
+ * `c.us` (individual chats), `g.us` (groups), `s.whatsapp.net` (the
+ * canonical user domain) and `lid` (linked-identity ids). Exact match
+ * only — `mail.c.us` and `c.us.attacker.net` are not JID domains.
+ */
+const WHATSAPP_JID_DOMAINS = ['c.us', 'g.us', 's.whatsapp.net', 'lid'];
+
+/**
+ * Is this extracted string a WhatsApp JID rather than an email address?
+ *
+ * The local part is constrained to the forms WhatsApp actually produces:
+ * a phone number or group id (digits, with hyphens in some group ids),
+ * or a message id built on one (`true_34611223344@c.us`). Letters alone
+ * never make a JID local part, so a human-named fixture at one of these
+ * domains (`owner@c.us`) still counts as an address and still fails.
+ */
+export function isWhatsAppJid(value: string): boolean {
+  const at = value.lastIndexOf('@');
+  if (at < 1) return false;
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1).toLowerCase();
+  if (!WHATSAPP_JID_DOMAINS.includes(domain)) return false;
+  return /^[0-9_-]+$/.test(local.replace(/^(?:true|false)_/, '')) && /[0-9]/.test(local);
+}
+
+/**
+ * The single predicate T7 applies to every extracted string: permitted
+ * in a fixture when it is not an address at all (a WhatsApp JID) or when
+ * its domain is RFC 2606 reserved. T9 exercises this same function with
+ * real-domain addresses, so the negative control cannot drift away from
+ * the scan it guards.
+ */
+export function isPermittedFixtureAddress(value: string): boolean {
+  if (isWhatsAppJid(value)) return true;
+  return isReservedEmailDomain(value.slice(value.lastIndexOf('@') + 1));
 }
 
 /**
@@ -156,6 +220,47 @@ describe('the reserved-domain rule', () => {
   });
 });
 
+describe('the WhatsApp JID exception', () => {
+  it('T8: recognises JIDs in their true forms, and only those', () => {
+    // The forms the OpenWA/WhatsApp suites actually use.
+    for (const jid of [
+      '34600111222@c.us',
+      '120363012345678901@g.us',
+      '4915112345678@s.whatsapp.net',
+      '123456789012345@lid',
+      'true_34611223344@c.us',
+      'false_34611223344@c.us',
+    ]) {
+      expect(isWhatsAppJid(jid), jid).toBe(true);
+      expect(isPermittedFixtureAddress(jid), jid).toBe(true);
+    }
+    // The exception is exact-domain and JID-shaped local parts only:
+    // subdomains, suffix tricks and human-named local parts are addresses.
+    for (const notJid of [
+      'owner@c.us',
+      '34600111222@mail.c.us',
+      '34600111222@c.us.attacker.net',
+      '34600111222@sub.g.us',
+      'owner@example.com',
+    ]) {
+      expect(isWhatsAppJid(notJid), notJid).toBe(false);
+    }
+  });
+
+  it('T9: a real-domain email fixture is still an offender', () => {
+    // Negative control, run through the exact predicate T7 applies to
+    // every fixture in the suite: the JID exception must not become a
+    // hole an actual address can walk through.
+    for (const addr of ['owner@gmail.com', 'invitee@tugpt.ai', 'test@test.com', 'owner@c.us']) {
+      expect(isPermittedFixtureAddress(addr), addr).toBe(false);
+    }
+    // And the reserved forms still pass through the same predicate.
+    for (const addr of ['owner@example.com', 'a@internal-e2e-test.invalid']) {
+      expect(isPermittedFixtureAddress(addr), addr).toBe(true);
+    }
+  });
+});
+
 describe('every fixture address in the suite', () => {
   const files = testFiles();
 
@@ -176,8 +281,7 @@ describe('every fixture address in the suite', () => {
         continue;
       }
       for (const addr of new Set(emailsIn(source))) {
-        const domain = addr.slice(addr.lastIndexOf('@') + 1);
-        if (!isReservedEmailDomain(domain)) offenders.push(`${rel}: ${addr}`);
+        if (!isPermittedFixtureAddress(addr)) offenders.push(`${rel}: ${addr}`);
       }
     }
 

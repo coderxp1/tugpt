@@ -112,6 +112,8 @@ describe('MediaJobDetail', () => {
       expect(cancelCall).toBeTruthy();
       const [, init] = cancelCall as [string, RequestInit];
       expect(init.method).toBe('POST');
+      // The route's origin/CSRF guard requires the mutation header.
+      expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'x-tugpt-csrf': '1' });
       expect(JSON.parse(init.body as string)).toEqual({ reason: 'Ya no lo necesito' });
     });
     await waitFor(() => expect(screen.getByText(t('media.status.cancelled'))).toBeTruthy());

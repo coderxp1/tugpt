@@ -14,13 +14,23 @@ import { apiErrorText } from '@/lib/draft-api/error-text';
 import {
   DEAL_STAGES,
   formatMoney,
+  readSubList,
   STAGE_KEYS,
   totalsByCurrency,
   type CrmCompany,
   type CrmContact,
   type CrmDeal,
+  type SubListResult,
 } from './api';
 import s from './crm.module.css';
+
+type OverviewLoadResult =
+  | { error: string }
+  | {
+      contacts: SubListResult<CrmContact>;
+      companies: SubListResult<CrmCompany>;
+      deals: SubListResult<CrmDeal>;
+    };
 
 export function CrmOverview() {
   const t = useT();
@@ -29,9 +39,23 @@ export function CrmOverview() {
   const [companies, setCompanies] = useState<CrmCompany[]>([]);
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [contactsError, setContactsError] = useState(false);
+  const [companiesError, setCompaniesError] = useState(false);
+  const [dealsError, setDealsError] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  // The request itself is state-free: it fetches and reports the
+  // outcome as a value. Callers apply that value to state, which
+  // keeps the effect below free of synchronous setState — the load
+  // it runs applies results only from the fetch continuation, and
+  // drops them if the effect has been cleaned up in the meantime.
+  // A not-ok response fails the whole load, as before. Once every
+  // response is ok, each list is parsed on its own as a
+  // SubListResult: a body that cannot be parsed flags only its own
+  // stat as failed, so one malformed list no longer discards the
+  // counts that loaded fine. Only if every list is malformed does
+  // the load fail as a whole — there is nothing left to retain.
+  const requestOverview = useCallback(async (): Promise<OverviewLoadResult> => {
     try {
       const [contactsRes, companiesRes, dealsRes] = await Promise.all([
         fetch('/api/v1/crm/contacts'),
@@ -40,23 +64,58 @@ export function CrmOverview() {
       ]);
       if (!contactsRes.ok || !companiesRes.ok || !dealsRes.ok) {
         const bad = !contactsRes.ok ? contactsRes : !companiesRes.ok ? companiesRes : dealsRes;
-        setLoadError(apiErrorText(t, await bad.json().catch(() => undefined)) || t('crm.loadError'));
-        return;
+        return {
+          error: apiErrorText(t, await bad.json().catch(() => undefined)) || t('crm.loadError'),
+        };
       }
-      setContacts((await contactsRes.json()).contacts as CrmContact[]);
-      setCompanies((await companiesRes.json()).companies as CrmCompany[]);
-      setDeals((await dealsRes.json()).deals as CrmDeal[]);
-      setLoadError(null);
+      const contacts = await readSubList(
+        contactsRes,
+        (body) => (body as { contacts: CrmContact[] }).contacts
+      );
+      const companies = await readSubList(
+        companiesRes,
+        (body) => (body as { companies: CrmCompany[] }).companies
+      );
+      const deals = await readSubList(dealsRes, (body) => (body as { deals: CrmDeal[] }).deals);
+      if (
+        contacts.status === 'malformed' &&
+        companies.status === 'malformed' &&
+        deals.status === 'malformed'
+      ) {
+        return { error: t('crm.loadError') };
+      }
+      return { contacts, companies, deals };
     } catch {
-      setLoadError(t('crm.loadError'));
-    } finally {
-      setLoading(false);
+      return { error: t('crm.loadError') };
     }
   }, [t]);
 
+  const applyOverviewLoad = (result: OverviewLoadResult) => {
+    if ('error' in result) {
+      setLoadError(result.error);
+    } else {
+      if (result.contacts.status === 'loaded') setContacts(result.contacts.rows);
+      setContactsError(result.contacts.status === 'malformed');
+      if (result.companies.status === 'loaded') setCompanies(result.companies.rows);
+      setCompaniesError(result.companies.status === 'malformed');
+      if (result.deals.status === 'loaded') setDeals(result.deals.rows);
+      setDealsError(result.deals.status === 'malformed');
+      setLoadError(null);
+    }
+    setLoading(false);
+  };
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    const run = async () => {
+      const result = await requestOverview();
+      if (!cancelled) applyOverviewLoad(result);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestOverview]);
 
   const openDeals = deals.filter((d) => d.stage !== 'won' && d.stage !== 'lost');
 
@@ -72,19 +131,37 @@ export function CrmOverview() {
         ) : (
           <div className={s.stats}>
             <div className={s.stat}>
-              <strong>{contacts.length}</strong>
+              {contactsError ? (
+                <p className={s.alert} role="alert">
+                  {t('crm.loadError')}
+                </p>
+              ) : (
+                <strong>{contacts.length}</strong>
+              )}
               <Link href="/dashboard/crm/contacts" prefetch={false}>
                 {t('crm.overview.contactsLabel')}
               </Link>
             </div>
             <div className={s.stat}>
-              <strong>{companies.length}</strong>
+              {companiesError ? (
+                <p className={s.alert} role="alert">
+                  {t('crm.loadError')}
+                </p>
+              ) : (
+                <strong>{companies.length}</strong>
+              )}
               <Link href="/dashboard/crm/companies" prefetch={false}>
                 {t('crm.overview.companiesLabel')}
               </Link>
             </div>
             <div className={s.stat}>
-              <strong>{openDeals.length}</strong>
+              {dealsError ? (
+                <p className={s.alert} role="alert">
+                  {t('crm.loadError')}
+                </p>
+              ) : (
+                <strong>{openDeals.length}</strong>
+              )}
               <Link href="/dashboard/crm/pipeline" prefetch={false}>
                 {t('crm.overview.dealsLabel')}
               </Link>
@@ -93,7 +170,7 @@ export function CrmOverview() {
         )}
       </section>
 
-      {!loading && !loadError ? (
+      {!loading && !loadError && !dealsError ? (
         <section className={s.panel}>
           <h2>{t('crm.overview.pipelineTitle')}</h2>
           <p className={s.lead}>{t('crm.pipeline.explainer')}</p>

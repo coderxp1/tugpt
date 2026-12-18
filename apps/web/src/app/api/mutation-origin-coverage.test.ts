@@ -39,11 +39,13 @@ const SSO_GUARD = /\borigin\(request\b|assertSsoMutation\(|sso\/routes/;
  * Known, tracked gaps outside Agent 2 ownership. Listed explicitly so they are
  * visible; removing the gap requires removing the entry. Adding to this list
  * requires security review (CODEOWNERS).
+ *
+ * Empty since the media-jobs remediation: MediaJobForm, MediaJobDetail and
+ * VideoJobCard now send x-tugpt-csrf, and both media job mutation routes run
+ * crossOriginMutationResponse first, so no browser-session mutation route is
+ * unguarded.
  */
-const KNOWN_GAPS: Record<string, string> = {
-  'v1/media/jobs/route.ts': 'MediaJobForm does not send x-tugpt-csrf yet; server guard would break the UI. Tracked for Agent 1.',
-  'v1/media/jobs/[jobId]/cancel/route.ts': 'MediaJobDetail does not send x-tugpt-csrf yet. Tracked for Agent 1.',
-};
+const KNOWN_GAPS: Record<string, string> = {};
 const SIDE_EFFECTS = /createAuthenticatedServerClient\(|createAdminSupabaseClient\(|createSsoControlClient\(|chatContext\(|createExternalMcpRepository\(|BrokerClient\(|listExternalMcpTools\(|createEgressMcpFetch\(/;
 const STRICT_ORDER_PREFIXES = ['v1/connect/', 'v1/chat/', 'v1/integrations/'];
 
