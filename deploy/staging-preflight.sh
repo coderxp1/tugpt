@@ -409,7 +409,7 @@ else
             }
             if (in_lim && $0 ~ /^          cpus:/) cpusv = $NF
             if (in_lim && $0 ~ /^          memory:/) memv = $NF
-            if ($0 ~ /^    pids_limit:/) pidsv = $NF
+            if (in_lim && $0 ~ /^          pids:/) pidsv = $NF
             if ($0 ~ /^        source: /) {
                 v = $0; sub(/^        source: /, "", v); gsub(/"/, "", v)
                 printf "SRC %s %s\n", name, v
