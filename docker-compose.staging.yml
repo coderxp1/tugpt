@@ -155,6 +155,18 @@ services:
   # unlimited service fails the gate instead of starting.
   whatsapp-worker:
     profiles: ["staging-disabled"]
+    # D-1 (STAGING-READINESS-REVIEW.md): the base file hands every
+    # worker the PRODUCTION worker env file and restart:
+    # unless-stopped. The profile gate is currently the only thing
+    # keeping a staging-project worker off the production queue, so
+    # this override removes the hazard by construction: if the gate
+    # is ever lifted deliberately, the worker starts on staging's env
+    # with restart "no", or not at all. staging-preflight's
+    # production-paths check fails any rendered service, gated or
+    # not, that still references /etc/tugpt/.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -163,6 +175,10 @@ services:
           pids: 256
   draft-worker:
     profiles: ["staging-disabled"]
+    # D-1: see whatsapp-worker above.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -171,6 +187,10 @@ services:
           pids: 256
   transcription-worker:
     profiles: ["staging-disabled"]
+    # D-1: see whatsapp-worker above.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -181,9 +201,15 @@ services:
   # the others; it was missing from this gate list, which — because
   # the deploy mechanism runs a bare `up -d` — would have started it
   # in the staging project with the PRODUCTION worker env file. Gated
-  # here like every other worker (found by the §14.6 audit).
+  # here like every other worker (found by the §14.6 audit), and
+  # given the D-1 env_file override like every other worker, so its
+  # render no longer carries the production worker env file either.
   platform-media-worker:
     profiles: ["staging-disabled"]
+    # D-1: see whatsapp-worker above.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -192,6 +218,17 @@ services:
           pids: 256
   caddy:
     profiles: ["staging-disabled"]
+    # D-1, second instance (found by the D-1 render audit): the base
+    # file's caddy reads production's web.env for TUGPT_DOMAIN. In
+    # the staging project the gated caddy names staging's web.env
+    # instead, so no service in the staging render references the
+    # production tree — the production-paths check enforces that for
+    # every service, gated or not. This changes only which env file
+    # the gated definition names; the staging Caddy lifecycle
+    # (config, certificates, reload) remains the separately governed
+    # section 5B package, and this service stays profile-gated.
+    env_file: !override
+      - /etc/tugpt-staging/web.env
     deploy:
       resources:
         limits:
