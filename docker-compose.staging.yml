@@ -57,13 +57,19 @@ services:
     ports: !override
       - "127.0.0.1:3002:3000"
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           memory: 1G
           cpus: "1.0"
-    networks:
+          pids: 512
+    # !override is load-bearing here, exactly as for env_file and
+    # ports above: the base file attaches web to the production
+    # `tugpt` network, and without the override Compose UNIONS the
+    # two network sets, putting the staging web on the production
+    # network. With it, web joins exactly the two staging networks
+    # below and nothing else.
+    networks: !override
       staging-edge:
         aliases:
           - staging-web
@@ -86,13 +92,13 @@ services:
     env_file: !override
       - /etc/tugpt-staging/broker.env
     restart: "no"
-    # pids_limit completes the §I resource-limit set for this service:
-    # staging-preflight's resource-limits check requires cpu, memory
+    # The pids limit inside deploy.resources.limits below completes
+    # the §I resource-limit set for this service: staging-preflight's
+    # resource-limits check requires cpu, memory
     # AND pids limits on EVERY service in the merged render. The value
     # follows the resident-service pattern used by the workers below
     # (256; the larger web service carries 512), matching this
     # service's existing 0.5 cpu / 512M memory limits.
-    pids_limit: 256
     # replicas is pinned at exactly 1: paul's staging condition
     # (2026-12-09). The process also enforces this itself at startup
     # via a Postgres advisory lock (a second replica exits instead of
@@ -105,6 +111,7 @@ services:
         limits:
           memory: 512M
           cpus: "0.5"
+          pids: 256
     read_only: true
     cap_drop: ["ALL"]
     secrets:
@@ -124,28 +131,28 @@ services:
   # unlimited service fails the gate instead of starting.
   whatsapp-worker:
     profiles: ["staging-disabled"]
-    pids_limit: 256
     deploy:
       resources:
         limits:
           memory: 512M
           cpus: "0.5"
+          pids: 256
   draft-worker:
     profiles: ["staging-disabled"]
-    pids_limit: 256
     deploy:
       resources:
         limits:
           memory: 512M
           cpus: "0.5"
+          pids: 256
   transcription-worker:
     profiles: ["staging-disabled"]
-    pids_limit: 256
     deploy:
       resources:
         limits:
           memory: 512M
           cpus: "0.5"
+          pids: 256
   # The base file's platform media executor is a resident worker like
   # the others; it was missing from this gate list, which — because
   # the deploy mechanism runs a bare `up -d` — would have started it
@@ -153,20 +160,20 @@ services:
   # here like every other worker (found by the §14.6 audit).
   platform-media-worker:
     profiles: ["staging-disabled"]
-    pids_limit: 256
     deploy:
       resources:
         limits:
           memory: 512M
           cpus: "0.5"
+          pids: 256
   caddy:
     profiles: ["staging-disabled"]
-    pids_limit: 128
     deploy:
       resources:
         limits:
           memory: 256M
           cpus: "0.5"
+          pids: 128
 
 networks:
   staging-edge:
