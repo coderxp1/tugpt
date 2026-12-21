@@ -63,7 +63,13 @@ services:
           memory: 1G
           cpus: "1.0"
           pids: 512
-    networks:
+    # !override is load-bearing here, exactly as for env_file and
+    # ports above: the base file attaches web to the production
+    # `tugpt` network, and without the override Compose UNIONS the
+    # two network sets, putting the staging web on the production
+    # network. With it, web joins exactly the two staging networks
+    # below and nothing else.
+    networks: !override
       staging-edge:
         aliases:
           - staging-web
