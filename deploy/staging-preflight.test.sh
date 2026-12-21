@@ -20,7 +20,7 @@
 # limits fails resource-limits; an active service on the production
 # network fails network-isolation; an active service mounting a
 # production path fails mount-isolation; limit VALUES are validated
-# (pids_limit -1 and cpus/memory "0" fail resource-limits); a
+# (limits pids -1 and cpus/memory "0" fail resource-limits); a
 # non-member service on staging-broker-int fails network-isolation;
 # mounts of /etc/tugpt-staging or /root fail mount-isolation;
 # reservations never count as limits in either direction
@@ -106,12 +106,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -125,13 +125,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -194,12 +194,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -211,12 +211,12 @@ services:
         published: "3002"
   rogue:
     image: rogue
-    pids_limit: 100
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 100
     networks:
       tugpt:
 YAML
@@ -225,12 +225,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -296,7 +296,7 @@ services:
         target: 3000
         published: "3002"
 YAML
-# F1: every limit KEY is present, but the broker's pids_limit is -1 —
+# F1: every limit KEY is present, but the broker's limits pids is -1 —
 # Compose's documented spelling of unlimited. A presence-only gate
 # certifies this render; a value-validating gate must refuse it.
 cat > "$TMP/render-pidsunlimited.yml" <<'YAML'
@@ -304,12 +304,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -323,13 +323,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: -1
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: -1
     networks:
       staging-broker-int: null
 YAML
@@ -340,12 +340,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "0"
           memory: "0"
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -359,13 +359,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -377,12 +377,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -396,23 +396,23 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
   rogue:
     image: rogue
-    pids_limit: 100
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 100
     networks:
       staging-broker-int: null
 YAML
@@ -423,12 +423,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -442,23 +442,23 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
   rogue:
     image: rogue
-    pids_limit: 100
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 100
     networks:
       staging-edge: null
     volumes:
@@ -477,9 +477,10 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
+        limits:
+          pids: 512
         reservations:
           cpus: "1"
           memory: 1073741824
@@ -496,13 +497,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -514,12 +515,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "0"
           memory: 1073741824
+          pids: 512
         reservations:
           cpus: "2"
           memory: 1073741824
@@ -536,13 +537,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -554,12 +555,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
         reservations:
           cpus: "0"
           memory: "0"
@@ -576,13 +577,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -593,11 +594,11 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
+          pids: 512
         reservations:
           memory: 1073741824
     networks:
@@ -613,13 +614,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -631,12 +632,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -653,13 +654,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -671,12 +672,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -693,13 +694,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -711,12 +712,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -732,13 +733,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -750,12 +751,12 @@ services:
   web:
     image: tugpt-web-staging
     restart: "no"
-    pids_limit: 512
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 1073741824
+          pids: 512
     networks:
       staging-edge:
         aliases:
@@ -773,13 +774,13 @@ services:
   credential-broker:
     image: tugpt-worker-staging
     restart: "no"
-    pids_limit: 256
     deploy:
       replicas: 1
       resources:
         limits:
           cpus: 0.5
           memory: 512M
+          pids: 256
     networks:
       staging-broker-int: null
 YAML
@@ -995,7 +996,7 @@ out=$(run_case); rc=$?
 expect "production path mount fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
 printf 'good\n' > "$TMP/render"
 
-# Case 20 (F1): pids_limit: -1 is Compose's unlimited. The keys are all
+# Case 20 (F1): limits pids: -1 is Compose's unlimited. The keys are all
 # present; only value validation can refuse this render.
 printf 'pidsunlimited\n' > "$TMP/render"
 out=$(run_case); rc=$?
