@@ -121,11 +121,26 @@ services:
           pids: 256
     read_only: true
     cap_drop: ["ALL"]
+    environment:
+      # The broker's database URL pins sslmode=require, which the pg
+      # driver treats as verify-full against Node's built-in trust
+      # store. The hosted Supabase pooler chain roots in Supabase's own
+      # CA, which is not in that store, so verification fails with
+      # "self-signed certificate in certificate chain". Trust is
+      # extended with exactly that CA, delivered as the supabase_ca
+      # secret below (the fingerprint-verified official CA the staging
+      # gate already pins); verification itself is unchanged.
+      NODE_EXTRA_CA_CERTS: /run/secrets/supabase_ca
     secrets:
       # Lands at /run/secrets/tugpt_keyring, the broker's default
       # TUGPT_BROKER_KEYRING_FILE path. Caller keys arrive via
       # broker.env (mode 600, like every staging env file).
       - tugpt_keyring
+      # Lands at /run/secrets/supabase_ca (see NODE_EXTRA_CA_CERTS
+      # above). The CA is public material; the host source file is
+      # root-owned and world-readable, so the broker's runtime user
+      # reads the mount directly.
+      - supabase_ca
     networks:
       - staging-broker-int
       - staging-broker-egress
@@ -218,3 +233,9 @@ networks:
 secrets:
   tugpt_keyring:
     file: /etc/tugpt-staging/keyring.json
+  # Supabase's official root CA (public material), placed by the
+  # operator as a byte copy of the fingerprint-verified CA file the
+  # staging gate pins. The broker trusts it additionally via
+  # NODE_EXTRA_CA_CERTS for its pooled database connection.
+  supabase_ca:
+    file: /etc/tugpt-staging/supabase-ca.crt
