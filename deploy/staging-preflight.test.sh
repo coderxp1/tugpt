@@ -105,7 +105,7 @@ cat > "$TMP/render-good.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -124,7 +124,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -139,7 +139,7 @@ cat > "$TMP/render-broker2rep.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     networks:
       staging-edge:
         aliases:
@@ -152,7 +152,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 2
     networks:
@@ -162,7 +162,7 @@ cat > "$TMP/render-brokermissing.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     networks:
       staging-edge:
         aliases:
@@ -178,7 +178,7 @@ cat > "$TMP/render-nolimits.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     networks:
       staging-edge:
         aliases:
@@ -193,7 +193,7 @@ cat > "$TMP/render-prodnet.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -224,7 +224,7 @@ cat > "$TMP/render-prodmount.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -249,7 +249,7 @@ cat > "$TMP/render-poisoned.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     networks:
       tugpt:
         aliases:
@@ -282,7 +282,7 @@ cat > "$TMP/render-extranet.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     networks:
       staging-edge:
         aliases:
@@ -303,7 +303,7 @@ cat > "$TMP/render-pidsunlimited.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -322,7 +322,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -339,7 +339,7 @@ cat > "$TMP/render-zerolimits.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -358,7 +358,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -376,7 +376,7 @@ cat > "$TMP/render-roguebroker.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -395,7 +395,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -422,7 +422,7 @@ cat > "$TMP/render-badmounts.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -441,7 +441,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -476,7 +476,7 @@ cat > "$TMP/render-resonly.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -496,7 +496,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -514,7 +514,7 @@ cat > "$TMP/render-maskedzero.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -536,7 +536,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -554,7 +554,7 @@ cat > "$TMP/render-respass.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -576,7 +576,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -593,7 +593,7 @@ cat > "$TMP/render-splitlimits.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -613,7 +613,7 @@ services:
         published: "3002"
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -631,7 +631,7 @@ cat > "$TMP/render-envdashbad.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -653,7 +653,7 @@ services:
         required: true
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -671,7 +671,7 @@ cat > "$TMP/render-envdashok.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -693,7 +693,7 @@ services:
         required: true
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -711,7 +711,7 @@ cat > "$TMP/render-envshortbad.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -732,7 +732,7 @@ services:
       - /etc/tugpt/web.env
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:
@@ -750,7 +750,7 @@ cat > "$TMP/render-voldashbad.yml" <<'YAML'
 services:
   web:
     image: tugpt-web-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       resources:
         limits:
@@ -773,7 +773,7 @@ services:
         type: bind
   credential-broker:
     image: tugpt-worker-staging
-    restart: "no"
+    restart: 'no'
     deploy:
       replicas: 1
       resources:

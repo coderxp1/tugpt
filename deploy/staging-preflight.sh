@@ -270,7 +270,7 @@ else
         fail compose-render "web's published port is not 3002 in the rendered config"
         render_fails=1
     fi
-    if ! printf '%s\n' "$web_block" | grep -q 'restart: "no"'; then
+    if ! printf '%s\n' "$web_block" | grep -qE "restart: [\"']no[\"']"; then
         fail compose-render "web's restart policy is not \"no\" in the rendered config"
         render_fails=1
     fi
@@ -313,7 +313,7 @@ else
             fail broker-single-instance "credential-broker publishes $broker_published port(s) in the rendered config; expected none, ever"
             broker_fails=1
         fi
-        if ! printf '%s\n' "$broker_block" | grep -q 'restart: "no"'; then
+        if ! printf '%s\n' "$broker_block" | grep -qE "restart: [\"']no[\"']"; then
             fail broker-single-instance "credential-broker restart policy is not \"no\" in the rendered config"
             broker_fails=1
         fi
