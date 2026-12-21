@@ -26,7 +26,9 @@
 # reservations never count as limits in either direction
 # (reservations-only, masked-zero and split-key renders fail,
 # sound limits with zero reservations pass); a non-broker service on
-# staging-broker-egress fails network-isolation; env_file sources are
+# staging-broker-egress fails network-isolation; a profile-gated
+# service carrying a production env file fails production-paths while
+# the corrected gated shape (staging env files) passes it; env_file sources are
 # captured in both rendered shapes (short string and the long form
 # whose path sits on the list dash line), as are dash-line volume
 # sources. The stub records every `docker run` invocation, and the
@@ -849,6 +851,167 @@ services:
       staging-broker-int: null
 YAML
 
+# D-1: a PROFILE-GATED worker still carrying the production worker
+# env file (the shape the base file + old overlay actually rendered).
+# mount-isolation exempts gated services — they cannot start — but
+# production-paths judges every service in the full render.
+cat > "$TMP/render-gatedprod.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: 'no'
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+          pids: 512
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    networks:
+      staging-broker-egress: null
+      staging-broker-int: null
+  whatsapp-worker:
+    image: tugpt-worker-staging
+    restart: 'unless-stopped'
+    profiles:
+      - staging-disabled
+    deploy:
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    env_file:
+      - path: /etc/tugpt/worker.env
+        required: true
+YAML
+# D-1: the corrected shape — every gated service (the four workers
+# and the caddy) on staging env files. Must pass every check.
+cat > "$TMP/render-gatedok.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: 'no'
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+          pids: 512
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    networks:
+      staging-broker-egress: null
+      staging-broker-int: null
+  whatsapp-worker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    profiles:
+      - staging-disabled
+    deploy:
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    env_file:
+      - path: /etc/tugpt-staging/worker.env
+        required: true
+  draft-worker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    profiles:
+      - staging-disabled
+    deploy:
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    env_file:
+      - path: /etc/tugpt-staging/worker.env
+        required: true
+  transcription-worker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    profiles:
+      - staging-disabled
+    deploy:
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    env_file:
+      - path: /etc/tugpt-staging/worker.env
+        required: true
+  platform-media-worker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    profiles:
+      - staging-disabled
+    deploy:
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    env_file:
+      - path: /etc/tugpt-staging/worker.env
+        required: true
+  caddy:
+    image: caddy:2-alpine
+    restart: 'no'
+    profiles:
+      - staging-disabled
+    deploy:
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 256M
+          pids: 128
+    env_file:
+      - path: /etc/tugpt-staging/web.env
+        required: true
+YAML
+
 # --- env fixtures -------------------------------------------------------------------
 printf 'NEXT_PUBLIC_SUPABASE_URL=https://prodref.supabase.co\nTUGPT_DOMAIN=dashboard.tugpt.pro\n' > "$TMP/prod.env"
 printf 'NEXT_PUBLIC_SUPABASE_URL=https://stagingref.supabase.co\n' > "$TMP/staging.env"
@@ -1171,6 +1334,23 @@ printf 'good\n' > "$TMP/render"
 printf 'rogueegress\n' > "$TMP/render"
 out=$(run_case); rc=$?
 expect "non-broker service on staging-broker-egress fails network-isolation" 1 "$rc" "FAIL network-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 34 (D-1): a PROFILE-GATED worker still carrying the production
+# worker env file. mount-isolation exempts gated services (they
+# cannot start), but production-paths judges every service in the
+# full render: the reference must fail, and the path must be named.
+printf 'gatedprod\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "gated worker on production env fails production-paths" 1 "$rc" "FAIL production-paths" "$out"
+expect "production path is named in the violation" 1 "$rc" "references production path /etc/tugpt/worker.env" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 35 (D-1): the corrected shape — gated workers and the gated
+# caddy on staging env files — passes every check.
+printf 'gatedok\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "gated services on staging env pass" 0 "$rc" "all checks passed" "$out"
 printf 'good\n' > "$TMP/render"
 
 # Final (Batch 06): across EVERY case above, no `docker run` invocation

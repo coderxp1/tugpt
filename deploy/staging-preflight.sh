@@ -80,6 +80,17 @@
 #                  Profile-gated services are inert — they cannot
 #                  start — and become subject to all three checks the
 #                  moment their gate is removed.
+#   production-paths no service in the FULL render (every profile
+#                  enabled, gated or not) references a host path
+#                  under /etc/tugpt/ — env file or bind-mount source
+#                  (D-1, STAGING-READINESS-REVIEW.md: the gated
+#                  workers carried the production worker env file and
+#                  the gated caddy the production web env file; the
+#                  profile gate was the only protection). Judged on
+#                  a second render (--profile "*",
+#                  --no-env-resolution) because the main render omits
+#                  gated services entirely and resolves env files
+#                  into environment values, hiding the paths.
 #   caddy-validate the Caddyfile under validation (the installed
 #                  definitions' when the mechanism invokes this script;
 #                  the checkout's own otherwise) validates under the
@@ -521,6 +532,79 @@ else
                 pass "$chk"
             fi
         done
+    fi
+fi
+
+# --- production-paths --------------------------------------------------------------
+# D-1 (STAGING-READINESS-REVIEW.md): no service in the FULL render —
+# every profile enabled, gated or not — may reference a host path
+# under /etc/tugpt/ (an env file or a bind-mount source there). The
+# mount-isolation denylist above judges ACTIVE services only, because
+# a gated service cannot start; but a gated definition carrying a
+# production env file is a latent cross-environment wire: lift the
+# gate and the staging process starts on production's environment.
+# That is exactly how the four queue workers came to carry
+# /etc/tugpt/worker.env and the gated caddy /etc/tugpt/web.env until
+# the D-1 overlay correction. The class, not just the instance, is
+# gated here.
+#
+# This needs its own render for two reasons: the render above omits
+# profile-gated services entirely (Compose renders only active
+# profiles by default), and it RESOLVES env files into environment
+# values, hiding the paths. --profile "*" renders every service;
+# --no-env-resolution keeps env_file entries as paths (the long
+# dash-line form the F6 capture was built for). The capture reuses
+# exactly the mount-isolation host-path source shapes. Fail-closed
+# like env-isolation: a full render that cannot be produced is a
+# failed check, never a skip.
+rendered_all=$(
+    # shellcheck disable=SC2086
+    $DOCKER_CMD compose --project-directory "$CHECKOUT_DIR" -p tugpt-staging \
+        --env-file "$STAGING_ENV_FILE" --profile "*" \
+        -f "$COMPOSE_BASE_FILE" -f "$COMPOSE_STAGING_FILE" \
+        config --no-env-resolution 2>/dev/null
+) || rendered_all=""
+if [ -z "$rendered_all" ]; then
+    fail production-paths "docker compose config (all profiles, --no-env-resolution) did not render; the full service set cannot be verified"
+else
+    prod_refs=$(printf '%s\n' "$rendered_all" | awk '
+        /^services:/ { in_svc = 1; next }
+        /^[^ ]/ { in_svc = 0 }
+        in_svc && /^  [^ ]/ {
+            name = $0; sub(/^  /, "", name); sub(/:$/, "", name)
+            next
+        }
+        in_svc && name != "" {
+            if ($0 ~ /^        source: /) {
+                v = $0; sub(/^        source: /, "", v); gsub(/"/, "", v)
+                printf "%s %s\n", name, v
+            }
+            if ($0 ~ /^        path: \//) {
+                v = $0; sub(/^        path: /, "", v); gsub(/"/, "", v)
+                printf "%s %s\n", name, v
+            }
+            if ($0 ~ /^      - path: \//) {
+                v = $0; sub(/^      - path: /, "", v); gsub(/"/, "", v)
+                printf "%s %s\n", name, v
+            }
+            if ($0 ~ /^      - source: \//) {
+                v = $0; sub(/^      - source: /, "", v); gsub(/"/, "", v)
+                printf "%s %s\n", name, v
+            }
+            if ($0 ~ /^      - \//) {
+                v = $0; sub(/^      - /, "", v); sub(/:.*/, "", v); gsub(/"/, "", v)
+                printf "%s %s\n", name, v
+            }
+        }
+    ' | awk '
+        $2 == "/etc/tugpt" || $2 ~ /^\/etc\/tugpt\// {
+            printf "service %s references production path %s\n", $1, $2
+        }
+    ')
+    if [ -n "$prod_refs" ]; then
+        fail production-paths "$(printf '%s' "$prod_refs" | tr '\n' ';' | sed 's/;$//')"
+    else
+        pass production-paths
     fi
 fi
 
