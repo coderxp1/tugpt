@@ -84,10 +84,23 @@ export class PostgresNonceStore implements NonceStore {
     // Conflict: either a live replay, or an expired leftover row for the
     // same nonce value. Nonces are random per request, so a collision
     // with an expired row is cryptographically negligible — but handle
-    // it anyway: delete the row only if it is expired, then retry once.
-    // A retry that also conflicts is a genuine replay.
-    const deleted = await this.pool.query(DELETE_EXPIRED_ONE_SQL, [caller, nonce]);
-    if (deleted.rowCount === 1) {
+    // it anyway: delete the row only if it is expired, then retry the
+    // INSERT.
+    //
+    // The delete's row count does NOT settle the question. A delete
+    // that reports 0 rows can mean the row is live (a genuine replay)
+    // — or that another broker process's opportunistic cleanup swept
+    // the expired row in the window between the conflicting INSERT and
+    // this DELETE, in which case nobody consumed the nonce and the
+    // retried INSERT will succeed. So the insert/delete-expired cycle
+    // is retried a bounded number of times (3 attempts) instead of
+    // concluding 'replay' from a 0-row delete: each attempt re-runs
+    // the INSERT, and only if a live row still blocks every attempt is
+    // the outcome 'replay'. Exactly-once is unaffected — the primary
+    // key plus ON CONFLICT remains the sole arbiter of consumption;
+    // the loop only retries the recovery path.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.pool.query(DELETE_EXPIRED_ONE_SQL, [caller, nonce]);
       const retry = await this.pool.query(INSERT_SQL, [caller, nonce, this.ttlSeconds]);
       if (retry.rowCount === 1) {
         await this.maybeCleanup();
