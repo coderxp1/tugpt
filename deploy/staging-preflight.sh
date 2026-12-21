@@ -36,8 +36,11 @@
 #                  config and is pinned exactly as designed: deploy
 #                  replicas exactly 1, no scale key, no published ports,
 #                  restart "no", attached to exactly the
-#                  staging-broker-int network (never staging-edge,
-#                  never the production `tugpt` network)
+#                  staging-broker-int network (the sealed web-to-broker
+#                  channel) and the staging-broker-egress network (the
+#                  broker-only egress its hosted database requires;
+#                  never staging-edge, never the production `tugpt`
+#                  network)
 #   resource-limits EVERY service in the merged render — active or
 #                  profile-gated — carries cpu, memory and pids limits
 #                  with POSITIVE values, so nothing staging can start
@@ -51,15 +54,21 @@
 #   network-isolation every ACTIVE (non-profile-gated) service joins
 #                  only staging-scoped networks (staging-edge, the
 #                  project default, or a *-internal network) — never
-#                  the production `tugpt` network (§14.6). One explicit
-#                  exception: staging-broker-int, the broker-internal
+#                  the production `tugpt` network (§14.6). Two explicit
+#                  exceptions, each scoped to exactly its member
+#                  services: staging-broker-int, the broker-internal
 #                  network from the broker amendment (internal: true,
 #                  members web + credential-broker only), whose name
 #                  predates the *-internal convention and is pinned
 #                  verbatim by the broker-single-instance check above;
 #                  it is allowlisted in the check below for the web and
 #                  credential-broker services ONLY — any other service
-#                  found on it is a violation (review finding F5).
+#                  found on it is a violation (review finding F5). And
+#                  staging-broker-egress, the broker-only egress
+#                  network (BROKER-STARTUP-CORRECTION.md): allowlisted
+#                  for the credential-broker service ONLY — any other
+#                  service found on it is a violation, for the same
+#                  members-only reason.
 #   mount-isolation every ACTIVE service's bind mounts and env files
 #                  stay out of production and host-critical paths
 #                  (/etc/tugpt, /etc/tugpt-staging, /srv/tugpt-staging,
@@ -329,8 +338,8 @@ else
         ')
         broker_nets_joined=$(printf '%s' "$broker_nets" | sort | tr '\n' ' ')
         broker_nets_joined=${broker_nets_joined% }
-        if [ "$broker_nets_joined" != "staging-broker-int" ]; then
-            fail broker-single-instance "credential-broker is attached to networks [$broker_nets_joined]; expected exactly [staging-broker-int] (never staging-edge, never the production tugpt network)"
+        if [ "$broker_nets_joined" != "staging-broker-egress staging-broker-int" ]; then
+            fail broker-single-instance "credential-broker is attached to networks [$broker_nets_joined]; expected exactly [staging-broker-egress staging-broker-int] (the sealed broker-internal network plus the broker-only egress its hosted database requires; never staging-edge, never the production tugpt network)"
             broker_fails=1
         fi
     fi
@@ -352,7 +361,11 @@ fi
 # violation. Allowlisting the exact name for exactly its members
 # preserves the isolation property (no production network, nothing
 # else) without renaming a network other checks and the Compose file
-# already depend on.
+# already depend on. The same members-only discipline applies to
+# staging-broker-egress, the broker-only egress network: it is
+# allowlisted for credential-broker alone, so the gate keeps proving
+# that no other service can take the broker's one route off the
+# staging networks.
 if [ -z "$rendered" ]; then
     fail resource-limits "no rendered config to inspect"
     fail network-isolation "no rendered config to inspect"
@@ -467,7 +480,11 @@ else
                         # exactly the two services the design puts on
                         # it, never for an arbitrary service.
                         if (net == "staging-broker-int" && ($2 == "web" || $2 == "credential-broker")) continue
-                        printf "VIOLATION network-isolation service %s joins network %s (allowed: staging-edge, default, *-internal; staging-broker-int for web and credential-broker only)\n", $2, net
+                        # staging-broker-egress is broker-only: the
+                        # egress network is allowlisted for exactly
+                        # the one service the design puts on it.
+                        if (net == "staging-broker-egress" && $2 == "credential-broker") continue
+                        printf "VIOLATION network-isolation service %s joins network %s (allowed: staging-edge, default, *-internal; staging-broker-int for web and credential-broker only; staging-broker-egress for credential-broker only)\n", $2, net
                     }
                 }
             }

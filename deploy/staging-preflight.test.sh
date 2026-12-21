@@ -25,7 +25,8 @@
 # mounts of /etc/tugpt-staging or /root fail mount-isolation;
 # reservations never count as limits in either direction
 # (reservations-only, masked-zero and split-key renders fail,
-# sound limits with zero reservations pass); env_file sources are
+# sound limits with zero reservations pass); a non-broker service on
+# staging-broker-egress fails network-isolation; env_file sources are
 # captured in both rendered shapes (short string and the long form
 # whose path sits on the list dash line), as are dash-line volume
 # sources. The stub records every `docker run` invocation, and the
@@ -133,6 +134,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 cat > "$TMP/render-broker2rep.yml" <<'YAML'
@@ -156,6 +158,7 @@ services:
     deploy:
       replicas: 2
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 cat > "$TMP/render-brokermissing.yml" <<'YAML'
@@ -331,6 +334,7 @@ services:
           memory: 512M
           pids: -1
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F1: web's cpus and memory are present but "0" — again, keys without
@@ -367,6 +371,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F5: a third, arbitrary ACTIVE service attached to the broker-internal
@@ -404,6 +409,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
   rogue:
     image: rogue
@@ -415,6 +421,55 @@ services:
           pids: 100
     networks:
       staging-broker-int: null
+YAML
+# Broker egress amendment: a third, arbitrary ACTIVE service attached
+# to the broker's egress network. staging-broker-egress is broker-only
+# (scoped exactly like F5's staging-broker-int exception); a name-only
+# exception would wave this through.
+cat > "$TMP/render-rogueegress.yml" <<'YAML'
+services:
+  web:
+    image: tugpt-web-staging
+    restart: 'no'
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+          pids: 512
+    networks:
+      staging-edge:
+        aliases:
+          - staging-web
+      staging-broker-int: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3000
+        published: "3002"
+  credential-broker:
+    image: tugpt-worker-staging
+    restart: 'no'
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: 0.5
+          memory: 512M
+          pids: 256
+    networks:
+      staging-broker-egress: null
+      staging-broker-int: null
+  rogue:
+    image: rogue
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1073741824
+          pids: 100
+    networks:
+      staging-broker-egress: null
 YAML
 # F6: an active service bind-mounting the staging SECRETS directory
 # itself (and /root) — paths the original four-entry denylist missed.
@@ -450,6 +505,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
   rogue:
     image: rogue
@@ -505,6 +561,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F1 residual: web's limits cpus is "0" (unbounded) but a positive
@@ -545,6 +602,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F1 residual (other direction): web's limits are sound and its
@@ -585,6 +643,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F1 residual: split keys — web's limits carry cpus only; memory
@@ -622,6 +681,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F6 residual: web's env_file in the real rendered long form — the
@@ -662,6 +722,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F6 residual: the same dash-line env_file shape pointing at a path
@@ -702,6 +763,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F6 residual: env_file in the older short-string render form,
@@ -741,6 +803,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 # F6 residual: a bind mount whose source sits on the list dash line
@@ -782,6 +845,7 @@ services:
           memory: 512M
           pids: 256
     networks:
+      staging-broker-egress: null
       staging-broker-int: null
 YAML
 
@@ -1099,6 +1163,14 @@ printf 'good\n' > "$TMP/render"
 printf 'voldashbad\n' > "$TMP/render"
 out=$(run_case); rc=$?
 expect "dash-line volume source to production env fails mount-isolation" 1 "$rc" "FAIL mount-isolation" "$out"
+printf 'good\n' > "$TMP/render"
+
+# Case 33 (broker egress amendment): an arbitrary active service on
+# staging-broker-egress. The egress network is broker-only; the rogue
+# service is not the broker.
+printf 'rogueegress\n' > "$TMP/render"
+out=$(run_case); rc=$?
+expect "non-broker service on staging-broker-egress fails network-isolation" 1 "$rc" "FAIL network-isolation" "$out"
 printf 'good\n' > "$TMP/render"
 
 # Final (Batch 06): across EVERY case above, no `docker run` invocation
