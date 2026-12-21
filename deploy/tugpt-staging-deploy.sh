@@ -119,7 +119,6 @@ else
     REQ_OWNER=tugpt-staging-deploy
 fi
 
-SELF_PATH=$ROOT/usr/local/sbin/tugpt-staging-deploy
 CONFIG_DIR=$ROOT/etc/tugpt-staging-deploy
 MANIFEST=$CONFIG_DIR/manifest.sha256
 STATE_DIR=$CONFIG_DIR/state
@@ -131,7 +130,6 @@ RELEASES_DIR=$ROOT/srv/tugpt-staging/releases
 LOG_DIR=$ROOT/var/log/tugpt-staging-deploy
 JOURNAL=$LOG_DIR/journal.log
 ACCOUNT_HOME=$ROOT/home/tugpt-staging-deploy
-ACCOUNT_USER=tugpt-staging-deploy
 REQUEST_FILE=$ACCOUNT_HOME/deploy-request
 ALLOWLIST=$CONFIG_DIR/approved-releases.txt
 DEPLOY_KEY=$CONFIG_DIR/github_deploy_key
@@ -277,7 +275,7 @@ integrity_mismatches() {
         fi
         local expected_names actual_names
         expected_names=$(grep '^# env: ' "$MANIFEST" 2>/dev/null | sed 's/^# env: //' | sort || true)
-        actual_names=$(ls -1 "$ENV_DIR" 2>/dev/null | sort || true)
+        actual_names=$(find "$ENV_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort || true)
         if [ "$expected_names" != "$actual_names" ]; then
             printf 'env directory contents differ from the manifest name list\n'
             mismatches=$((mismatches + 1))
@@ -805,7 +803,8 @@ op_status() {
 
 op_inspect() {
     verify_integrity
-    local out="$LOG_DIR/inspect-$(date -u '+%Y%m%dT%H%M%SZ').log"
+    local out
+    out="$LOG_DIR/inspect-$(date -u '+%Y%m%dT%H%M%SZ').log"
     {
         printf '# tugpt-staging-deploy inspect — %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
         printf '\n## free -h\n';        free -h 2>&1 || true
