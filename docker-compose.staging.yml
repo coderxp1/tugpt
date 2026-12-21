@@ -137,7 +137,8 @@ services:
       # broker.env (mode 600, like every staging env file).
       - tugpt_keyring
       # Lands at /run/secrets/supabase_ca (see NODE_EXTRA_CA_CERTS
-      # above). The CA is public material; the host source file is
+      # above). The CA is public material; its host source file (in
+      # /etc/tugpt-broker-secrets, see the secrets section below) is
       # root-owned and world-readable, so the broker's runtime user
       # reads the mount directly.
       - supabase_ca
@@ -231,11 +232,27 @@ networks:
     name: tugpt-staging-broker-egress
 
 secrets:
+  # Both broker secret sources live in /etc/tugpt-broker-secrets, NOT
+  # in /etc/tugpt-staging (BROKER-STARTUP-CORRECTION.md revision r2,
+  # item R1): the deployment mechanism's integrity sweep requires
+  # every file in /etc/tugpt-staging to be root-owned, mode 0600, and
+  # named in the integrity manifest — while the keyring must be owned
+  # by the broker's runtime user (1001) to be readable at all, and
+  # the CA must be readable by that user too. No placement inside the
+  # env directory satisfies both. The keyring was therefore MOVED
+  # there by operator step B1' — a single copy; no duplicate key
+  # material exists — and the manifest's env-file name list is
+  # re-derived by the installer's --manifest-only form in the same
+  # act (the installer's documented follow-up after an env-file name
+  # change). The directory is root-owned, mode 0700; the Docker
+  # daemon (root) performs the mounts, so the broker needs no
+  # host-side traversal of it.
   tugpt_keyring:
-    file: /etc/tugpt-staging/keyring.json
+    file: /etc/tugpt-broker-secrets/keyring.json
   # Supabase's official root CA (public material), placed by the
   # operator as a byte copy of the fingerprint-verified CA file the
-  # staging gate pins. The broker trusts it additionally via
-  # NODE_EXTRA_CA_CERTS for its pooled database connection.
+  # staging gate pins (operator step B3'). The broker trusts it
+  # additionally via NODE_EXTRA_CA_CERTS for its pooled database
+  # connection.
   supabase_ca:
-    file: /etc/tugpt-staging/supabase-ca.crt
+    file: /etc/tugpt-broker-secrets/supabase-ca.crt
