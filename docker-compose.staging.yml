@@ -29,8 +29,11 @@
 #     them (or a second Caddy fighting production for 80/443). The one
 #     deliberate exception is the credential broker below: it is a
 #     resident service by design (web cannot mint tokens without it),
-#     publishes nothing, and is reachable only on the broker-internal
-#     network.
+#     publishes nothing, and is reachable only from web on the
+#     broker-internal network. It holds exactly one further
+#     attachment, a dedicated egress network of which it is the only
+#     member, because its database is a public hosted hostname the
+#     internal network cannot reach (see the networks section).
 #   * restart: "no". If the host reboots, production comes back on its
 #     own and staging does not — staging is started deliberately.
 #   * Resource limits, so a staging build or leak cannot starve
@@ -81,8 +84,12 @@ services:
   # The credential broker (ADR-021): the only staging process that holds
   # the key ring. Added by the broker staging amendment
   # (BROKER-DEPLOYMENT.md §6 items 5-7; readiness doc §2.2). It publishes
-  # NO ports, sits ONLY on the broker-internal network, and is started
-  # explicitly, before web.
+  # NO ports, is reachable only on the broker-internal network, and is
+  # started explicitly, before web. Its second attachment,
+  # staging-broker-egress, is outbound-only in effect (bridge NAT, no
+  # published ports, no other members): it exists solely so the broker
+  # can resolve and reach its hosted database, which the internal
+  # network cannot do at all (BROKER-HEALTH-DIAGNOSIS.md defect 3).
   credential-broker:
     build:
       context: .
@@ -114,13 +121,30 @@ services:
           pids: 256
     read_only: true
     cap_drop: ["ALL"]
+    environment:
+      # The broker's database URL pins sslmode=require, which the pg
+      # driver treats as verify-full against Node's built-in trust
+      # store. The hosted Supabase pooler chain roots in Supabase's own
+      # CA, which is not in that store, so verification fails with
+      # "self-signed certificate in certificate chain". Trust is
+      # extended with exactly that CA, delivered as the supabase_ca
+      # secret below (the fingerprint-verified official CA the staging
+      # gate already pins); verification itself is unchanged.
+      NODE_EXTRA_CA_CERTS: /run/secrets/supabase_ca
     secrets:
       # Lands at /run/secrets/tugpt_keyring, the broker's default
       # TUGPT_BROKER_KEYRING_FILE path. Caller keys arrive via
       # broker.env (mode 600, like every staging env file).
       - tugpt_keyring
+      # Lands at /run/secrets/supabase_ca (see NODE_EXTRA_CA_CERTS
+      # above). The CA is public material; its host source file (in
+      # /etc/tugpt-broker-secrets, see the secrets section below) is
+      # root-owned and world-readable, so the broker's runtime user
+      # reads the mount directly.
+      - supabase_ca
     networks:
       - staging-broker-int
+      - staging-broker-egress
 
   # Profile-gated so the staging project can never start them. The
   # profile name is deliberately unattractive to enable by accident.
@@ -131,6 +155,18 @@ services:
   # unlimited service fails the gate instead of starting.
   whatsapp-worker:
     profiles: ["staging-disabled"]
+    # D-1 (STAGING-READINESS-REVIEW.md): the base file hands every
+    # worker the PRODUCTION worker env file and restart:
+    # unless-stopped. The profile gate is currently the only thing
+    # keeping a staging-project worker off the production queue, so
+    # this override removes the hazard by construction: if the gate
+    # is ever lifted deliberately, the worker starts on staging's env
+    # with restart "no", or not at all. staging-preflight's
+    # production-paths check fails any rendered service, gated or
+    # not, that still references /etc/tugpt/.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -139,6 +175,10 @@ services:
           pids: 256
   draft-worker:
     profiles: ["staging-disabled"]
+    # D-1: see whatsapp-worker above.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -147,6 +187,10 @@ services:
           pids: 256
   transcription-worker:
     profiles: ["staging-disabled"]
+    # D-1: see whatsapp-worker above.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -157,9 +201,15 @@ services:
   # the others; it was missing from this gate list, which — because
   # the deploy mechanism runs a bare `up -d` — would have started it
   # in the staging project with the PRODUCTION worker env file. Gated
-  # here like every other worker (found by the §14.6 audit).
+  # here like every other worker (found by the §14.6 audit), and
+  # given the D-1 env_file override like every other worker, so its
+  # render no longer carries the production worker env file either.
   platform-media-worker:
     profiles: ["staging-disabled"]
+    # D-1: see whatsapp-worker above.
+    env_file: !override
+      - /etc/tugpt-staging/worker.env
+    restart: "no"
     deploy:
       resources:
         limits:
@@ -168,6 +218,17 @@ services:
           pids: 256
   caddy:
     profiles: ["staging-disabled"]
+    # D-1, second instance (found by the D-1 render audit): the base
+    # file's caddy reads production's web.env for TUGPT_DOMAIN. In
+    # the staging project the gated caddy names staging's web.env
+    # instead, so no service in the staging render references the
+    # production tree — the production-paths check enforces that for
+    # every service, gated or not. This changes only which env file
+    # the gated definition names; the staging Caddy lifecycle
+    # (config, certificates, reload) remains the separately governed
+    # section 5B package, and this service stays profile-gated.
+    env_file: !override
+      - /etc/tugpt-staging/web.env
     deploy:
       resources:
         limits:
@@ -186,7 +247,49 @@ networks:
   staging-broker-int:
     internal: true
     name: tugpt-staging-broker-int
+  # Broker egress: the credential broker's ONLY route off the host's
+  # networks, and the broker is its only member. The broker's database
+  # is a public hosted Supabase hostname (TUGPT_BROKER_DATABASE_URL);
+  # from staging-broker-int alone it cannot even resolve the name —
+  # an internal network has no gateway and Docker's embedded DNS
+  # cannot resolve external names from it (proven by probe in
+  # BROKER-HEALTH-DIAGNOSIS.md: DNS FAIL EAI_AGAIN). This network is
+  # deliberately NOT internal and deliberately broker-only: bridge
+  # NAT gives the broker outbound initiation (DNS + TCP to its
+  # database) and gives nothing a route TO the broker — it publishes
+  # no ports, no other service joins, and web is not a member, so
+  # web-to-broker traffic stays on the sealed staging-broker-int and
+  # Caddy still has no path to the broker (it is not on staging-edge).
+  # Created by Compose as part of this project, like
+  # staging-broker-int, so it exists only while the staging project
+  # does. staging-preflight pins this attachment set exactly
+  # (broker-single-instance) and allowlists this network for the
+  # credential-broker service only (network-isolation).
+  staging-broker-egress:
+    name: tugpt-staging-broker-egress
 
 secrets:
+  # Both broker secret sources live in /etc/tugpt-broker-secrets, NOT
+  # in /etc/tugpt-staging (BROKER-STARTUP-CORRECTION.md revision r2,
+  # item R1): the deployment mechanism's integrity sweep requires
+  # every file in /etc/tugpt-staging to be root-owned, mode 0600, and
+  # named in the integrity manifest — while the keyring must be owned
+  # by the broker's runtime user (1001) to be readable at all, and
+  # the CA must be readable by that user too. No placement inside the
+  # env directory satisfies both. The keyring was therefore MOVED
+  # there by operator step B1' — a single copy; no duplicate key
+  # material exists — and the manifest's env-file name list is
+  # re-derived by the installer's --manifest-only form in the same
+  # act (the installer's documented follow-up after an env-file name
+  # change). The directory is root-owned, mode 0700; the Docker
+  # daemon (root) performs the mounts, so the broker needs no
+  # host-side traversal of it.
   tugpt_keyring:
-    file: /etc/tugpt-staging/keyring.json
+    file: /etc/tugpt-broker-secrets/keyring.json
+  # Supabase's official root CA (public material), placed by the
+  # operator as a byte copy of the fingerprint-verified CA file the
+  # staging gate pins (operator step B3'). The broker trusts it
+  # additionally via NODE_EXTRA_CA_CERTS for its pooled database
+  # connection.
+  supabase_ca:
+    file: /etc/tugpt-broker-secrets/supabase-ca.crt
