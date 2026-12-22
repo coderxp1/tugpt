@@ -97,7 +97,8 @@ dashboard.tugpt.pro {
 staging.tugpt.pro {
 	encode zstd gzip
 
-	basic_auth {
+	@gated not path /api/* /auth/*
+	basic_auth @gated {
 		operator $2b$14$AwMrZxc1h70512BliV2mEu4YAX77XMtPkfl1q.Y64vvBMwc5.Vo/G
 	}
 
