@@ -47,6 +47,30 @@
 		header_up X-Real-IP {remote_host}
 	}
 }
+# deploy/caddy/dashboard.tugpt.pro.caddy
+#
+# Append this block to /opt/tugpt/deploy/caddy/Caddyfile after A2/A3.
+# Do not replace the existing {$TUGPT_DOMAIN} site; it serves the legacy
+# `tugpt.app` application while the new Dashboard runs beside it.
+#
+# `tugpt-dashboard-web` is the container_name in deploy/dashboard-compose.yml.
+# It joins the existing `tugpt_tugpt` network; no new Docker network is needed.
+
+dashboard.tugpt.pro {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy tugpt-dashboard-web:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+}
 
 # ---------------------------------------------------------------------------
 # Staging (staging.tugpt.pro) — added for the Phase 3 staging environment.
